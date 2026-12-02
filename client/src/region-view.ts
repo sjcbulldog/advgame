@@ -5,6 +5,7 @@ import type { TextureAtlas } from './textures.js';
 const EMPTY = 65535;
 const colors = [new THREE.Color(0x61a653), new THREE.Color(0x795238), new THREE.Color(0x929ba5)];
 const fallback = new THREE.Color(0xff00ff);
+const white = new THREE.Color(0xffffff);
 const faces = [
   { normal: [1, 0, 0], corners: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]] },
   { normal: [-1, 0, 0], corners: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]] },
@@ -38,7 +39,7 @@ export function createRegionView(region: RegionData, size: number, material: THR
       for (let x = 0; x < size; x++) {
         const type = at(x, y, z);
         if (type === EMPTY) continue;
-        const color = colors[type] ?? fallback;
+        const color = colors[type] ?? (atlas ? white : fallback);
         for (const [faceIndex, face] of faces.entries()) {
           const [dx, dy, dz] = face.normal;
           if (at(x + dx, y + dy, z + dz) !== EMPTY) continue;

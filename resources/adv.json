@@ -1,4 +1,6 @@
 {
+    "version" : "1.0",
+    "worlddir" : "../world",
     "blocks" : [
         {
             "id": 0,
@@ -14,6 +16,16 @@
             "id": 2,
             "name": "stone",
             "image" : "stone.png"
+        },
+        {
+            "id": 3,
+            "name": "log",
+            "image" : "log.png"
+        },
+        {
+            "id": 4,
+            "name": "leaves",
+            "image" : "leaves.png"
         }
     ],
     "entities" : [
@@ -26,6 +38,14 @@
             "name" : "vampire",
             "type" : "human",
             "image" : "vampire.png"
+        }
+    ],
+    "objects" : [
+        {
+            "id" : 0,
+            "name" : "Simple Sword",
+            "type" : "sword",
+            "image" : "sword.png"
         }
     ]
 }

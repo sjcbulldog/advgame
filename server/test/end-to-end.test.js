@@ -36,7 +36,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   timeout: 90000
 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-e2e-'));
-  const worldFile = path.join(directory, 'world.gz');
+  const worldFile = path.join(directory, 'world', 'world.adv.gz');
   const serverRoot = fileURLToPath(new URL('..', import.meta.url));
   const clientRoot = fileURLToPath(new URL('../../client/', import.meta.url));
   const requireClient = createRequire(new URL('../../client/package.json', import.meta.url));
@@ -60,9 +60,9 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     await rm(directory, { recursive: true, force: true });
   });
   async function boot() {
-    const child = spawn(process.execPath, ['dist/main.js'], {
-      cwd: serverRoot,
-      env: { ...process.env, ADV_PORT: String(port), ADV_WORLD_FILE: worldFile, ADV_WORLD_SEED: '42' },
+    const child = spawn(process.execPath, [path.join(serverRoot, 'dist', 'main.js'), '--seed', '42'], {
+      cwd: directory,
+      env: { ...process.env, ADV_PORT: String(port) },
       stdio: ['pipe', 'pipe', 'pipe']
     });
     children.push(child);

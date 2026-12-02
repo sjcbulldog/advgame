@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdvBridge, RegionData, ActorData } from './bridge.js';
+import type { AdvBridge, RegionData, ActorData, ObjectData, InventoryData } from './bridge.js';
 
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
@@ -9,6 +9,21 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);
     ipcRenderer.on('adv:actors', handler);
     return () => ipcRenderer.removeListener('adv:actors', handler);
+  },
+  onPlayers(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, players: ActorData[]) => callback(players);
+    ipcRenderer.on('adv:players', handler);
+    return () => ipcRenderer.removeListener('adv:players', handler);
+  },
+  onWorldObjects(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, objects: ObjectData[]) => callback(objects);
+    ipcRenderer.on('adv:worldobjects', handler);
+    return () => ipcRenderer.removeListener('adv:worldobjects', handler);
+  },
+  onInventory(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, items: InventoryData[]) => callback(items);
+    ipcRenderer.on('adv:inventory', handler);
+    return () => ipcRenderer.removeListener('adv:inventory', handler);
   },
   onRegion(callback) {
     const handler = (_event: Electron.IpcRendererEvent, region: RegionData) => callback(region);

@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
-import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, positionKey, type Position, type Region,
-  type BlockTexture, type EntityTexture } from '@adv/protocol';
+import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, positionKey, type Position, type Region,
+  type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
 const MAX_IN_FLIGHT = 8;
@@ -47,7 +47,7 @@ export class WorldConnection extends EventEmitter {
   get connected(): boolean { return this.ready; }
 
   async login(login: string, password: string): Promise<{
-    displayName: string; textures: BlockTexture[]; entities: EntityTexture[]
+    displayName: string; position?: PlayerState; textures: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]
   }> {
     const body = encodeLogin(login, password);
     if (this.socket) throw new Error('Already connected or connecting');
@@ -61,7 +61,11 @@ export class WorldConnection extends EventEmitter {
       let welcomed = false;
       let textures: BlockTexture[] | undefined;
       let displayName = '';
+      let position: PlayerState | undefined;
       let failure: string | undefined;
+      let objectDefs: EntityTexture[] = [];
+      let earlyObjects: WorldObject[] | undefined;
+      let earlyInventory: InventoryItem[] | undefined;
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
         socket.write(frame(Opcode.Login, 1, body), () => body.fill(0));
@@ -69,12 +73,30 @@ export class WorldConnection extends EventEmitter {
       socket.on('data', data => {
         try {
           for (const message of decoder.push(data)) {
+            if (message.opcode === Opcode.Players) {
+              if (authenticated) this.emit('players', decodeActors(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.ObjectDefs) {
+              if (!authenticated) objectDefs = decodeObjectDefs(message.body);
+              continue;
+            }
+            if (message.opcode === Opcode.WorldObjects) {
+              const objects = decodeWorldObjects(message.body);
+              if (authenticated) this.emit('worldobjects', objects); else earlyObjects = objects;
+              continue;
+            }
+            if (message.opcode === Opcode.Inventory) {
+              const items = decodeInventory(message.body);
+              if (authenticated) this.emit('inventory', items); else earlyInventory = items;
+              continue;
+            }
             if (!authenticated) {
               if (!welcomed) {
                 if (message.id !== 1) throw new Error('Invalid login response');
                 if (message.opcode === Opcode.Error) throw new Error(message.body.toString('utf8'));
-                if (message.opcode !== Opcode.Welcome || message.body.length > 256) throw new Error('Invalid login response');
-                displayName = message.body.toString('utf8');
+                if (message.opcode !== Opcode.Welcome || message.body.length > 256 + 30) throw new Error('Invalid login response');
+                ({ displayName, state: position } = decodeWelcome(message.body));
                 welcomed = true;
                 socket.write(frame(Opcode.GetTextures, 2));
               } else {
@@ -93,7 +115,9 @@ export class WorldConnection extends EventEmitter {
                   this.ready = true;
                   this.actorTimer = setInterval(() => this.requestActors(), 500);
                   clearTimeout(timer);
-                  resolve({ displayName, textures, entities });
+                  resolve({ displayName, position, textures, entities, objects: objectDefs });
+                  if (earlyObjects) this.emit('worldobjects', earlyObjects);
+                  if (earlyInventory) this.emit('inventory', earlyInventory);
                 }
               }
             } else {
@@ -148,12 +172,21 @@ export class WorldConnection extends EventEmitter {
     });
   }
 
-  move(position: Position): void {
+  move(position: Position & { heading?: number; walking?: boolean; report?: boolean }): void {
     const limit = (MAX_COORD - VIEW_RADIUS) * REGION_SIZE;
     if (!position || ![position.x, position.y, position.z].every(v => Number.isFinite(v) && Math.abs(v) <= limit)) {
       throw new Error('Invalid world position');
     }
     if (!this.ready) throw new Error('Not connected');
+    if (position.report && this.socket) {
+      const heading = Number(position.heading ?? 0);
+      if (!Number.isFinite(heading)) throw new Error('Invalid heading');
+      const state = {
+        x: position.x, y: position.y, z: position.z,
+        heading: Math.atan2(Math.sin(heading), Math.cos(heading)), walking: position.walking === true
+      };
+      this.socket.write(frame(Opcode.Move, 4, encodePlayerState(state)));
+    }
     this.actorCenter = {
       x: Math.floor(position.x / REGION_SIZE),
       y: Math.floor(position.y / REGION_SIZE),

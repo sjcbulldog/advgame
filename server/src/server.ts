@@ -1,16 +1,25 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { Decoder, Opcode, frame, decodeLogin, decodePosition, encodeRegion, encodeTextures, encodeEntities,
-  encodeActors, type Position, type BlockTexture, type EntityTexture } from '@adv/protocol';
+import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
+  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, type Position, type PlayerState, type Actor, type BlockTexture,
+  type EntityTexture } from '@adv/protocol';
 import { Vampires } from './vampires.js';
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
+import type { ObjectStore } from './objects.js';
 
 interface Options {
   world: WorldStore;
   authenticate(login: string, password: string): Promise<User | null>;
+  positions?: {
+    load(userId: string): Promise<PlayerState | null>;
+    save(userId: string, state: PlayerState): Promise<void>;
+  };
+  objects?: ObjectStore;
   port?: number;
-  textures: { blocks: BlockTexture[]; entities: EntityTexture[] };
+  textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
 }
+
+interface Player { userId: string; state?: PlayerState; unsaved: boolean }
 
 export async function startServer(options: Options): Promise<{
   server: Server;
@@ -19,7 +28,23 @@ export async function startServer(options: Options): Promise<{
 }> {
   const sockets = new Set<Socket>();
   const authentications = new Set<Promise<void>>();
+  const saves = new Set<Promise<void>>();
+  const players = new Map<Socket, Player>();
+  const ready = new Map<Socket, (actors: Actor[]) => void>();
+  const objectSenders = new Map<Socket, () => void>();
+  const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
+  const objectDefs = options.textures.objects ?? [];
+  const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
+  let playersChanged = false;
+  let objectRevision = -1;
   let authenticating = 0;
+  const savePlayer = (player: Player) => {
+    if (!options.positions || !player.state || !player.unsaved) return;
+    player.unsaved = false;
+    const operation = options.positions.save(player.userId, player.state).catch(() => { player.unsaved = true; });
+    saves.add(operation);
+    void operation.finally(() => saves.delete(operation));
+  };
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
   const vampires = new Vampires(options.world.seed);
@@ -65,8 +90,37 @@ export async function startServer(options: Options): Promise<{
                 if (socket.destroyed || state !== 'authenticating') return;
                 if (!user) { deny(message.id, 'Login failed'); return; }
                 clearTimeout(timer);
+                let saved: PlayerState | null = null;
+                try { saved = await options.positions?.load(user.id) ?? null; } catch { /* Start at the default position. */ }
+                if (socket.destroyed || state !== 'authenticating') return;
                 state = 'ready';
-                send(Opcode.Welcome, message.id, Buffer.from(user.displayName));
+                players.set(socket, { userId: user.id, state: saved ?? undefined, unsaved: false });
+                let lastSent = '';
+                ready.set(socket, actors => {
+                  const body = encodeActors(actors);
+                  const key = actors.length ? body.toString('base64') : '';
+                  if (key === lastSent) return;
+                  lastSent = key;
+                  send(Opcode.Players, 1, body);
+                });
+                playersChanged = true;
+                send(Opcode.Welcome, message.id, encodeWelcome(user.displayName, saved ?? undefined));
+                if (options.objects && objectDefBody) {
+                  const objects = options.objects;
+                  send(Opcode.ObjectDefs, 1, objectDefBody);
+                  let lastWorld = '', lastInventory = '';
+                  objectSenders.set(socket, () => {
+                    const player = players.get(socket);
+                    if (!player) return;
+                    const inventory = encodeInventory(objects.inventory(player.userId)).toString('base64');
+                    if (inventory !== lastInventory) { lastInventory = inventory; send(Opcode.Inventory, 1, Buffer.from(inventory, 'base64')); }
+                    if (!player.state) return;
+                    const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
+                    const world = encodeWorldObjects(objects.near(center, 2)).toString('base64');
+                    if (world !== lastWorld) { lastWorld = world; send(Opcode.WorldObjects, 1, Buffer.from(world, 'base64')); }
+                  });
+                  objectRevision = -1;
+                }
               } catch {
                 deny(message.id, 'Login unavailable');
               } finally {
@@ -85,10 +139,21 @@ export async function startServer(options: Options): Promise<{
             if (hasVampires) viewers.set(socket, { center, updated: Date.now() });
             vampires.update([...viewers.values()].map(viewer => viewer.center), 0);
             send(Opcode.Actors, message.id, encodeActors(vampires.snapshot(center)));
+          } else if (state === 'ready' && message.opcode === Opcode.Move) {
+            const player = players.get(socket);
+            if (!player) throw new Error('Missing player');
+            const previous = player.state;
+            player.state = decodePlayerState(message.body);
+            player.unsaved = true;
+            playersChanged = true;
+            options.objects?.pickup(player.userId, player.state, previous);
+            objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.GetRegion) {
             const p = decodePosition(message.body);
             try {
-              send(Opcode.Region, message.id, encodeRegion(options.world.getRegion(p)));
+              const region = options.world.getRegion(p);
+              options.objects?.populate(region, options.world.seed, type => !nonSolid.has(type));
+              send(Opcode.Region, message.id, encodeRegion(region));
             } catch {
               send(Opcode.Error, message.id, Buffer.from('Region unavailable'));
             }
@@ -102,7 +167,11 @@ export async function startServer(options: Options): Promise<{
       }
     });
     socket.on('error', () => socket.destroy());
-    socket.on('close', () => { state = 'closed'; clearTimeout(timer); sockets.delete(socket); viewers.delete(socket); });
+    socket.on('close', () => {
+      state = 'closed'; clearTimeout(timer); sockets.delete(socket); viewers.delete(socket); ready.delete(socket); objectSenders.delete(socket);
+      const player = players.get(socket);
+      if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
+    });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -114,11 +183,36 @@ export async function startServer(options: Options): Promise<{
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Missing TCP address');
   let previousTick = Date.now();
+  let lastBroadcast = 0;
+  let lastSave = 0;
   const simulation = setInterval(() => {
     const now = Date.now();
     for (const [socket, viewer] of viewers) if (now - viewer.updated > 5000) viewers.delete(socket);
     vampires.update([...viewers.values()].map(viewer => viewer.center), Math.min((now - previousTick) / 1000, 0.1));
     previousTick = now;
+    if (playersChanged && now - lastBroadcast >= 100) {
+      playersChanged = false;
+      lastBroadcast = now;
+      for (const [socket, deliver] of ready) {
+        const self = players.get(socket)?.userId;
+        const others = new Map<string, Actor>();
+        for (const player of players.values()) {
+          const id = Number(player.userId);
+          if (player.userId === self || !player.state || !Number.isSafeInteger(id) || id <= 0 || id > 0xffffffff) continue;
+          others.set(player.userId, { id, ...player.state });
+        }
+        try { deliver([...others.values()].slice(0, 128)); } catch { /* Skip invalid state. */ }
+      }
+    }
+    if (options.objects && (options.objects.revision !== objectRevision)) {
+      objectRevision = options.objects.revision;
+      for (const send of objectSenders.values()) { try { send(); } catch { /* Skip. */ } }
+    }
+    if (now - lastSave >= 5000) {
+      lastSave = now;
+      for (const player of players.values()) savePlayer(player);
+      void options.objects?.save().catch(() => {});
+    }
   }, 50);
   return {
     server,
@@ -129,6 +223,8 @@ export async function startServer(options: Options): Promise<{
       for (const socket of sockets) socket.destroy();
       await closed;
       await Promise.allSettled(authentications);
+      await Promise.allSettled(saves);
+      await options.objects?.save().catch(() => {});
     }
   };
 }

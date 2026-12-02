@@ -36,8 +36,8 @@ function createWindow(): void {
   ipcMain.handle('adv:login', async (event, login: unknown, password: unknown) => {
     trusted(event);
     if (typeof login !== 'string' || typeof password !== 'string') throw new Error('Invalid credentials');
-    const { displayName, textures, entities } = await connection.login(login, password);
-    return { displayName, textures, entities, regionSize: REGION_SIZE, radius: VIEW_RADIUS };
+    const { displayName, position, textures, entities, objects } = await connection.login(login, password);
+    return { displayName, position, textures, entities, objects, regionSize: REGION_SIZE, radius: VIEW_RADIUS };
   });
   ipcMain.handle('adv:move', (event, position) => { trusted(event); connection.move(position); });
   ipcMain.handle('adv:disconnect', event => { trusted(event); connection.disconnect(); });
@@ -46,6 +46,15 @@ function createWindow(): void {
   });
   connection.on('actors', actors => {
     if (!window.isDestroyed()) window.webContents.send('adv:actors', actors);
+  });
+  connection.on('players', players => {
+    if (!window.isDestroyed()) window.webContents.send('adv:players', players);
+  });
+  connection.on('worldobjects', objects => {
+    if (!window.isDestroyed()) window.webContents.send('adv:worldobjects', objects);
+  });
+  connection.on('inventory', items => {
+    if (!window.isDestroyed()) window.webContents.send('adv:inventory', items);
   });
   connection.on('status', message => {
     if (!window.isDestroyed()) window.webContents.send('adv:status', message);

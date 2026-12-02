@@ -20,7 +20,8 @@ export class GroundedPlayer {
   private velocityY = 0;
   private step?: Step;
 
-  constructor(readonly position: WorldPosition, private readonly blockAt: BlockLookup) {}
+  constructor(readonly position: WorldPosition, private readonly blockAt: BlockLookup,
+    private readonly isSolid: (type: number) => boolean = () => true) {}
 
   get rising(): boolean { return !this.grounded && this.velocityY > 0; }
   get stepping(): boolean { return this.step !== undefined; }
@@ -39,7 +40,8 @@ export class GroundedPlayer {
     for (let bx = bounds.minX; bx <= bounds.maxX; bx++) {
       for (let bz = bounds.minZ; bz <= bounds.maxZ; bz++) {
         for (let by = Math.floor(y + EPSILON); by <= Math.floor(y + PLAYER_HEIGHT - EPSILON); by++) {
-          if (this.blockAt(bx, by, bz) !== EMPTY) return false;
+          const type = this.blockAt(bx, by, bz);
+          if (type === undefined || (type !== EMPTY && this.isSolid(type))) return false;
         }
       }
     }
@@ -52,15 +54,24 @@ export class GroundedPlayer {
     for (let bx = bounds.minX; bx <= bounds.maxX; bx++) {
       for (let bz = bounds.minZ; bz <= bounds.maxZ; bz++) {
         const type = this.blockAt(bx, Math.round(y) - 1, bz);
-        if (type !== undefined && type !== EMPTY) return true;
+        if (type !== undefined && type !== EMPTY && this.isSolid(type)) return true;
       }
     }
     return false;
   }
 
-  spawn(minY: number, maxY: number): boolean {
+  spawn(minY: number, maxY: number, preferredY?: number): boolean {
     const { x, z } = this.position;
-    for (let y = Math.floor(maxY - PLAYER_HEIGHT); y > minY; y--) {
+    const top = Math.floor(maxY - PLAYER_HEIGHT);
+    const candidates: number[] = [];
+    if (preferredY !== undefined && Number.isFinite(preferredY)) {
+      const start = Math.min(top, Math.max(minY + 1, Math.round(preferredY)));
+      for (let y = start; y > minY; y--) candidates.push(y);
+      for (let y = start + 1; y <= top; y++) candidates.push(y);
+    } else {
+      for (let y = top; y > minY; y--) candidates.push(y);
+    }
+    for (const y of candidates) {
       if (this.canOccupy(x, y, z) && this.supported(x, y, z)) {
         this.position.y = y;
         this.velocityY = 0;

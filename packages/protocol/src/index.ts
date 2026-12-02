@@ -7,10 +7,14 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory }
 
 export interface Frame { opcode: Opcode; id: number; body: Buffer }
-export interface BlockTexture { id: number; png: Uint8Array }
+export interface PlayerState extends Position { heading: number; walking: boolean }
+// Blocks are solid unless `solid` is explicitly false.
+export interface BlockTexture { id: number; png: Uint8Array; solid?: boolean }
+export interface WorldObject extends Position { id: number; def: number }
+export interface InventoryItem { id: number; def: number }
 export interface EntityTexture { name: string; type: string; png: Uint8Array }
 export interface Actor extends Position { id: number; heading: number; walking: boolean }
 
@@ -50,7 +54,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Actors);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Inventory);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -147,9 +151,10 @@ export function encodeTextures(textures: BlockTexture[]): Buffer {
   let length = 2;
   for (const texture of textures) {
     requireValid(Number.isInteger(texture.id) && texture.id >= 0 && texture.id < EMPTY &&
-      !ids.has(texture.id) && texture.png.length > 0 && texture.png.length <= MAX_TEXTURE_BYTES);
+      !ids.has(texture.id) && texture.png.length > 0 && texture.png.length <= MAX_TEXTURE_BYTES &&
+      (texture.solid === undefined || typeof texture.solid === 'boolean'));
     ids.add(texture.id);
-    length += 6 + texture.png.length;
+    length += 7 + texture.png.length;
   }
   requireValid(length <= MAX_FRAME - 6);
   const body = Buffer.alloc(length);
@@ -157,9 +162,10 @@ export function encodeTextures(textures: BlockTexture[]): Buffer {
   let offset = 2;
   for (const texture of textures) {
     body.writeUInt16BE(texture.id, offset);
-    body.writeUInt32BE(texture.png.length, offset + 2);
-    body.set(texture.png, offset + 6);
-    offset += 6 + texture.png.length;
+    body[offset + 2] = texture.solid === false ? 1 : 0;
+    body.writeUInt32BE(texture.png.length, offset + 3);
+    body.set(texture.png, offset + 7);
+    offset += 7 + texture.png.length;
   }
   return body;
 }
@@ -172,13 +178,15 @@ export function decodeTextures(body: Buffer): BlockTexture[] {
   const ids = new Set<number>();
   let offset = 2;
   for (let i = 0; i < count; i++) {
-    requireValid(offset + 6 <= body.length);
+    requireValid(offset + 7 <= body.length);
     const id = body.readUInt16BE(offset);
-    const size = body.readUInt32BE(offset + 2);
-    requireValid(id < EMPTY && !ids.has(id) && size > 0 && size <= MAX_TEXTURE_BYTES && offset + 6 + size <= body.length);
+    const flags = body[offset + 2];
+    const size = body.readUInt32BE(offset + 3);
+    requireValid(id < EMPTY && flags <= 1 && !ids.has(id) && size > 0 && size <= MAX_TEXTURE_BYTES && offset + 7 + size <= body.length);
     ids.add(id);
-    textures.push({ id, png: Buffer.from(body.subarray(offset + 6, offset + 6 + size)) });
-    offset += 6 + size;
+    const png = Buffer.from(body.subarray(offset + 7, offset + 7 + size));
+    textures.push(flags ? { id, png, solid: false } : { id, png });
+    offset += 7 + size;
   }
   requireValid(offset === body.length);
   return textures;
@@ -189,7 +197,7 @@ export function encodeEntities(entities: EntityTexture[]): Buffer {
   const names = new Set<string>();
   const entries = entities.map(entity => {
     requireValid(typeof entity.name === 'string' && typeof entity.type === 'string' &&
-      /^[a-zA-Z0-9_-]{1,64}$/.test(entity.name) && /^[a-zA-Z0-9_-]{1,64}$/.test(entity.type) &&
+      /^[a-zA-Z0-9_ -]{1,64}$/.test(entity.name) && /^[a-zA-Z0-9_-]{1,64}$/.test(entity.type) &&
       !names.has(entity.name) && entity.png.length > 0 && entity.png.length <= MAX_TEXTURE_BYTES);
     names.add(entity.name);
     return { ...entity, nameBytes: Buffer.from(entity.name), typeBytes: Buffer.from(entity.type) };
@@ -227,13 +235,50 @@ export function decodeEntities(body: Buffer): EntityTexture[] {
       size > 0 && size <= MAX_TEXTURE_BYTES && offset + nameSize + typeSize + size <= body.length);
     const name = utf8.decode(body.subarray(offset, offset + nameSize)); offset += nameSize;
     const type = utf8.decode(body.subarray(offset, offset + typeSize)); offset += typeSize;
-    requireValid(/^[a-zA-Z0-9_-]{1,64}$/.test(name) && /^[a-zA-Z0-9_-]{1,64}$/.test(type) && !names.has(name));
+    requireValid(/^[a-zA-Z0-9_ -]{1,64}$/.test(name) && /^[a-zA-Z0-9_-]{1,64}$/.test(type) && !names.has(name));
     names.add(name);
     entities.push({ name, type, png: Buffer.from(body.subarray(offset, offset + size)) });
     offset += size;
   }
   requireValid(offset === body.length);
   return entities;
+}
+
+const PLAYER_STATE_SIZE = 29;
+
+export function encodePlayerState(state: PlayerState): Buffer {
+  requireValid(state && [state.x, state.y, state.z].every(v => Number.isFinite(v) && Math.abs(v) <= (MAX_COORD + 3) * REGION_SIZE) &&
+    Number.isFinite(state.heading) && Math.abs(state.heading) <= Math.PI * 2 + 1e-6 &&
+    typeof state.walking === 'boolean');
+  const body = Buffer.alloc(PLAYER_STATE_SIZE);
+  body.writeDoubleBE(state.x);
+  body.writeDoubleBE(state.y, 8);
+  body.writeDoubleBE(state.z, 16);
+  body.writeFloatBE(state.heading, 24);
+  body[28] = state.walking ? 1 : 0;
+  return body;
+}
+
+export function decodePlayerState(body: Buffer): PlayerState {
+  requireValid(body.length === PLAYER_STATE_SIZE && body[28] <= 1);
+  const state = {
+    x: body.readDoubleBE(), y: body.readDoubleBE(8), z: body.readDoubleBE(16),
+    heading: body.readFloatBE(24), walking: body[28] === 1
+  };
+  encodePlayerState(state);
+  return state;
+}
+
+// Display names cannot contain control characters, so a NUL separates the optional saved state.
+export function encodeWelcome(displayName: string, state?: PlayerState): Buffer {
+  const name = Buffer.from(displayName);
+  return state ? Buffer.concat([name, Buffer.from([0]), encodePlayerState(state)]) : name;
+}
+
+export function decodeWelcome(body: Buffer): { displayName: string; state?: PlayerState } {
+  const separator = body.indexOf(0);
+  if (separator < 0) return { displayName: utf8.decode(body) };
+  return { displayName: utf8.decode(body.subarray(0, separator)), state: decodePlayerState(body.subarray(separator + 1)) };
 }
 
 export function encodeActors(actors: Actor[]): Buffer {
@@ -272,4 +317,70 @@ export function decodeActors(body: Buffer): Actor[] {
     actors.push(actor);
   }
   return actors;
+}
+
+export const MAX_WORLD_OBJECTS = 256;
+export const MAX_INVENTORY = 512;
+
+// Object definitions are sent as entity-style records: name, object type and sprite PNG.
+export const encodeObjectDefs = encodeEntities;
+export const decodeObjectDefs = decodeEntities;
+
+export function encodeWorldObjects(objects: WorldObject[]): Buffer {
+  requireValid(objects.length <= MAX_WORLD_OBJECTS);
+  const body = Buffer.alloc(2 + objects.length * 18);
+  body.writeUInt16BE(objects.length);
+  for (const [i, object] of objects.entries()) {
+    const offset = 2 + i * 18;
+    requireValid(Number.isInteger(object.id) && object.id > 0 && object.id <= 0xffffffff &&
+      Number.isInteger(object.def) && object.def >= 0 && object.def < MAX_TEXTURES);
+    validatePosition(object);
+    body.writeUInt32BE(object.id, offset);
+    body.writeUInt16BE(object.def, offset + 4);
+    body.writeInt32BE(object.x, offset + 6);
+    body.writeInt32BE(object.y, offset + 10);
+    body.writeInt32BE(object.z, offset + 14);
+  }
+  return body;
+}
+
+export function decodeWorldObjects(body: Buffer): WorldObject[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= MAX_WORLD_OBJECTS && body.length === 2 + body.readUInt16BE() * 18);
+  const objects: WorldObject[] = [];
+  const ids = new Set<number>();
+  for (let offset = 2; offset < body.length; offset += 18) {
+    const object = {
+      id: body.readUInt32BE(offset), def: body.readUInt16BE(offset + 4),
+      x: body.readInt32BE(offset + 6), y: body.readInt32BE(offset + 10), z: body.readInt32BE(offset + 14)
+    };
+    requireValid(!ids.has(object.id));
+    encodeWorldObjects([object]);
+    ids.add(object.id);
+    objects.push(object);
+  }
+  return objects;
+}
+
+export function encodeInventory(items: InventoryItem[]): Buffer {
+  requireValid(items.length <= MAX_INVENTORY);
+  const body = Buffer.alloc(2 + items.length * 6);
+  body.writeUInt16BE(items.length);
+  for (const [i, item] of items.entries()) {
+    requireValid(Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffffffff &&
+      Number.isInteger(item.def) && item.def >= 0 && item.def < MAX_TEXTURES);
+    body.writeUInt32BE(item.id, 2 + i * 6);
+    body.writeUInt16BE(item.def, 6 + i * 6);
+  }
+  return body;
+}
+
+export function decodeInventory(body: Buffer): InventoryItem[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= MAX_INVENTORY && body.length === 2 + body.readUInt16BE() * 6);
+  const items: InventoryItem[] = [];
+  for (let offset = 2; offset < body.length; offset += 6) {
+    const item = { id: body.readUInt32BE(offset), def: body.readUInt16BE(offset + 4) };
+    encodeInventory([item]);
+    items.push(item);
+  }
+  return items;
 }

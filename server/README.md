@@ -24,8 +24,17 @@ secrets from the environment, with `.env` loaded at server startup. Defaults:
 | `ADV_DB_SCHEMA` / `ADV_DB_USER` | `advserver` / `advserver` |
 | `ADV_DB_PASSWORD` | Required; no source-code default |
 | `ADV_PORT` | `3847`, loopback TCP only |
-| `ADV_WORLD_SEED` | `12345`, used only for a new world |
-| `ADV_WORLD_FILE` | `data/world.adv.gz`, relative to the server's working directory |
+
+The world's seed is the `--seed <integer>` command-line argument
+(`npm start -- --seed 42`); it is random when omitted and only applies to a new
+world. An existing world keeps the seed saved with it. All world state (the
+generated regions in `world.adv.gz` and player positions in `players.json`) is stored
+in the manifest's `worlddir`.
+
+`resources\adv.json` must declare `"version": "1.0"`; the server refuses to start
+with any other version. Its `"worlddir"` is the directory (created if missing, and
+resolved relative to the server's working directory when not absolute) that holds the
+world's persistent data.
 
 ```powershell
 Set-Location server
@@ -125,6 +134,14 @@ type `human`; each entity image is a 128x32 PNG with four 32x32 panels: head,
 arms, body, legs. Entity names are unique and both names and types use 1-64 ASCII
 letters, digits, underscores, or hyphens. Invalid or missing resources fail startup.
 The `vampire` human skin uses the same four-panel layout as `player`.
+A block may set `"solid": false` to let players walk through it; blocks are solid
+otherwise. The optional `objects` section lists `{name, type, image}` entries; `type`
+must be one the server knows (currently only `sword`), `image` is a 32x32 PNG with
+alpha, and names are unique (letters, digits, spaces, underscores, hyphens).
+Objects spawn sparsely on grass in newly generated regions, float one block above
+the ground bobbing a quarter block, and move into a player's inventory when the
+player enters their block. Objects and inventories persist in `objects.json` in
+`worlddir`. Press I in the client to show the inventory.
 Non-hostile vampires spawn sparsely (approximately one per four horizontal regions)
 near active clients. The server shares their positions across clients and simulates
 random wandering at 1.5 blocks/second with pauses and animated one-block steps.

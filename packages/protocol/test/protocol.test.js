@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
-  encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeEntities, decodeEntities, encodeActors, decodeActors,
+  encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION } from '../dist/index.js';
 
 test('actor snapshots preserve position and reject malformed, duplicate or unbounded actors', () => {
@@ -78,4 +78,17 @@ test('rejects invalid versions, lengths, credentials and run counts', () => {
   const rle = encodeRegion({ x: 0, y: 0, z: 0, blocks: new Uint16Array(REGION_VOLUME) });
   rle.writeUInt16BE(0, 15);
   assert.throws(() => decodeRegion(rle));
+});
+
+test('texture solid flag, world objects and inventory round trip', () => {
+  const textures = [{ id: 0, png: Buffer.from([1]) }, { id: 5, png: Buffer.from([2]), solid: false }];
+  assert.deepEqual(decodeTextures(encodeTextures(textures)), textures);
+  const named = [{ name: 'Simple Sword', type: 'sword', png: Buffer.from([1]) }];
+  assert.deepEqual(decodeEntities(encodeEntities(named)), named);
+  const objects = [{ id: 7, def: 1, x: -3, y: 4, z: 90 }];
+  assert.deepEqual(decodeWorldObjects(encodeWorldObjects(objects)), objects);
+  assert.throws(() => decodeWorldObjects(Buffer.from([0, 1, 0])));
+  const items = [{ id: 7, def: 1 }, { id: 8, def: 0 }];
+  assert.deepEqual(decodeInventory(encodeInventory(items)), items);
+  assert.throws(() => decodeInventory(Buffer.from([0, 1, 0])));
 });

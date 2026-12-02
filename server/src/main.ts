@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import { loadEnvFile } from 'node:process';
+import { randomInt } from 'node:crypto';
+import { parseArgs } from 'node:util';
 import { Writable } from 'node:stream';
 import { openDatabase, validateUserDetails } from './database.js';
 import { startServer } from './server.js';
 import { WorldStore } from './world.js';
 import { loadTextures } from './resources.js';
+import { PlayerPositions } from './positions.js';
+import { ObjectStore } from './objects.js';
 
 async function main(): Promise<void> {
   try { loadEnvFile(); } catch (error) {
@@ -14,13 +19,25 @@ async function main(): Promise<void> {
   }
   const port = Number(process.env.ADV_PORT ?? 3847);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid ADV_PORT');
-  const filename = path.resolve(process.env.ADV_WORLD_FILE ?? 'data/world.adv.gz');
-  const textures = await loadTextures();
-  const world = await WorldStore.load(filename, Number(process.env.ADV_WORLD_SEED ?? 12345));
+  const { values } = parseArgs({ options: { seed: { type: 'string' } }, strict: true });
+  const seed = values.seed === undefined ? randomInt(-2147483648, 2147483648) : Number(values.seed);
+  if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
+    throw new Error('Invalid --seed; expected a 32-bit integer');
+  }
+  const { worldDir, ...textures } = await loadTextures();
+  const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name));
+  await mkdir(worldDir, { recursive: true });
+  const filename = path.join(worldDir, 'world.adv.gz');
+  const positions = await PlayerPositions.open(worldDir);
+  const world = await WorldStore.load(filename, seed);
+  if (values.seed !== undefined && world.seed !== seed) {
+    console.warn(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
+  }
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures });
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects,
+      positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state) } });
   } catch (error) {
     await database.pool.end();
     throw error;
@@ -45,8 +62,9 @@ async function main(): Promise<void> {
   let commandTask: Promise<void> | undefined;
   let stopping = false;
   const askPassword = async (prompt: string): Promise<string> => {
-    const answer = terminal.question(prompt, { signal: questions.signal });
+    process.stdout.write(prompt);
     hidden = Boolean(process.stdin.isTTY);
+    const answer = terminal.question('', { signal: questions.signal });
     try { return await answer; } finally {
       hidden = false;
       if (process.stdin.isTTY) process.stdout.write('\n');

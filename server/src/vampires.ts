@@ -1,5 +1,5 @@
 import { REGION_SIZE, type Position, type Actor } from '@adv/protocol';
-import { terrainHeight } from './world.js';
+import { terrainHeight, isTrunk } from './world.js';
 
 const RADIUS = 2;
 const LIMIT = 128;
@@ -33,7 +33,7 @@ export class Vampires {
     let top = -Infinity;
     for (const bx of [Math.floor(x - 0.35 + 1e-7), Math.floor(x + 0.35 - 1e-7)]) {
       for (const bz of [Math.floor(z - 0.35 + 1e-7), Math.floor(z + 0.35 - 1e-7)]) {
-        top = Math.max(top, terrainHeight(bx, bz, this.seed) + 1);
+        top = Math.max(top, isTrunk(bx, bz, this.seed) ? Infinity : terrainHeight(bx, bz, this.seed) + 1);
       }
     }
     return top;
@@ -57,6 +57,7 @@ export class Vampires {
       const x = home.x * REGION_SIZE + 2.5 + (value >>> 8) % 11;
       const z = home.z * REGION_SIZE + 2.5 + (value >>> 16) % 11;
       const y = this.ground(x, z);
+      if (!Number.isFinite(y)) continue;
       this.actors.set(key, {
         id: this.nextId++, x, y, z, heading: value / 0x100000000 * Math.PI * 2,
         walking: false, homeX: home.x, homeZ: home.z, random: value, turnTime: 0, targetY: y

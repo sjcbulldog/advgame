@@ -13,16 +13,73 @@ export function terrainHeight(x: number, z: number, seed: number): number {
   return Math.floor(4 + 3 * Math.sin((x + seed % 1000) / 18) + 2 * Math.cos((z - seed % 997) / 15));
 }
 
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4;
+const TREE_RADIUS = 2;
+
+function treeHash(x: number, z: number, seed: number): number {
+  let n = (Math.imul(x, 668265263) ^ Math.imul(z, 374761393) ^ Math.imul(seed, 1274126177)) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1103515245) >>> 0;
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+function treeHeight(x: number, z: number, seed: number): number | undefined {
+  // Roughly one column in 40 grows a tree; the area around the spawn point stays clear.
+  if (Math.abs(x) <= 4 && Math.abs(z) <= 4) return undefined;
+  const value = treeHash(x, z, seed);
+  return value % 40 === 0 ? 4 + (value >>> 8) % 3 : undefined;
+}
+
+export function isTrunk(x: number, z: number, seed: number): boolean {
+  return treeHeight(x, z, seed) !== undefined;
+}
+
+// Trees are a pure function of position and seed, so they cross region borders consistently.
+export function treeBlocks(x: number, z: number, seed: number): Map<number, number> {
+  const blocks = new Map<number, number>();
+  for (let dz = -TREE_RADIUS; dz <= TREE_RADIUS; dz++) {
+    for (let dx = -TREE_RADIUS; dx <= TREE_RADIUS; dx++) {
+      const height = treeHeight(x + dx, z + dz, seed);
+      if (height === undefined) continue;
+      const base = terrainHeight(x + dx, z + dz, seed) + 1;
+      const top = base + height - 1;
+      if (dx === 0 && dz === 0) {
+        for (let y = base; y <= top; y++) blocks.set(y, LOG);
+        continue;
+      }
+      const reach = Math.max(Math.abs(dx), Math.abs(dz));
+      const corner = Math.abs(dx) === Math.abs(dz) && reach === TREE_RADIUS;
+      const layers: [number, boolean][] = [
+        [top - 1, !corner], [top, !corner], [top + 1, reach <= 1], [top + 2, reach <= 1 && (dx === 0 || dz === 0)]
+      ];
+      for (const [y, present] of layers) {
+        if (present && !blocks.has(y)) blocks.set(y, LEAVES);
+      }
+    }
+  }
+  const trunk = treeHeight(x, z, seed);
+  if (trunk !== undefined) {
+    const base = terrainHeight(x, z, seed) + 1;
+    for (let y = base; y < base + trunk; y++) blocks.set(y, LOG);
+  }
+  return blocks;
+}
+
 export function generateRegion(p: Position, seed: number): Region {
   validatePosition(p);
   const blocks = new Uint16Array(REGION_VOLUME).fill(EMPTY);
   for (let z = 0; z < REGION_SIZE; z++) {
     for (let x = 0; x < REGION_SIZE; x++) {
-      const top = terrainHeight(p.x * REGION_SIZE + x, p.z * REGION_SIZE + z, seed);
+      const wx = p.x * REGION_SIZE + x, wz = p.z * REGION_SIZE + z;
+      const top = terrainHeight(wx, wz, seed);
+      const trees = treeBlocks(wx, wz, seed);
       for (let y = 0; y < REGION_SIZE; y++) {
         const altitude = p.y * REGION_SIZE + y;
+        const index = x + REGION_SIZE * (y + REGION_SIZE * z);
         if (altitude <= top) {
-          blocks[x + REGION_SIZE * (y + REGION_SIZE * z)] = altitude === top ? 0 : altitude > top - 4 ? 1 : 2;
+          blocks[index] = altitude === top ? GRASS : altitude > top - 4 ? DIRT : STONE;
+        } else {
+          const tree = trees.get(altitude);
+          if (tree !== undefined) blocks[index] = tree;
         }
       }
     }

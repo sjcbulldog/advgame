@@ -13,7 +13,8 @@ interface View {
 export class VampireViews {
   private readonly views = new Map<number, View>();
 
-  constructor(private readonly scene: THREE.Scene, private readonly materials: PlayerMaterials) {}
+  constructor(private readonly scene: THREE.Scene, private readonly materials: PlayerMaterials,
+    private readonly options: { name?: string; vampire?: boolean; smoothing?: number } = {}) {}
 
   get size(): number { return this.views.size; }
 
@@ -30,10 +31,10 @@ export class VampireViews {
       let view = this.views.get(actor.id);
       if (!view) {
         const model = createPlayerView();
-        model.name = `vampire-${actor.id}`;
+        model.name = `${this.options.name ?? 'vampire'}-${actor.id}`;
         model.applyMaterials(this.materials);
         // The vampire face is centered in its head panel, unlike the player's.
-        model.getObjectByName('head')!.rotation.y = Math.PI / 2;
+        if (this.options.vampire ?? true) model.getObjectByName('head')!.rotation.y = Math.PI / 2;
         model.position.set(actor.x, actor.y, actor.z);
         model.rotation.y = actor.heading;
         this.scene.add(model);
@@ -50,7 +51,7 @@ export class VampireViews {
   update(dt: number): void {
     for (const view of this.views.values()) {
       view.elapsed += dt;
-      const alpha = Math.min(view.elapsed / 0.5, 1);
+      const alpha = Math.min(view.elapsed / (this.options.smoothing ?? 0.5), 1);
       const oldX = view.model.position.x;
       const oldZ = view.model.position.z;
       view.model.position.set(

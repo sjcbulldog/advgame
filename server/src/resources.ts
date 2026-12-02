@@ -2,20 +2,31 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
+import { OBJECT_TYPES } from './objects.js';
 import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
+const SUPPORTED_VERSION = '1.0';
 
-export async function loadTextures(filename = defaultManifest): Promise<{ blocks: BlockTexture[]; entities: EntityTexture[] }> {
+export async function loadTextures(filename = defaultManifest): Promise<{
+  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; worldDir: string
+}> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  if (!manifest || manifest.version !== SUPPORTED_VERSION) {
+    throw new Error(`Unsupported manifest version ${JSON.stringify(manifest?.version)}; expected "${SUPPORTED_VERSION}"`);
+  }
+  if (typeof manifest.worlddir !== 'string' || !manifest.worlddir.trim() || manifest.worlddir.includes('\0')) {
+    throw new Error('Manifest "worlddir" must be a non-empty path');
+  }
+  const directory = path.dirname(manifestPath);
+  const worldDir = path.resolve(manifest.worlddir);
   if (!Array.isArray(manifest.blocks) || manifest.blocks.length < 1 || manifest.blocks.length > MAX_TEXTURES) {
     throw new Error('Invalid block manifest');
   }
-  const directory = path.dirname(manifestPath);
   const textures: BlockTexture[] = [];
-  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone']]);
+  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
     if (typeof image !== 'string' || path.basename(image) !== image || !/^[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');
@@ -38,10 +49,12 @@ export async function loadTextures(filename = defaultManifest): Promise<{ blocks
     if (generated.has(block.id) && generated.get(block.id) !== block.name) {
       throw new Error(`Unexpected name for generated block type ${block.id}`);
     }
-    textures.push({ id: block.id, png: await loadImage(block.image, 192) });
+    if (block.solid !== undefined && typeof block.solid !== 'boolean') throw new Error('Block "solid" must be true or false');
+    const png = await loadImage(block.image, 192);
+    textures.push(block.solid === false ? { id: block.id, png, solid: false } : { id: block.id, png });
   }
   encodeTextures(textures);
-  for (const id of [0, 1, 2]) {
+  for (const id of generated.keys()) {
     if (!textures.some(texture => texture.id === id)) throw new Error(`Missing generated block type ${id}`);
   }
   if (!Array.isArray(manifest.entities) || manifest.entities.length < 1 || manifest.entities.length > MAX_TEXTURES) {
@@ -58,5 +71,18 @@ export async function loadTextures(filename = defaultManifest): Promise<{ blocks
   if (!entities.some(entity => entity.name === 'player' && entity.type === 'human')) {
     throw new Error('Missing human player entity');
   }
-  return { blocks: textures, entities };
+  const objects: EntityTexture[] = [];
+  const definitions = manifest.objects ?? [];
+  if (!Array.isArray(definitions) || definitions.length > MAX_TEXTURES) {
+    throw new Error('Invalid object manifest');
+  }
+  for (const object of definitions) {
+    if (!object || typeof object.name !== 'string' || typeof object.type !== 'string') {
+      throw new Error('Invalid object definition');
+    }
+    if (!OBJECT_TYPES.has(object.type)) throw new Error(`Unknown object type "${object.type}"`);
+    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32) });
+  }
+  if (objects.length) encodeEntities(objects);
+  return { blocks: textures, entities, objects, worldDir };
 }
