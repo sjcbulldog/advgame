@@ -28,7 +28,7 @@ export async function loadObjectIcons(defs: EntityTextureData[]): Promise<Object
   return icons;
 }
 
-const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window']]);
+const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window'], [8, 'Bush stem'], [9, 'Bush leaves'], [10, 'Berries'], [11, 'Bricks']]);
 
 // Mined blocks are shown with the first 32x32 face of their texture strip.
 export async function loadBlockIcons(textures: BlockTextureData[]): Promise<Map<number, ObjectIcon>> {

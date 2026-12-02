@@ -27,7 +27,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
-  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window']]);
+  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
     if (typeof image !== 'string' || path.basename(image) !== image || !/^[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');

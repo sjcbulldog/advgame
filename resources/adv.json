@@ -42,6 +42,28 @@
             "id": 7,
             "name": "window",
             "image" : "window.png"
+        },
+        {
+            "id": 8,
+            "name": "bush_stem",
+            "image" : "bush_stem.png"
+        },
+        {
+            "id": 9,
+            "name": "bush_leaves",
+            "image" : "bush_leaves.png",
+            "solid" : false
+        },
+        {
+            "id": 10,
+            "name": "berries",
+            "image" : "berries.png",
+            "solid" : false
+        },
+        {
+            "id": 11,
+            "name": "bricks",
+            "image" : "bricks.png"
         }
     ],
     "entities" : [
@@ -104,6 +126,22 @@
                 "roof" : "planks",
                 "window" : "window"
             }
-        }
+        },
+        {
+            "id" : 1,
+            "type" : "house",
+            "name" : "Brick House",
+            "base" : {
+                "width" : 12,
+                "length" : 12,
+                "height" : 4
+            },
+            "materials" : {
+                "sides": "bricks",
+                "floor" : "planks",
+                "roof" : "planks",
+                "window" : "window"
+            }
+        }        
     ]
 }

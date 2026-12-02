@@ -11,7 +11,7 @@ export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7;
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
 
@@ -118,6 +118,35 @@ export function treeBlocks(x: number, z: number, seed: number): Map<number, numb
   return blocks;
 }
 
+// Short bushes (a stem, a ring of foliage and a second foliage layer, with some berries) are scattered thinly over
+// mountain slopes, above the tree line and below the bare stone peaks. Like trees they are a pure function of position.
+const BUSH_SPACING = 90;
+
+function bushBase(x: number, z: number, seed: number): number | undefined {
+  if (nearBuilding(x, z, seed, baseHeight)) return undefined;
+  const ground = terrainHeight(x, z, seed);
+  if (ground <= MAX_TREE_GROUND || ground > SNOWLESS_PEAK) return undefined;
+  return treeHash(x, z, seed ^ 0x5bd1e995) % BUSH_SPACING === 0 ? ground + 1 : undefined;
+}
+
+export function bushBlocks(x: number, z: number, seed: number): Map<number, number> {
+  const blocks = new Map<number, number>();
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const base = bushBase(x + dx, z + dz, seed);
+      if (base === undefined) continue;
+      if (dx === 0 && dz === 0) {
+        blocks.set(base, BUSH_STEM);
+        blocks.set(base + 1, BUSH_LEAVES);
+      } else if (dx === 0 || dz === 0) {
+        blocks.set(base, BUSH_LEAVES);
+        blocks.set(base + 1, treeHash(x, z, seed) % 3 === 0 ? BERRIES : BUSH_LEAVES);
+      }
+    }
+  }
+  return blocks;
+}
+
 export function generateRegion(p: Position, seed: number): Region {
   validatePosition(p);
   const blocks = new Uint16Array(REGION_VOLUME).fill(EMPTY);
@@ -126,6 +155,7 @@ export function generateRegion(p: Position, seed: number): Region {
       const wx = p.x * REGION_SIZE + x, wz = p.z * REGION_SIZE + z;
       const top = terrainHeight(wx, wz, seed);
       const trees = treeBlocks(wx, wz, seed);
+      const bushes = bushBlocks(wx, wz, seed);
       for (let y = 0; y < REGION_SIZE; y++) {
         const altitude = p.y * REGION_SIZE + y;
         const index = x + REGION_SIZE * (y + REGION_SIZE * z);
@@ -137,7 +167,7 @@ export function generateRegion(p: Position, seed: number): Region {
           blocks[index] = WATER;
         } else {
           const built = buildingBlock(wx, altitude, wz, seed, baseHeight);
-          const tree = built ?? trees.get(altitude);
+          const tree = built ?? trees.get(altitude) ?? bushes.get(altitude);
           if (tree !== undefined) blocks[index] = tree;
         }
       }

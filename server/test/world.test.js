@@ -3,8 +3,24 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, WATER, WATER_LEVEL } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
+
+test('house generation picks between the configured house types', () => {
+  const seed = 42;
+  setBuildings([
+    { id: 0, type: 'house', name: 'House', width: 8, length: 8, height: 4, sides: 6, floor: 6, roof: 6 },
+    { id: 1, type: 'house', name: 'Brick House', width: 12, length: 12, height: 4, sides: 11, floor: 6, roof: 6 }
+  ]);
+  try {
+    const seen = new Set();
+    for (let cx = -6; cx < 6; cx++) for (let cz = -6; cz < 6; cz++) {
+      const site = buildingSite(cx, cz, seed);
+      if (site) seen.add(site.def.id);
+    }
+    assert.deepEqual([...seen].sort(), [0, 1]);
+  } finally { setBuildings([]); }
+});
 
 test('houses sit on levelled treeless ground with materials, a door and a roof sloping with the base length', () => {
   const seed = 42;
@@ -37,6 +53,23 @@ test('houses sit on levelled treeless ground with materials, a door and a roof s
       assert.equal(at(3, 5 + rise, dz), EMPTY);
     }
   } finally { setBuildings([]); }
+});
+
+test('short bushes of stem, foliage and berry blocks are scattered over mountain slopes only', () => {
+  const seed = 42;
+  const world = new WorldStore(seed);
+  let found;
+  for (let x = -500; x < 500 && !found; x++) for (let z = -500; z < 500; z++) {
+    if (bushBlocks(x, z, seed).get(terrainHeight(x, z, seed) + 1) === BUSH_STEM) { found = { x, z }; break; }
+  }
+  assert.ok(found, 'mountains should have bushes');
+  const ground = terrainHeight(found.x, found.z, seed);
+  assert.ok(ground > 10 && ground <= 14);
+  const at = (dx, dy, dz) => world.getBlock({ x: found.x + dx, y: ground + dy, z: found.z + dz });
+  assert.equal(at(0, 1, 0), BUSH_STEM);
+  assert.equal(at(0, 2, 0), BUSH_LEAVES);
+  assert.ok([BUSH_LEAVES, EMPTY].includes(at(1, 1, 0)));
+  assert.equal(at(0, 3, 0), EMPTY);
 });
 
 test('lakes are filled with water up to the water level over a dirt bed, and spawn stays dry', () => {
