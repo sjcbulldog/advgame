@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import * as THREE from 'three';
 import { WorldConnection, surroundingRegions } from '../dist/connection.js';
 import { createRegionView, regionIsNearby } from '../dist/region-view.js';
-import { Decoder, Opcode, frame, encodeRegion, encodeTextures, encodeEntities, decodePosition, EMPTY, REGION_VOLUME } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeRegion, encodeTextures, encodeEntities, encodeActors, decodePosition, EMPTY, REGION_VOLUME } from '@adv/protocol';
 
 test('view regions use floor division around negative positions', () => {
   const regions = surroundingRegions({ x: -0.1, y: 0, z: -16.1 });
@@ -54,6 +54,8 @@ test('main-process streaming deduplicates requests and loads only new regions af
           socket.write(frame(Opcode.Textures, message.id, encodeTextures([{ id: 0, png: Buffer.from([1, 2, 3]) }])));
         } else if (message.opcode === Opcode.GetEntities) {
           socket.write(frame(Opcode.Entities, message.id, encodeEntities([{ name: 'player', type: 'human', png: Buffer.from([4, 5]) }])));
+        } else if (message.opcode === Opcode.GetActors) {
+          socket.write(frame(Opcode.Actors, message.id, encodeActors([{ id: 1, x: 17, y: 5, z: 0, heading: 0, walking: true }])));
         } else {
           const p = decodePosition(message.body);
           requested.push(p);
@@ -94,4 +96,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
   await second;
   assert.equal(requested.length, 150);
   assert.ok(requested.slice(125).every(p => p.x === 3));
+  const [actors] = await once(connection, 'actors');
+  assert.equal(actors[0].id, 1);
+  assert.equal(requested.length, 150);
 });

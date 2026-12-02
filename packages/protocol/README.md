@@ -12,7 +12,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
-| Version | 1 | 3 |
+| Version | 1 | 4 |
 | Opcode | 1 | Message type below |
 | Request ID | 4 | Unsigned, nonzero; response echoes the request |
 | Body | Variable | Opcode-specific payload |
@@ -30,17 +30,23 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u32 PNG byte length, PNG bytes |
 | 8 GetEntities | Client to server | Empty; sent after receiving block textures |
 | 9 Entities | Server to client | u16 count, then entries: u8 name length, u8 type length, u32 PNG length, name, type, PNG bytes |
+| 10 GetActors | Client to server | Three signed i32 region coordinates for the current viewing center |
+| 11 Actors | Server to client | u16 count, then 33-byte vampire entries: u32 ID, f64 x/y/z feet position, f32 heading radians, u8 walking (0/1) |
 
 The first request must be Login. Wait for Welcome before requesting regions.
 Login names contain 1-64 UTF-8 bytes and passwords 1-256 bytes; malformed UTF-8 is
 rejected. Failed logins receive Error followed by connection close. Unsupported
 versions, malformed messages, and request flooding close the connection.
 Region-unavailable errors carry the failed request ID. The client requests and
-validates block and entity textures before requesting regions; protocol version 3
+validates block and entity textures before requesting regions; protocol version 4
 is required by both client and server. Block catalogs contain 1-64 unique IDs.
 Entity catalogs contain 1-64 uniquely named entities; names and types contain
 1-64 ASCII letters, digits, underscores, or hyphens. Each PNG is at most 65536
 bytes and each complete frame must fit the frame size limit.
+
+Actor snapshots contain at most 128 vampires within two regions of the viewing
+center. Clients poll twice per second and interpolate between snapshots. Actor
+requests require login; client and server must both be rebuilt for version 4.
 
 Region coordinates are integers in [-65535, 65535], with world origin
 `(x * 16, y * 16, z * 16)`. Negative block positions map to regions with floor

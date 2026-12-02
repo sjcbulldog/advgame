@@ -124,6 +124,14 @@ changing the manifest or images. The `entities` section requires a `player` of
 type `human`; each entity image is a 128x32 PNG with four 32x32 panels: head,
 arms, body, legs. Entity names are unique and both names and types use 1-64 ASCII
 letters, digits, underscores, or hyphens. Invalid or missing resources fail startup.
+The `vampire` human skin uses the same four-panel layout as `player`.
+Non-hostile vampires spawn sparsely (approximately one per four horizontal regions)
+near active clients. The server shares their positions across clients and simulates
+random wandering at 1.5 blocks/second with pauses and animated one-block steps.
+They stay within their home region and avoid steeper changes. Population is capped
+at 128; inactive areas are removed after five seconds without client updates.
+NPCs are recreated from the world seed when areas reactivate; their current
+positions are not saved. Terrain persistence is unchanged.
 Regions contain 16x16x16 cells. The shared `@adv/world` package defines
 the region representation; `@adv/protocol` defines framing and wire encoding.
 

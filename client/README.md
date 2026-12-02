@@ -7,6 +7,12 @@ Block textures are loaded by the server, transferred after login to the client
 main process, and sent through IPC to the renderer. The renderer uses the six
 32x32 faces in each server-provided strip with nearest-neighbor filtering. The
 player's server-provided 128x32 atlas contains head, arms, body, and leg panels.
+The vampire atlas uses the same layout, with a pale face, red eyes and fangs.
+Non-hostile vampires appear randomly near active players and wander with animated
+limbs and smooth terrain steps. Their positions come from the server through the
+main process and IPC, so clients see the same NPCs. Snapshots arrive twice per
+second and are interpolated in the renderer. Removing the vampire manifest entry
+disables them; restart the server after changing resources.
 
 ## Run
 

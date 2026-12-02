@@ -1,0 +1,32 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { VampireViews } from '../dist/vampires.js';
+
+test('vampire views interpolate snapshots, animate walking and dispose disappearing models', () => {
+  const scene = new THREE.Scene();
+  const material = new THREE.MeshStandardMaterial();
+  const views = new VampireViews(scene, { head: material, arms: material, body: material, legs: material });
+  const actor = { id: 1, x: 0, y: 5, z: 0, heading: Math.PI * 2 - 0.1, walking: true };
+  views.snapshot([actor]);
+  const model = scene.children[0];
+  assert.equal(model.getObjectByName('head').rotation.y, Math.PI / 2);
+  const leg = model.getObjectByName('left-thigh');
+  const idle = leg.quaternion.clone();
+  views.snapshot([{ ...actor, x: 1, y: 6, heading: 0.1 }]);
+  views.update(0.25);
+  assert.equal(model.position.x, 0.5);
+  assert.equal(model.position.y, 5.5);
+  assert.ok(Math.abs(model.rotation.y - Math.PI * 2) < 1e-6);
+  assert.notDeepEqual(leg.quaternion, idle);
+  views.update(0.25);
+  assert.equal(model.position.x, 1);
+  assert.equal(model.position.y, 6);
+  let disposed = false;
+  leg.geometry.addEventListener('dispose', () => { disposed = true; });
+  views.dispose();
+  assert.equal(views.size, 0);
+  assert.equal(scene.children.length, 0);
+  assert.ok(disposed);
+  material.dispose();
+});

@@ -1,8 +1,23 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
-  encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeEntities, decodeEntities,
+  encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION } from '../dist/index.js';
+
+test('actor snapshots preserve position and reject malformed, duplicate or unbounded actors', () => {
+  const actor = { id: 5, x: -1.5, y: 6.125, z: 2.5, heading: 0.5, walking: true };
+  const encoded = encodeActors([actor]);
+  assert.deepEqual(decodeActors(encoded), [actor]);
+  assert.deepEqual(decodeActors(encodeActors([])), []);
+  assert.equal(new Decoder().push(frame(Opcode.Actors, 4, encoded))[0].opcode, Opcode.Actors);
+  assert.throws(() => decodeActors(encoded.subarray(0, -1)));
+  assert.throws(() => decodeActors(encodeActors([actor, actor])));
+  assert.throws(() => encodeActors(Array(129).fill(actor)));
+  assert.throws(() => encodeActors([{ ...actor, x: Infinity }]));
+  const invalid = Buffer.from(encoded);
+  invalid[34] = 2;
+  assert.throws(() => decodeActors(invalid));
+});
 
 test('entity catalog preserves names, types and texture bytes and rejects malformed data', () => {
   const entities = [{ name: 'player', type: 'human', png: Buffer.from([1, 2, 3]) },

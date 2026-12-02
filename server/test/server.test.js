@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 
@@ -29,7 +29,8 @@ const auth = async (login, password) =>
   login === 'alice' && password === 'correct' ? { id: '1', displayName: 'Alice' } : null;
 const textures = {
   blocks: [{ id: 0, png: Buffer.from([1, 2, 3]) }],
-  entities: [{ name: 'player', type: 'human', png: Buffer.from([4, 5]) }]
+  entities: [{ name: 'player', type: 'human', png: Buffer.from([4, 5]) },
+    { name: 'vampire', type: 'human', png: Buffer.from([6, 7]) }]
 };
 
 test('requires authentication and handles concurrent independent clients', { timeout: 10000 }, async t => {
@@ -62,6 +63,16 @@ test('requires authentication and handles concurrent independent clients', { tim
     assert.deepEqual(decodeRegion(response.body), world.getRegion({ x: -1, y: 0, z: 2 }));
   }));
   assert.equal(world.size, 1);
+  const snapshots = [];
+  for (const p of peers) {
+    p.socket.write(frame(Opcode.GetActors, 5, encodePosition({ x: 0, y: 0, z: 0 })));
+    const response = await p.next();
+    assert.equal(response.opcode, Opcode.Actors);
+    snapshots.push(decodeActors(response.body));
+  }
+  assert.ok(snapshots[0].length > 0);
+  assert.deepEqual(snapshots[0].map(actor => actor.id), snapshots[1].map(actor => actor.id));
+  assert.equal(world.size, 1, 'NPCs must not generate extra terrain regions');
 });
 
 test('rejects malformed frames and pipelined requests during authentication', { timeout: 10000 }, async t => {

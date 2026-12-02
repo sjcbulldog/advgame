@@ -84,15 +84,15 @@ export class PlayerView extends THREE.Group {
       else if (mesh.name === 'body' || mesh.name === 'shoulders') mesh.material = materials.body;
       else mesh.material = materials.legs;
     }
+  }
 
-    dispose(): void {
-      const materials = new Set<THREE.Material>();
-      for (const [mesh, original] of this.originalMaterials) {
-        mesh.geometry.dispose();
-        for (const material of Array.isArray(original) ? original : [original]) materials.add(material);
-      }
-      for (const material of materials) material.dispose();
+  dispose(): void {
+    const materials = new Set<THREE.Material>();
+    for (const [mesh, original] of this.originalMaterials) {
+      mesh.geometry.dispose();
+      for (const material of Array.isArray(original) ? original : [original]) materials.add(material);
     }
+    for (const material of materials) material.dispose();
   }
 
   clearMaterials(): void {

@@ -97,8 +97,7 @@ form.addEventListener('submit', async event => {
       loadedPlayer = await createPlayerMaterials(entity);
       try {
         const vampire = result.entities.find(item => item.name === 'vampire' && item.type === 'human');
-        if (!vampire) throw new Error('Missing human vampire texture');
-        loadedVampire = await createPlayerMaterials(vampire);
+        if (vampire) loadedVampire = await createPlayerMaterials(vampire);
       } catch (error) {
         disposePlayerMaterials(loadedPlayer);
         throw error;
@@ -116,7 +115,7 @@ form.addEventListener('submit', async event => {
     atlas = loadedAtlas;
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
-    vampires = new VampireViews(scene, loadedVampire);
+    if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
     playerView.applyMaterials(loadedPlayer);
     connected = true;
     regionSize = result.regionSize;
@@ -195,7 +194,6 @@ renderer.domElement.addEventListener('click', () => {
 document.addEventListener('pointerlockchange', () => {
   keys.clear();
   if (connected) {
-    vampires?.update(dt);
     status.textContent = document.pointerLockElement === renderer.domElement
       ? 'Mouse captured. Escape releases it.'
       : 'Click the view to capture the mouse.';
@@ -232,6 +230,7 @@ renderer.setAnimationLoop((time) => {
   const dt = Math.min((time - previousTime) / 1000, 0.1);
   previousTime = time;
   if (connected) {
+    vampires?.update(dt);
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;
     const motion = cameraRelativeMovement(new THREE.Vector3(
       Number(keys.has('KeyD')) - Number(keys.has('KeyA')),

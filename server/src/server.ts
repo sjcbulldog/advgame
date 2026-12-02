@@ -23,6 +23,7 @@ export async function startServer(options: Options): Promise<{
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
   const vampires = new Vampires(options.world.seed);
+  const hasVampires = options.textures.entities.some(entity => entity.name === 'vampire' && entity.type === 'human');
   const viewers = new Map<Socket, { center: Position; updated: number }>();
   const server = createServer(socket => {
     if (sockets.size >= 64) { socket.destroy(); return; }
@@ -81,7 +82,7 @@ export async function startServer(options: Options): Promise<{
             send(Opcode.Entities, message.id, entityBody);
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
             const center = decodePosition(message.body);
-            viewers.set(socket, { center, updated: Date.now() });
+            if (hasVampires) viewers.set(socket, { center, updated: Date.now() });
             vampires.update([...viewers.values()].map(viewer => viewer.center), 0);
             send(Opcode.Actors, message.id, encodeActors(vampires.snapshot(center)));
           } else if (state === 'ready' && message.opcode === Opcode.GetRegion) {

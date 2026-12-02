@@ -32,6 +32,8 @@ export class VampireViews {
         const model = createPlayerView();
         model.name = `vampire-${actor.id}`;
         model.applyMaterials(this.materials);
+        // The vampire face is centered in its head panel, unlike the player's.
+        model.getObjectByName('head')!.rotation.y = Math.PI / 2;
         model.position.set(actor.x, actor.y, actor.z);
         model.rotation.y = actor.heading;
         this.scene.add(model);
