@@ -4,7 +4,7 @@ import type { BlockTextureData, EntityTextureData, ObjectData } from './bridge.j
 export const BLOCK_DEF = 0x8000;
 
 const SIZE = 0.7;
-const CUBE_SIZE = 1 / 3;
+const CUBE_SIZE = 1 / 4;
 const BOB_AMPLITUDE = 0.125;
 const BOB_SPEED = 2.5;
 
