@@ -69,6 +69,20 @@ test('walking swings opposite limbs, keeps joints connected and plants a foot wi
   }
 });
 
+test('head texture face points forward with the player', () => {
+  const player = createPlayerView();
+  const head = player.getObjectByName('head');
+  const faceU = 14 / 32;
+  const faceDirection = new THREE.Vector3(-Math.cos(2 * Math.PI * faceU), 0, Math.sin(2 * Math.PI * faceU));
+  for (const heading of [0, Math.PI / 2, -Math.PI / 2]) {
+    player.rotation.y = heading;
+    player.updateMatrixWorld(true);
+    const actual = faceDirection.clone().transformDirection(head.matrixWorld);
+    const expected = new THREE.Vector3(0, 0, -1).applyQuaternion(player.quaternion);
+    assert.ok(actual.distanceTo(expected) < 1e-6);
+  }
+});
+
 test('walking settles to a neutral pose when stopped, blocked or falling', () => {
   const player = createPlayerView();
   const neutral = player.children.map(part => part.position.clone());

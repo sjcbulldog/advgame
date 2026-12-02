@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition,
-  decodeRegion, decodeTextures, decodeEntities, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, positionKey, type Position, type Region,
   type BlockTexture, type EntityTexture } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -35,9 +35,12 @@ export class WorldConnection extends EventEmitter {
   private readonly cache = new Map<string, Region>();
   private wanted = new Map<string, Position>();
   private readonly pending = new Map<number, { key: string; timer: NodeJS.Timeout }>();
-  private nextId = 4;
+  private nextId = 5;
   private ready = false;
   private lastCenter = '';
+  private actorCenter?: Position;
+  private actorTimer?: NodeJS.Timeout;
+  private actorRequest?: NodeJS.Timeout;
 
   constructor(private readonly port = 3847) { super(); }
 
@@ -88,11 +91,19 @@ export class WorldConnection extends EventEmitter {
                   const entities = decodeEntities(message.body);
                   authenticated = true;
                   this.ready = true;
+                  this.actorTimer = setInterval(() => this.requestActors(), 500);
                   clearTimeout(timer);
                   resolve({ displayName, textures, entities });
                 }
               }
             } else {
+              if (message.id === 4) {
+                if (!this.actorRequest || message.opcode !== Opcode.Actors) throw new Error('Invalid actor response');
+                clearTimeout(this.actorRequest);
+                this.actorRequest = undefined;
+                this.emit('actors', decodeActors(message.body));
+                continue;
+              }
               const request = this.pending.get(message.id);
               if (!request) throw new Error('Unexpected region response');
               clearTimeout(request.timer);
@@ -118,6 +129,10 @@ export class WorldConnection extends EventEmitter {
       });
       socket.on('close', () => {
         clearTimeout(timer);
+        clearInterval(this.actorTimer);
+        clearTimeout(this.actorRequest);
+        this.actorTimer = this.actorRequest = undefined;
+        this.actorCenter = undefined;
         body.fill(0);
         for (const request of this.pending.values()) clearTimeout(request.timer);
         this.pending.clear();
@@ -139,11 +154,12 @@ export class WorldConnection extends EventEmitter {
       throw new Error('Invalid world position');
     }
     if (!this.ready) throw new Error('Not connected');
-    const center = positionKey({
+    this.actorCenter = {
       x: Math.floor(position.x / REGION_SIZE),
       y: Math.floor(position.y / REGION_SIZE),
       z: Math.floor(position.z / REGION_SIZE)
-    });
+    };
+    const center = positionKey(this.actorCenter);
     if (center === this.lastCenter) return;
     this.lastCenter = center;
     this.wanted = new Map(surroundingRegions(position).map(p => [positionKey(p), p]));
@@ -158,11 +174,17 @@ export class WorldConnection extends EventEmitter {
       if (this.pending.size >= MAX_IN_FLIGHT) break;
       if (this.cache.has(key) || inFlight.has(key)) continue;
       const id = this.nextId++;
-      if (this.nextId > 0xffffffff) this.nextId = 4;
+      if (this.nextId > 0xffffffff) this.nextId = 5;
       const timer = setTimeout(() => this.socket?.destroy(new Error('Region request timed out')), REQUEST_TIMEOUT);
       this.pending.set(id, { key, timer });
       this.socket.write(frame(Opcode.GetRegion, id, encodePosition(p)));
     }
+  }
+
+  private requestActors(): void {
+    if (!this.ready || !this.socket || !this.actorCenter || this.actorRequest) return;
+    this.actorRequest = setTimeout(() => this.socket?.destroy(new Error('Actor request timed out')), REQUEST_TIMEOUT);
+    this.socket.write(frame(Opcode.GetActors, 4, encodePosition(this.actorCenter)));
   }
 
   disconnect(): void { this.socket?.destroy(); }

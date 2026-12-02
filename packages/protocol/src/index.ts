@@ -6,12 +6,13 @@ export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 3;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities }
+export const VERSION = 4;
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors }
 
 export interface Frame { opcode: Opcode; id: number; body: Buffer }
 export interface BlockTexture { id: number; png: Uint8Array }
 export interface EntityTexture { name: string; type: string; png: Uint8Array }
+export interface Actor extends Position { id: number; heading: number; walking: boolean }
 
 function requireValid(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid protocol message');
@@ -49,7 +50,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Entities);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Actors);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -233,4 +234,42 @@ export function decodeEntities(body: Buffer): EntityTexture[] {
   }
   requireValid(offset === body.length);
   return entities;
+}
+
+export function encodeActors(actors: Actor[]): Buffer {
+  requireValid(actors.length <= 128);
+  const body = Buffer.alloc(2 + actors.length * 33);
+  body.writeUInt16BE(actors.length);
+  for (const [i, actor] of actors.entries()) {
+    const offset = 2 + i * 33;
+    requireValid(Number.isInteger(actor.id) && actor.id > 0 && actor.id <= 0xffffffff &&
+      [actor.x, actor.y, actor.z].every(v => Number.isFinite(v) && Math.abs(v) <= (MAX_COORD + 3) * REGION_SIZE) &&
+      Number.isFinite(actor.heading) && Math.abs(actor.heading) <= Math.PI * 2 + 1e-6 &&
+      typeof actor.walking === 'boolean');
+    body.writeUInt32BE(actor.id, offset);
+    body.writeDoubleBE(actor.x, offset + 4);
+    body.writeDoubleBE(actor.y, offset + 12);
+    body.writeDoubleBE(actor.z, offset + 20);
+    body.writeFloatBE(actor.heading, offset + 28);
+    body[offset + 32] = actor.walking ? 1 : 0;
+  }
+  return body;
+}
+
+export function decodeActors(body: Buffer): Actor[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= 128 && body.length === 2 + body.readUInt16BE() * 33);
+  const actors: Actor[] = [];
+  const ids = new Set<number>();
+  for (let offset = 2; offset < body.length; offset += 33) {
+    const actor = {
+      id: body.readUInt32BE(offset), x: body.readDoubleBE(offset + 4),
+      y: body.readDoubleBE(offset + 12), z: body.readDoubleBE(offset + 20),
+      heading: body.readFloatBE(offset + 28), walking: body[offset + 32] === 1
+    };
+    requireValid(body[offset + 32] <= 1 && !ids.has(actor.id));
+    encodeActors([actor]);
+    ids.add(actor.id);
+    actors.push(actor);
+  }
+  return actors;
 }

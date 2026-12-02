@@ -25,12 +25,16 @@ console command. There are no built-in accounts.
 
 `npm start` builds the TypeScript client and protocol before launching Electron.
 WASD walks at 12 blocks/second relative to the camera: W/S move forward/backward
-and A/D strafe left/right, including after camera rotation. Left/Right arrows
-rotate the camera around the current position at 90 degrees/second. Up/Down
+and A/D strafe left/right, including after camera rotation. Click the view to
+capture the mouse; moving it left/right turns the player and eye-level camera
+together. Escape releases it. A crosshair is centered in the rendered view.
+Left/Right arrows remain turn aliases at 90 degrees/second. Up/Down
 arrows and Q/E no longer move vertically. Press Space to jump up to 1.5 blocks;
 release and press again after landing to jump again.
 
-The close-follow camera frames a 1.8-block-tall player with a spherical head and
+The first-person camera sits at eye height (1.6 blocks above the feet) and looks
+along the player's facing direction. The local avatar is hidden in first person
+to avoid seeing inside its head. The 1.8-block-tall player has a spherical head and
 connected tube body and limbs. Walking animates opposing arms and bent knees,
 lifts the swinging foot, and settles to an idle pose when stopped, blocked, or
 falling. It appears only once loaded terrain supplies a clear, supported spawn near

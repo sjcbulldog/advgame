@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { createRegionView, regionIsNearby, regionKey } from './region-view.js';
 import { cameraRelativeMovement } from './movement.js';
-import { createPlayerView, PLAYER_HEIGHT, type PlayerMaterials } from './player.js';
+import { createPlayerView, type PlayerMaterials } from './player.js';
+import { turnWithMouse, updateFirstPersonCamera } from './first-person.js';
 import { GroundedPlayer } from './grounded-player.js';
 import { Terrain } from './terrain.js';
+import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition } from './bridge.js';
 
@@ -15,7 +17,8 @@ const submit = document.querySelector<HTMLButtonElement>('#connect');
 const disconnect = document.querySelector<HTMLButtonElement>('#disconnect');
 const status = document.getElementById('status');
 const coordinates = document.getElementById('coordinates');
-if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates) {
+const crosshair = document.getElementById('crosshair');
+if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair) {
   throw new Error('Missing world viewer elements');
 }
 
@@ -29,6 +32,8 @@ container.appendChild(renderer.domElement);
 
 let atlas: TextureAtlas | undefined;
 let playerMaterials: PlayerMaterials | undefined;
+let vampireMaterials: PlayerMaterials | undefined;
+let vampires: VampireViews | undefined;
 const regions = new Map<string, { position: WorldPosition; mesh: THREE.Mesh }>();
 const position = { x: 0.5, y: 12, z: 0.5 };
 const streamedPosition = { ...position };
@@ -41,9 +46,7 @@ let previousTime = 0;
 let movePending = false;
 let connectionGeneration = 0;
 let heading = 0;
-const cameraOffset = new THREE.Vector3(3, 2.5, 4);
-const up = new THREE.Vector3(0, 1, 0);
-const target = new THREE.Vector3();
+const cameraOffset = new THREE.Vector3(0, 0, 1);
 const playerView = createPlayerView();
 playerView.visible = false;
 scene.add(playerView);
@@ -87,10 +90,19 @@ form.addEventListener('submit', async event => {
     passwordInput.value = '';
     const loadedAtlas = await createTextureAtlas(result.textures);
     let loadedPlayer: PlayerMaterials;
+    let loadedVampire: PlayerMaterials | undefined;
     try {
       const entity = result.entities.find(item => item.name === 'player' && item.type === 'human');
       if (!entity) throw new Error('Missing human player texture');
       loadedPlayer = await createPlayerMaterials(entity);
+      try {
+        const vampire = result.entities.find(item => item.name === 'vampire' && item.type === 'human');
+        if (!vampire) throw new Error('Missing human vampire texture');
+        loadedVampire = await createPlayerMaterials(vampire);
+      } catch (error) {
+        disposePlayerMaterials(loadedPlayer);
+        throw error;
+      }
     } catch (error) {
       disposeTextureAtlas(loadedAtlas);
       throw error;
@@ -98,10 +110,13 @@ form.addEventListener('submit', async event => {
     if (generation !== connectionGeneration) {
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
+      if (loadedVampire) disposePlayerMaterials(loadedVampire);
       return;
     }
     atlas = loadedAtlas;
     playerMaterials = loadedPlayer;
+    vampireMaterials = loadedVampire;
+    vampires = new VampireViews(scene, loadedVampire);
     playerView.applyMaterials(loadedPlayer);
     connected = true;
     regionSize = result.regionSize;
@@ -113,6 +128,7 @@ form.addEventListener('submit', async event => {
     player = new GroundedPlayer(position, (x, y, z) => terrain.getBlock(x, y, z));
     playerView.resetWalking();
     playerView.visible = false;
+    crosshair.hidden = false;
     loginInput.blur();
     passwordInput.blur();
     form.hidden = true;
@@ -142,10 +158,18 @@ window.adv.onStatus(message => {
     keys.clear();
     clearRegions();
     playerView.visible = false;
+    crosshair.hidden = true;
+    document.exitPointerLock();
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     playerView.clearMaterials();
     if (playerMaterials) { disposePlayerMaterials(playerMaterials); playerMaterials = undefined; }
+    vampires?.dispose();
+    vampires = undefined;
+    if (vampireMaterials) { disposePlayerMaterials(vampireMaterials); vampireMaterials = undefined; }
   }
+});
+window.adv.onActors(actors => {
+  if (connected) vampires?.snapshot(actors);
 });
 window.adv.onRegion(region => {
   if (!connected || !atlas || !regionIsNearby(region, streamedPosition, regionSize, radius)) return;
@@ -162,6 +186,26 @@ window.adv.onRegion(region => {
   }
 });
 
+renderer.domElement.addEventListener('click', () => {
+  if (!connected || !player.spawned || document.pointerLockElement) return;
+  void renderer.domElement.requestPointerLock().catch(error => {
+    status.textContent = `Mouse capture failed: ${(error as Error).message}`;
+  });
+});
+document.addEventListener('pointerlockchange', () => {
+  keys.clear();
+  if (connected) {
+    vampires?.update(dt);
+    status.textContent = document.pointerLockElement === renderer.domElement
+      ? 'Mouse captured. Escape releases it.'
+      : 'Click the view to capture the mouse.';
+  }
+});
+document.addEventListener('mousemove', event => {
+  if (connected && document.pointerLockElement === renderer.domElement) {
+    heading = turnWithMouse(heading, event.movementX);
+  }
+});
 window.addEventListener('keydown', event => {
   if (event.target instanceof HTMLInputElement || !connected) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
@@ -201,11 +245,10 @@ renderer.setAnimationLoop((time) => {
     const oldZ = position.z;
     player.update(dx, dz, dt);
     playerView.updateWalking(Math.hypot(position.x - oldX, position.z - oldZ), dt, player.grounded);
-    playerView.visible = player.spawned;
+    // Hide the local avatar so the eye-level camera cannot see inside its head.
+    playerView.visible = false;
     playerView.position.set(position.x, position.y, position.z);
-    if (position.x !== oldX || position.z !== oldZ) {
-      playerView.rotation.y = Math.atan2(oldX - position.x, oldZ - position.z);
-    }
+    playerView.rotation.y = heading;
     if (time - lastMove > 200 && !movePending) {
       lastMove = time;
       movePending = true;
@@ -214,11 +257,9 @@ renderer.setAnimationLoop((time) => {
       }).finally(() => { movePending = false; });
     }
   }
-  target.set(position.x, position.y + PLAYER_HEIGHT / 2, position.z);
-  camera.position.copy(cameraOffset).applyAxisAngle(up, heading).add(target);
-  camera.lookAt(target);
+  updateFirstPersonCamera(camera, position, heading);
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
-  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement}`;
+  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;
   renderer.render(scene, camera);
 });

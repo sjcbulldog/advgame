@@ -21,6 +21,11 @@
             "name" : "player",
             "type" : "human",
             "image" : "player.png"
+        },
+        {
+            "name" : "vampire",
+            "type" : "human",
+            "image" : "vampire.png"
         }
     ]
 }

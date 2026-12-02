@@ -1,5 +1,7 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { Decoder, Opcode, frame, decodeLogin, decodePosition, encodeRegion, encodeTextures, encodeEntities, type BlockTexture, type EntityTexture } from '@adv/protocol';
+import { Decoder, Opcode, frame, decodeLogin, decodePosition, encodeRegion, encodeTextures, encodeEntities,
+  encodeActors, type Position, type BlockTexture, type EntityTexture } from '@adv/protocol';
+import { Vampires } from './vampires.js';
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
 
@@ -20,6 +22,8 @@ export async function startServer(options: Options): Promise<{
   let authenticating = 0;
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
+  const vampires = new Vampires(options.world.seed);
+  const viewers = new Map<Socket, { center: Position; updated: number }>();
   const server = createServer(socket => {
     if (sockets.size >= 64) { socket.destroy(); return; }
     sockets.add(socket);
@@ -75,6 +79,11 @@ export async function startServer(options: Options): Promise<{
             send(Opcode.Textures, message.id, textureBody);
           } else if (state === 'ready' && message.opcode === Opcode.GetEntities && message.body.length === 0) {
             send(Opcode.Entities, message.id, entityBody);
+          } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
+            const center = decodePosition(message.body);
+            viewers.set(socket, { center, updated: Date.now() });
+            vampires.update([...viewers.values()].map(viewer => viewer.center), 0);
+            send(Opcode.Actors, message.id, encodeActors(vampires.snapshot(center)));
           } else if (state === 'ready' && message.opcode === Opcode.GetRegion) {
             const p = decodePosition(message.body);
             try {
@@ -92,7 +101,7 @@ export async function startServer(options: Options): Promise<{
       }
     });
     socket.on('error', () => socket.destroy());
-    socket.on('close', () => { state = 'closed'; clearTimeout(timer); sockets.delete(socket); });
+    socket.on('close', () => { state = 'closed'; clearTimeout(timer); sockets.delete(socket); viewers.delete(socket); });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -103,10 +112,18 @@ export async function startServer(options: Options): Promise<{
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Missing TCP address');
+  let previousTick = Date.now();
+  const simulation = setInterval(() => {
+    const now = Date.now();
+    for (const [socket, viewer] of viewers) if (now - viewer.updated > 5000) viewers.delete(socket);
+    vampires.update([...viewers.values()].map(viewer => viewer.center), Math.min((now - previousTick) / 1000, 0.1));
+    previousTick = now;
+  }, 50);
   return {
     server,
     port: address.port,
     async close() {
+      clearInterval(simulation);
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       for (const socket of sockets) socket.destroy();
       await closed;

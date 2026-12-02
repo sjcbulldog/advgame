@@ -13,7 +13,7 @@
         <div>
           <p class="eyebrow">A LITTLE WORLD OF CUBES</p>
           <h1>Cube World<span>.</span></h1>
-          <p class="subtitle">WASD to walk. Left/Right to rotate. Space to jump.</p>
+          <p class="subtitle">Click the view for mouse look. WASD to walk. Space to jump. Escape releases the mouse.</p>
         </div>
         <button id="disconnect" type="button" hidden>Disconnect</button>
       </header>
@@ -23,7 +23,9 @@
         <button id="connect" type="submit">Connect</button>
       </form>
       <p id="status" role="status">Disconnected. Connect to advserve to load the world.</p>
-      <div id="scene" role="img" aria-label="A streamed three-dimensional cube world"></div>
+      <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
+        <div id="crosshair" aria-hidden="true" hidden></div>
+      </div>
       <footer><span class="dot"></span> <span id="coordinates"></span></footer>
     </main>
     <script type="importmap">

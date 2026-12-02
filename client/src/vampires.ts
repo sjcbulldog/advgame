@@ -1,0 +1,66 @@
+import * as THREE from 'three';
+import { createPlayerView, type PlayerView, type PlayerMaterials } from './player.js';
+import type { ActorData } from './bridge.js';
+
+interface View {
+  model: PlayerView;
+  from: THREE.Vector3;
+  fromHeading: number;
+  target: ActorData;
+  elapsed: number;
+}
+
+export class VampireViews {
+  private readonly views = new Map<number, View>();
+
+  constructor(private readonly scene: THREE.Scene, private readonly materials: PlayerMaterials) {}
+
+  get size(): number { return this.views.size; }
+
+  snapshot(actors: ActorData[]): void {
+    const wanted = new Set(actors.map(actor => actor.id));
+    for (const [id, view] of this.views) {
+      if (!wanted.has(id)) {
+        this.scene.remove(view.model);
+        view.model.dispose();
+        this.views.delete(id);
+      }
+    }
+    for (const actor of actors) {
+      let view = this.views.get(actor.id);
+      if (!view) {
+        const model = createPlayerView();
+        model.name = `vampire-${actor.id}`;
+        model.applyMaterials(this.materials);
+        model.position.set(actor.x, actor.y, actor.z);
+        model.rotation.y = actor.heading;
+        this.scene.add(model);
+        view = { model, from: model.position.clone(), fromHeading: actor.heading, target: actor, elapsed: 0 };
+        this.views.set(actor.id, view);
+      }
+      view.from.copy(view.model.position);
+      view.fromHeading = view.model.rotation.y;
+      view.target = actor;
+      view.elapsed = 0;
+    }
+  }
+
+  update(dt: number): void {
+    for (const view of this.views.values()) {
+      view.elapsed += dt;
+      const alpha = Math.min(view.elapsed / 0.5, 1);
+      const oldX = view.model.position.x;
+      const oldZ = view.model.position.z;
+      view.model.position.set(
+        THREE.MathUtils.lerp(view.from.x, view.target.x, alpha),
+        THREE.MathUtils.lerp(view.from.y, view.target.y, alpha),
+        THREE.MathUtils.lerp(view.from.z, view.target.z, alpha)
+      );
+      const turn = Math.atan2(Math.sin(view.target.heading - view.fromHeading), Math.cos(view.target.heading - view.fromHeading));
+      view.model.rotation.y = view.fromHeading + turn * alpha;
+      view.model.updateWalking(Math.hypot(view.model.position.x - oldX, view.model.position.z - oldZ), dt, true);
+    }
+  }
+
+  dispose(): void { this.snapshot([]); }
+}

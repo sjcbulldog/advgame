@@ -9,7 +9,7 @@ export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-function height(x: number, z: number, seed: number): number {
+export function terrainHeight(x: number, z: number, seed: number): number {
   return Math.floor(4 + 3 * Math.sin((x + seed % 1000) / 18) + 2 * Math.cos((z - seed % 997) / 15));
 }
 
@@ -18,7 +18,7 @@ export function generateRegion(p: Position, seed: number): Region {
   const blocks = new Uint16Array(REGION_VOLUME).fill(EMPTY);
   for (let z = 0; z < REGION_SIZE; z++) {
     for (let x = 0; x < REGION_SIZE; x++) {
-      const top = height(p.x * REGION_SIZE + x, p.z * REGION_SIZE + z, seed);
+      const top = terrainHeight(p.x * REGION_SIZE + x, p.z * REGION_SIZE + z, seed);
       for (let y = 0; y < REGION_SIZE; y++) {
         const altitude = p.y * REGION_SIZE + y;
         if (altitude <= top) {

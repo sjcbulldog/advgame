@@ -57,7 +57,11 @@ button:hover { background: #ffffff18; }
 button:focus-visible { outline: 2px solid #a89cff; outline-offset: 3px; }
 button span { margin-left: 9px; font-size: 16px; }
 
-#scene { flex: 1; min-height: 0; }
+#scene { flex: 1; min-height: 0; position: relative; }
+#crosshair { position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); pointer-events: none; }
+#crosshair::before, #crosshair::after { content: ""; position: absolute; background: white; box-shadow: 0 0 2px black; }
+#crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+#crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
 #login-form { display: flex; align-items: end; gap: 16px; margin-top: 20px; flex-wrap: wrap; }
 label { display: flex; flex-direction: column; gap: 6px; color: #9aa8c2; font-size: 13px; }
 input { background: #10182b; border: 1px solid #49546e; border-radius: 6px; color: #f3f5ff; padding: 10px; font: inherit; }

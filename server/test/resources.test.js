@@ -12,9 +12,12 @@ test('loads the configured block PNGs using world type IDs', async () => {
     assert.equal(Buffer.from(texture.png).readUInt32BE(16), 192);
     assert.equal(Buffer.from(texture.png).readUInt32BE(20), 32);
   }
-  assert.deepEqual(entities.map(({ name, type }) => ({ name, type })), [{ name: 'player', type: 'human' }]);
-  assert.equal(Buffer.from(entities[0].png).readUInt32BE(16), 128);
-  assert.equal(Buffer.from(entities[0].png).readUInt32BE(20), 32);
+  assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
+    [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }]);
+  for (const entity of entities) {
+    assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);
+    assert.equal(Buffer.from(entity.png).readUInt32BE(20), 32);
+  }
 });
 
 test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async t => {

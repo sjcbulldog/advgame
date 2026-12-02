@@ -44,6 +44,9 @@ function createWindow(): void {
   connection.on('region', region => {
     if (!window.isDestroyed()) window.webContents.send('adv:region', region);
   });
+  connection.on('actors', actors => {
+    if (!window.isDestroyed()) window.webContents.send('adv:actors', actors);
+  });
   connection.on('status', message => {
     if (!window.isDestroyed()) window.webContents.send('adv:status', message);
   });
@@ -65,7 +68,18 @@ app.whenReady().then(() => {
     } catch { /* Invalid and non-local URLs are blocked. */ }
     callback({ cancel: !allowed });
   });
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  const trustedView = (contents: Electron.WebContents | null) => {
+    if (!contents || contents.isDestroyed()) return false;
+    try {
+      return path.resolve(fileURLToPath(contents.getURL())) === path.join(app.getAppPath(), 'src', 'index.html');
+    } catch { return false; }
+  };
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(permission === 'pointerLock' && trustedView(contents));
+  });
+  session.defaultSession.setPermissionCheckHandler((contents, permission) => {
+    return permission === 'pointerLock' && trustedView(contents);
+  });
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

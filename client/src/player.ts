@@ -53,6 +53,8 @@ export class PlayerView extends THREE.Group {
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 20, 12), skin);
     head.name = 'head';
     head.position.y = PLAYER_HEIGHT - 0.2;
+    // The face is centered at pixel 14 of the 32-pixel head panel; forward is -Z.
+    head.rotation.y = 2 * Math.PI * (0.75 - 14 / 32);
     this.add(head);
     tube('neck', [0, 1.3, 0], [0, 1.47, 0], 0.06, skin);
     tube('body', [0, 0.78, 0], [0, 1.3, 0], 0.09, shirt);
@@ -81,6 +83,15 @@ export class PlayerView extends THREE.Group {
       else if (mesh.name.includes('arm') || mesh.name.includes('forearm')) mesh.material = materials.arms;
       else if (mesh.name === 'body' || mesh.name === 'shoulders') mesh.material = materials.body;
       else mesh.material = materials.legs;
+    }
+
+    dispose(): void {
+      const materials = new Set<THREE.Material>();
+      for (const [mesh, original] of this.originalMaterials) {
+        mesh.geometry.dispose();
+        for (const material of Array.isArray(original) ? original : [original]) materials.add(material);
+      }
+      for (const material of materials) material.dispose();
     }
   }
 

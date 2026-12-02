@@ -184,6 +184,25 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
   const afterRightRotation = await call('Page.captureScreenshot');
   assert.ok(afterRightRotation.result.data !== afterRotation.result.data, 'Right arrow should rotate the view');
+  assert.equal(await evaluate('document.querySelector("#crosshair").hidden'), false);
+  const aim = await evaluate(`(() => {
+    const scene = document.querySelector('#scene').getBoundingClientRect();
+    const cross = document.querySelector('#crosshair').getBoundingClientRect();
+    return { x: scene.x + scene.width / 2, y: scene.y + scene.height / 2,
+      dx: Math.abs(cross.x + cross.width / 2 - scene.x - scene.width / 2),
+      dy: Math.abs(cross.y + cross.height / 2 - scene.y - scene.height / 2) };
+  })()`);
+  assert.ok(aim.dx < 1 && aim.dy < 1);
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: aim.x, y: aim.y, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: aim.x, y: aim.y, button: 'left', clickCount: 1 });
+  await eventually(() => evaluate('document.pointerLockElement === document.querySelector("#scene canvas")'));
+  const beforeMouse = await call('Page.captureScreenshot');
+  await evaluate('document.dispatchEvent(new MouseEvent("mousemove", { movementX: 200 })); true');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const afterMouse = await call('Page.captureScreenshot');
+  assert.ok(beforeMouse.result.data !== afterMouse.result.data, 'Captured mouse turns the view');
+  await evaluate('document.dispatchEvent(new MouseEvent("mousemove", { movementX: -200 })); document.exitPointerLock(); true');
+  await eventually(() => evaluate('document.pointerLockElement === null'));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
   await new Promise(resolve => setTimeout(resolve, 300));
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
