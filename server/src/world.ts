@@ -4,17 +4,65 @@ import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
+import { buildingBlock, levelAt, nearBuilding, siteInCell, type Site } from './buildings.js';
+export { setBuildings, parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
 
 export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-export function terrainHeight(x: number, z: number, seed: number): number {
-  return Math.floor(4 + 3 * Math.sin((x + seed % 1000) / 18) + 2 * Math.cos((z - seed % 997) / 15));
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5;
+export const WATER_LEVEL = 0;
+const TREE_RADIUS = 2;
+
+export const MOUNTAIN_HEIGHT = 26;
+export const LAKE_DEPTH = 9;
+const SNOWLESS_PEAK = 14;
+const MAX_TREE_GROUND = 10;
+
+const smooth = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
+
+// Distance from spawn (Chebyshev) beyond which the terrain is allowed to depart from the gentle starting hills.
+function awayFromSpawn(x: number, z: number, inner: number, outer: number): number {
+  return smooth((Math.max(Math.abs(x), Math.abs(z)) - inner) / (outer - inner));
 }
 
-export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4;
-const TREE_RADIUS = 2;
+// Lakes are broad depressions where a smooth periodic field exceeds a threshold. The depth ramps up smoothly from the shore.
+function lakeStrength(x: number, z: number, seed: number): number {
+  const field = (Math.sin((x + seed % 613) / 21) + Math.cos((z - seed % 577) / 25) + Math.sin((x - z + seed % 211) / 37)) / 3;
+  return smooth((field - 0.55) / 0.35) * awayFromSpawn(x, z, 12, 20);
+}
+
+// Mountains are ridged, so they form chains and peaks rather than uniform bumps.
+function mountainStrength(x: number, z: number, seed: number): number {
+  const field = (Math.sin((x - seed % 701) / 47 + Math.cos(z / 61)) + Math.cos((z + seed % 509) / 53 - Math.sin(x / 71)) + Math.sin((x + z) / 89)) / 3;
+  const ridge = 1 - Math.abs(Math.sin((x * 0.6 + z * 0.8) / 11 + field * 4)) * 0.35;
+  return smooth((field - 0.2) / 0.4) * ridge * awayFromSpawn(x, z, 30, 60);
+}
+
+export function terrainHeight(x: number, z: number, seed: number): number {
+  return levelAt(x, z, seed, baseHeight) ?? baseHeight(x, z, seed);
+}
+
+// The building planned for a grid cell, for tests and tools.
+export function buildingSite(cx: number, cz: number, seed: number): Site | null {
+  return siteInCell(cx, cz, seed, baseHeight);
+}
+
+function baseHeight(x: number, z: number, seed: number): number {
+  const lake = lakeStrength(x, z, seed);
+  const mountain = mountainStrength(x, z, seed) * (1 - lake);
+  const land = 4 + 3 * Math.sin((x + seed % 1000) / 18) + 2 * Math.cos((z - seed % 997) / 15) + MOUNTAIN_HEIGHT * mountain;
+  return Math.floor(land + (-LAKE_DEPTH - land) * lake);
+}
+
+// Forests and open fields are broad zones; elsewhere trees are scattered.
+function treeSpacing(x: number, z: number, seed: number): number {
+  const zone = (Math.sin((x + seed % 389) / 33) + Math.cos((z - seed % 439) / 29) + Math.sin((x + z) / 53)) / 3;
+  if (zone > 0.2) return 6;
+  if (zone < -0.05) return 0;
+  return 70;
+}
 
 function treeHash(x: number, z: number, seed: number): number {
   let n = (Math.imul(x, 668265263) ^ Math.imul(z, 374761393) ^ Math.imul(seed, 1274126177)) >>> 0;
@@ -23,10 +71,16 @@ function treeHash(x: number, z: number, seed: number): number {
 }
 
 function treeHeight(x: number, z: number, seed: number): number | undefined {
-  // Roughly one column in 40 grows a tree; the area around the spawn point stays clear.
+  // The area around the spawn point stays clear.
   if (Math.abs(x) <= 4 && Math.abs(z) <= 4) return undefined;
+  if (nearBuilding(x, z, seed, baseHeight)) return undefined;
+  const spacing = treeSpacing(x, z, seed);
+  if (spacing === 0) return undefined;
+  // No trees in lakes, at their edge, or on high mountain slopes.
+  const ground = terrainHeight(x, z, seed);
+  if (ground <= WATER_LEVEL || ground > MAX_TREE_GROUND) return undefined;
   const value = treeHash(x, z, seed);
-  return value % 40 === 0 ? 4 + (value >>> 8) % 3 : undefined;
+  return value % spacing === 0 ? 4 + (value >>> 8) % 3 : undefined;
 }
 
 export function isTrunk(x: number, z: number, seed: number): boolean {
@@ -76,9 +130,14 @@ export function generateRegion(p: Position, seed: number): Region {
         const altitude = p.y * REGION_SIZE + y;
         const index = x + REGION_SIZE * (y + REGION_SIZE * z);
         if (altitude <= top) {
-          blocks[index] = altitude === top ? GRASS : altitude > top - 4 ? DIRT : STONE;
+          // Lake beds are dirt and high peaks are bare stone rather than grass.
+          if (altitude === top) blocks[index] = buildingBlock(wx, altitude, wz, seed, baseHeight) ?? (top < WATER_LEVEL ? DIRT : top > SNOWLESS_PEAK ? STONE : GRASS);
+          else blocks[index] = altitude > top - 4 && top <= SNOWLESS_PEAK ? DIRT : STONE;
+        } else if (altitude <= WATER_LEVEL) {
+          blocks[index] = WATER;
         } else {
-          const tree = trees.get(altitude);
+          const built = buildingBlock(wx, altitude, wz, seed, baseHeight);
+          const tree = built ?? trees.get(altitude);
           if (tree !== undefined) blocks[index] = tree;
         }
       }

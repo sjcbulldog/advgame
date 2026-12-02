@@ -40,6 +40,21 @@ test('meshing selects the correct atlas tile for each face and block type', () =
   mesh.geometry.dispose(); material.dispose();
 });
 
+test('water renders as a translucent child mesh and the blocks beneath it stay visible', () => {
+  const material = new THREE.MeshStandardMaterial();
+  const water = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 });
+  const atlas = { material, water, rows: new Map([[1, 1], [5, 2]]), height: 96 };
+  // A dirt block under one water block in a 2-high column.
+  const blocks = new Uint16Array(8).fill(EMPTY);
+  blocks[0] = 1; blocks[2] = 5;
+  const mesh = createRegionView({ x: 0, y: 0, z: 0, blocks }, 2, material, atlas);
+  assert.equal(mesh.children.length, 1);
+  assert.equal(mesh.children[0].material, water);
+  assert.ok(mesh.children[0].geometry.getAttribute('position').count >= 6);
+  assert.equal(mesh.geometry.getAttribute('position').count, 36);
+  mesh.geometry.dispose(); mesh.children[0].geometry.dispose(); material.dispose(); water.dispose();
+});
+
 test('main-process streaming deduplicates requests and loads only new regions after movement', { timeout: 10000 }, async t => {
   const requested = [];
   const sockets = new Set();

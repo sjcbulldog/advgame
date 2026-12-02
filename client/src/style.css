@@ -58,6 +58,8 @@ button:focus-visible { outline: 2px solid #a89cff; outline-offset: 3px; }
 button span { margin-left: 9px; font-size: 16px; }
 
 #scene { flex: 1; min-height: 0; position: relative; }
+#underwater { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(40, 110, 200, 0.28) 40%, rgba(10, 50, 130, 0.5) 100%); pointer-events: none; }
+#underwater[hidden] { display: none; }
 #crosshair { position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); pointer-events: none; }
 #crosshair::before, #crosshair::after { content: ""; position: absolute; background: white; box-shadow: 0 0 2px black; }
 #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }

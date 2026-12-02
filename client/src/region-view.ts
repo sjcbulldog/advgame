@@ -3,6 +3,7 @@ import type { RegionData, WorldPosition } from './bridge.js';
 import type { TextureAtlas } from './textures.js';
 
 const EMPTY = 65535;
+const WATER = 5;
 const colors = [new THREE.Color(0x61a653), new THREE.Color(0x795238), new THREE.Color(0x929ba5)];
 const fallback = new THREE.Color(0xff00ff);
 const white = new THREE.Color(0xffffff);
@@ -23,36 +24,61 @@ export function regionIsNearby(region: WorldPosition, position: WorldPosition, s
     Math.abs(region.z - Math.floor(position.z / size)) <= radius;
 }
 
+interface Buffers { positions: number[]; normals: number[]; colors: number[]; uvs: number[] }
+
+function buildGeometry(buffers: Buffers, withUvs: boolean): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(buffers.positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(buffers.normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(buffers.colors, 3));
+  if (withUvs) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(buffers.uvs, 2));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+// Frees the region's geometry, including its water child mesh.
+export function disposeRegionView(mesh: THREE.Mesh): void {
+  mesh.geometry.dispose();
+  for (const child of mesh.children) if (child instanceof THREE.Mesh) child.geometry.dispose();
+}
+
+// Water is drawn as a separate translucent child mesh so the blocks beneath it stay visible.
 export function createRegionView(region: RegionData, size: number, material: THREE.Material, atlas?: TextureAtlas): THREE.Mesh {
   if (region.blocks.length !== size ** 3) throw new Error('Invalid region block count');
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const vertexColors: number[] = [];
-  const uvs: number[] = [];
+  const solid: Buffers = { positions: [], normals: [], colors: [], uvs: [] };
+  const water: Buffers = { positions: [], normals: [], colors: [], uvs: [] };
+  const waterMaterial = atlas?.water;
   const faceTiles = [2, 3, 0, 1, 4, 5];
   const uvCorners = [[0, 0], [1, 0], [1, 1], [0, 1]];
-  const at = (x: number, y: number, z: number) =>
-    x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= size
-      ? EMPTY : region.blocks[x + size * (y + size * z)];
+  const inside = (x: number, y: number, z: number) => x >= 0 && y >= 0 && z >= 0 && x < size && y < size && z < size;
+  const at = (x: number, y: number, z: number) => inside(x, y, z) ? region.blocks[x + size * (y + size * z)] : EMPTY;
   for (let z = 0; z < size; z++) {
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const type = at(x, y, z);
         if (type === EMPTY) continue;
+        const isWater = waterMaterial !== undefined && type === WATER;
+        const target = isWater ? water : solid;
         const color = colors[type] ?? (atlas ? white : fallback);
         for (const [faceIndex, face] of faces.entries()) {
           const [dx, dy, dz] = face.normal;
-          if (at(x + dx, y + dy, z + dz) !== EMPTY) continue;
+          const neighbor = at(x + dx, y + dy, z + dz);
+          if (isWater) {
+            // Only the surface (and anything facing air) is drawn; borders with other regions are left open.
+            if (neighbor !== EMPTY || (!inside(x + dx, y + dy, z + dz) && dy !== 1)) continue;
+          } else if (neighbor !== EMPTY && !(waterMaterial && neighbor === WATER)) continue;
           for (const index of [0, 1, 2, 0, 2, 3]) {
             const corner = face.corners[index];
-            positions.push(x + corner[0], y + corner[1], z + corner[2]);
-            normals.push(dx, dy, dz);
-            vertexColors.push(color.r, color.g, color.b);
+            // The surface sits slightly below the top of the block, like a real water level.
+            const lowered = isWater && corner[1] === 1 ? 0.1 : 0;
+            target.positions.push(x + corner[0], y + corner[1] - lowered, z + corner[2]);
+            target.normals.push(dx, dy, dz);
+            target.colors.push(color.r, color.g, color.b);
             if (atlas) {
               const row = atlas.rows.get(type) ?? 0;
               const [u, v] = uvCorners[index];
               const tile = faceTiles[faceIndex];
-              uvs.push((tile * 32 + 0.5 + u * 31) / 192,
+              target.uvs.push((tile * 32 + 0.5 + u * 31) / 192,
                 1 - (row * 32 + 31.5 - v * 31) / atlas.height);
             }
           }
@@ -60,13 +86,13 @@ export function createRegionView(region: RegionData, size: number, material: THR
       }
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
-  if (atlas) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(buildGeometry(solid, atlas !== undefined), material);
+  if (waterMaterial && water.positions.length) {
+    const surface = new THREE.Mesh(buildGeometry(water, true), waterMaterial);
+    surface.renderOrder = 1;
+    mesh.add(surface);
+  }
   mesh.position.set(region.x * size, region.y * size, region.z * size);
   return mesh;
 }
+

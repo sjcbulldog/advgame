@@ -3,8 +3,50 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, WATER, WATER_LEVEL } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
+
+test('houses sit on levelled treeless ground with materials, a door and a roof sloping with the base length', () => {
+  const seed = 42;
+  const def = { id: 0, type: 'house', name: 'House', width: 8, length: 8, height: 4, sides: 3, floor: 1, roof: 2 };
+  setBuildings([def]);
+  try {
+    let site;
+    for (let cx = 0; cx < 6 && !site; cx++) site = buildingSite(cx, 0, seed);
+    assert.ok(site, 'houses should be generated readily');
+    const { x, z, level } = site;
+    const world = new WorldStore(seed);
+    const at = (dx, dy, dz) => world.getBlock({ x: x + dx, y: level + dy, z: z + dz });
+    for (let dx = -1; dx <= 8; dx++) for (let dz = -1; dz <= 8; dz++) assert.equal(terrainHeight(x + dx, z + dz, seed), level);
+    for (let dx = -3; dx <= 10; dx++) for (let dz = -3; dz <= 10; dz++) assert.equal(isTrunk(x + dx, z + dz, seed), false);
+    assert.equal(at(3, 0, 3), def.floor);
+    assert.equal(at(0, 2, 3), def.sides);
+    assert.equal(at(4, 1, 0), EMPTY);
+    assert.equal(at(4, 3, 0), def.sides);
+    assert.equal(at(3, 2, 3), EMPTY);
+    // Roof rises one block per row from the front to the middle and falls back down.
+    for (const [dz, rise] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 4], [5, 3], [6, 2], [7, 1]]) {
+      assert.equal(at(3, 4 + rise, dz), def.roof);
+      assert.equal(at(3, 5 + rise, dz), EMPTY);
+    }
+  } finally { setBuildings([]); }
+});
+
+test('lakes are filled with water up to the water level over a dirt bed, and spawn stays dry', () => {
+  const seed = 42;
+  let lakeColumn;
+  for (let x = -300; x < 300 && !lakeColumn; x++) for (let z = -300; z < 300; z++) {
+    if (terrainHeight(x, z, seed) < WATER_LEVEL) { lakeColumn = { x, z }; break; }
+  }
+  assert.ok(lakeColumn, 'the world should contain lakes');
+  const top = terrainHeight(lakeColumn.x, lakeColumn.z, seed);
+  const world = new WorldStore(seed);
+  const block = y => world.getBlock({ x: lakeColumn.x, y, z: lakeColumn.z });
+  assert.equal(block(top), 1);
+  for (let y = top + 1; y <= WATER_LEVEL; y++) assert.equal(block(y), WATER);
+  assert.equal(block(WATER_LEVEL + 1), EMPTY);
+  for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) assert.ok(terrainHeight(x, z, seed) >= WATER_LEVEL);
+});
 
 test('trees are generated with trunks on grass, leaves above, and match across region borders', () => {
   const seed = 99;

@@ -7,7 +7,8 @@ import { loadTextures } from '../dist/resources.js';
 
 test('loads the configured block PNGs using world type IDs', async () => {
   const { blocks, entities, objects } = await loadTextures();
-  assert.deepEqual(blocks.map(texture => texture.id), [0, 1, 2, 3, 4]);
+  assert.deepEqual(blocks.map(texture => texture.id), [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(blocks.find(texture => texture.id === 5).solid, false);
   for (const texture of blocks) {
     assert.equal(Buffer.from(texture.png).readUInt32BE(16), 192);
     assert.equal(Buffer.from(texture.png).readUInt32BE(20), 32);
@@ -32,22 +33,31 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const player = { name: 'player', type: 'human', image: 'player.png' };
   const writeManifest = (blocks, entities = [player], extra = {}) =>
     writeFile(manifest, JSON.stringify({ version: '1.0', worlddir: 'world', blocks, entities, ...extra }));
-  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves'][id], image: 'grass.png' });
-  await writeManifest([block(0), block(1), block(2), block(3), block(4)]);
+  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks'][id], image: 'grass.png' });
+  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6)];
+  await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
-  await writeManifest([block(0), block(1), block(2), block(3), block(4)], [player], { version: '2.0' });
+  const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };
+  await writeManifest(valid, [player], { buildings: [building] });
+  const loaded = (await loadTextures(manifest)).buildings;
+  assert.deepEqual(loaded.map(({ width, length, height, sides, floor, roof }) => ({ width, length, height, sides, floor, roof })),
+    [{ width: 6, length: 6, height: 3, sides: 6, floor: 1, roof: 2 }]);
+  await writeManifest(valid, [player], { buildings: [{ ...building, type: 'castle' }] });
+  await assert.rejects(() => loadTextures(manifest), /building type/);
+  await writeManifest(valid, [player], { buildings: [{ ...building, materials: { ...building.materials, roof: 'gold' } }] });
+  await assert.rejects(() => loadTextures(manifest), /material/);
+  await writeManifest(valid, [player], { version: '2.0' });
   await assert.rejects(() => loadTextures(manifest), /version/);
-  await writeManifest([block(0), block(1), block(2), block(3), block(4)], [player], { version: undefined });
+  await writeManifest(valid, [player], { version: undefined });
   await assert.rejects(() => loadTextures(manifest), /version/);
-  await writeManifest([block(0), block(1), block(2), block(3), block(4)], [player], { worlddir: undefined });
+  await writeManifest(valid, [player], { worlddir: undefined });
   await assert.rejects(() => loadTextures(manifest), /worlddir/);
   await writeManifest([block(0), block(0), block(2)]);
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest([{ id: 0, name: 'bad', image: '../grass.png' }]);
   await assert.rejects(() => loadTextures(manifest));
-  await writeManifest([{ ...block(0), name: 'stone' }, block(1), block(2), block(3), block(4)]);
+  await writeManifest([{ ...block(0), name: 'stone' }, ...valid.slice(1)]);
   await assert.rejects(() => loadTextures(manifest));
-  const valid = [block(0), block(1), block(2), block(3), block(4)];
   await writeManifest(valid, [player, player]);
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, image: '../player.png' }]);
@@ -56,7 +66,7 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, type: 'animal' }]);
   await assert.rejects(() => loadTextures(manifest));
-  await writeManifest([block(0), block(1), block(2), block(3), block(4)]);
+  await writeManifest(valid);
   const broken = Buffer.alloc(24);
   Buffer.from('89504e470d0a1a0a', 'hex').copy(broken);
   broken.write('IHDR', 12);

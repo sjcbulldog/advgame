@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { Writable } from 'node:stream';
 import { openDatabase, validateUserDetails } from './database.js';
 import { startServer } from './server.js';
-import { WorldStore } from './world.js';
+import { WorldStore, setBuildings } from './world.js';
 import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
 import { ObjectStore } from './objects.js';
@@ -26,6 +26,7 @@ async function main(): Promise<void> {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
   const { worldDir, ...textures } = await loadTextures();
+  setBuildings(textures.buildings);
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
     textures.objects.map(object => object.type));
   await mkdir(worldDir, { recursive: true });

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createRegionView, regionIsNearby, regionKey } from './region-view.js';
+import { createRegionView, disposeRegionView, regionIsNearby, regionKey } from './region-view.js';
 import { cameraRelativeMovement } from './movement.js';
 import { createPlayerView, type PlayerMaterials } from './player.js';
 import { turnWithMouse, lookUpWithMouse, targetBlock, updateFirstPersonCamera } from './first-person.js';
@@ -22,10 +22,11 @@ const disconnect = document.querySelector<HTMLButtonElement>('#disconnect');
 const status = document.getElementById('status');
 const coordinates = document.getElementById('coordinates');
 const crosshair = document.getElementById('crosshair');
+const underwater = document.getElementById('underwater');
 const inventoryPanel = document.getElementById('inventory');
 const inventoryList = document.getElementById('inventory-list');
 const inventoryEmpty = document.getElementById('inventory-empty');
-if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair ||
+if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater ||
   !inventoryPanel || !inventoryList || !inventoryEmpty) {
   throw new Error('Missing world viewer elements');
 }
@@ -149,7 +150,7 @@ window.adv.onTime(seconds => { timeBase = seconds; timeAt = performance.now(); }
 function clearRegions(): void {
   for (const { mesh } of regions.values()) {
     scene.remove(mesh);
-    mesh.geometry.dispose();
+    disposeRegionView(mesh);
   }
   regions.clear();
   terrain.clear();
@@ -160,7 +161,7 @@ function updateStream(): Promise<void> {
   for (const [key, region] of regions) {
     if (!regionIsNearby(region.position, streamedPosition, regionSize, radius)) {
       scene.remove(region.mesh);
-      region.mesh.geometry.dispose();
+      disposeRegionView(region.mesh);
       regions.delete(key);
       terrain.deleteRegion(region.position);
     }
@@ -319,7 +320,7 @@ window.adv.onRegion(region => {
   if (!connected || !atlas || !regionIsNearby(region, streamedPosition, regionSize, radius)) return;
   const key = regionKey(region);
   const old = regions.get(key);
-  if (old) { scene.remove(old.mesh); old.mesh.geometry.dispose(); }
+  if (old) { scene.remove(old.mesh); disposeRegionView(old.mesh); }
   const mesh = createRegionView(region, regionSize, atlas.material, atlas);
   scene.add(mesh);
   regions.set(key, { position: { x: region.x, y: region.y, z: region.z }, mesh });
@@ -362,7 +363,11 @@ renderer.domElement.addEventListener('mousedown', event => {
     void hand.offsetWidth;
     hand.classList.add('swing');
   }
-  const target = targetBlock(position, heading, pitch, REACH, (x, y, z) => terrain.getBlock(x, y, z), EMPTY);
+  // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
+  const target = targetBlock(position, heading, pitch, REACH, (x, y, z) => {
+    const type = terrain.getBlock(x, y, z);
+    return type === 5 ? EMPTY : type;
+  }, EMPTY);
   if (target && heldId !== undefined) void window.adv.hit(target, heldId).catch(() => undefined);
 });
 window.addEventListener('keydown', event => {
@@ -428,6 +433,14 @@ renderer.setAnimationLoop((time) => {
   }
   updateFirstPersonCamera(camera, position, heading, pitch);
   sky.update((timeBase + (time - timeAt) / 1000) % DAY_SECONDS, camera.position);
+  // Submerged eyes get a blue tint overlay and denser blue fog, but the scene stays visible through it.
+  const submerged = terrain.getBlock(Math.floor(camera.position.x), Math.floor(camera.position.y), Math.floor(camera.position.z)) === 5;
+  underwater.hidden = !submerged;
+  if (scene.fog instanceof THREE.Fog) {
+    if (submerged) scene.fog.color.lerp(new THREE.Color(0x1d5a9a), 0.6);
+    scene.fog.near = submerged ? 4 : 65;
+    scene.fog.far = submerged ? 55 : 110;
+  }
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
   coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;
