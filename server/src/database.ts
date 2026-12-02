@@ -16,7 +16,7 @@ export function validateUserDetails(login: string, displayName: string): void {
 export async function openDatabase(): Promise<{
   pool: Pool;
   authenticate(login: string, password: string): Promise<User | null>;
-  addUser(login: string, password: string, displayName?: string): Promise<void>;
+  addUser(login: string, password: string, displayName?: string, email?: string): Promise<void>;
 }> {
   const config = databaseConfig();
   const connection = await mysql.createConnection({ ...config, database: undefined });
@@ -38,6 +38,12 @@ export async function openDatabase(): Promise<{
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`);
     }
+    const [columns] = await connection.execute<RowDataPacket[]>(
+      'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+      [config.database, 'users', 'email']);
+    if (!columns.length) {
+      await connection.query(`ALTER TABLE \`${config.database}\`.users ADD COLUMN email VARCHAR(254) NULL`);
+    }
   } finally {
     await connection.end();
   }
@@ -45,12 +51,15 @@ export async function openDatabase(): Promise<{
     supportBigNumbers: true, bigNumberStrings: true });
   return {
     pool,
-    async addUser(login, password, displayName = login) {
+    async addUser(login, password, displayName = login, email) {
       validateUserDetails(login, displayName);
+      if (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+$/u.test(email))) {
+        throw new Error('Email address is invalid');
+      }
       const hash = await hashPassword(password);
       try {
-        await pool.execute('INSERT INTO users (login, password_hash, display_name) VALUES (?, ?, ?)',
-          [login, hash, displayName]);
+        await pool.execute('INSERT INTO users (login, password_hash, display_name, email) VALUES (?, ?, ?, ?)',
+          [login, hash, displayName, email ?? null]);
       } catch (error) {
         if ((error as { code?: string }).code === 'ER_DUP_ENTRY') throw new Error('Login already exists');
         throw new Error('Could not create user');

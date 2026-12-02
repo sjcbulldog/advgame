@@ -49,20 +49,26 @@ table `CREATE`, and schema
 schema-creation privileges. Existing tables are not migrated or replaced; an
 incompatible existing schema must be migrated separately.
 
-Commands: `status` prints the generated-region count; `quit` saves and exits.
-Use `adduser <login> [display name]` to create an account, for example:
+Commands: `status` prints the generated-region count and game time; `quit` saves and
+exits. Use `adduser <username>` to create an account, for example:
 
 ```text
-adduser alice Alice Smith
+adduser alice
 ```
 
-The server prompts for a password and confirmation, hides password input in an
-interactive terminal, and stores only a salted scrypt hash. The display name
-defaults to the login when omitted. Duplicate logins are rejected without changing
+The server then prompts for Display Name, Email, Password and Confirmation Password,
+hides password input in an interactive terminal, and stores only a salted scrypt hash.
+An `email` column is added to an existing `users` table at startup if missing. Duplicate
+logins are rejected without changing
 the existing account. Console-created logins cannot contain whitespace or control
 characters. Passwords are never accepted as command arguments or printed by the
 server, and console input history is disabled so passwords cannot be recalled.
 Use Ctrl+C to cancel/shut down while entering a password.
+
+A game day lasts one real hour (one game hour is 2.5 minutes). Clients draw the sky,
+sun, moon and stars from the server's clock, which is saved in `time.json` in the
+world directory. `settime <HH:MM|hour|dawn|noon|dusk|midnight>` sets the time of day,
+for example `settime 18:30`; new worlds start at 08:00.
 
 SIGINT/Ctrl+C and SIGTERM use the same shutdown path. On Windows, forced process
 termination or the debugger's Stop button may not deliver a graceful signal:
@@ -138,17 +144,12 @@ A block may set `"solid": false` to let players walk through it; blocks are soli
 otherwise. The optional `objects` section lists `{name, type, image}` entries; `type`
 must be one the server knows (`sword`, `axe`, `shovel`, `pickaxe`), `image` is a 32x32 PNG with
 alpha, and names are unique (letters, digits, spaces, underscores, hyphens).
-Objects spawn sparsely on grass in newly generated regions, float one block above
+Objects no longer spawn on their own; they come from mined blocks, float one block above
 the ground bobbing a quarter block, and move into a player's inventory when the
 player enters their block. Objects and inventories persist in `objects.json` in
 `worlddir`. Press I in the client to show the inventory.
-Non-hostile vampires spawn sparsely (approximately one per four horizontal regions)
-near active clients. The server shares their positions across clients and simulates
-random wandering at 1.5 blocks/second with pauses and animated one-block steps.
-They stay within their home region and avoid steeper changes. Population is capped
-at 128; inactive areas are removed after five seconds without client updates.
-NPCs are recreated from the world seed when areas reactivate; their current
-positions are not saved. Terrain persistence is unchanged.
+The server does not spawn vampires or other NPCs; actor requests return an empty list.
+Terrain persistence is unchanged.
 Regions contain 16x16x16 cells. The shared `@adv/world` package defines
 the region representation; `@adv/protocol` defines framing and wire encoding.
 

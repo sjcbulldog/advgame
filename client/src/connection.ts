@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, decodeHold, encodeHold, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -67,6 +67,7 @@ export class WorldConnection extends EventEmitter {
       let earlyObjects: WorldObject[] | undefined;
       let earlyInventory: InventoryItem[] | undefined;
       let earlyHeld: number | undefined;
+      let earlyTime: number | undefined;
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
         socket.write(frame(Opcode.Login, 1, body), () => body.fill(0));
@@ -90,6 +91,11 @@ export class WorldConnection extends EventEmitter {
             if (message.opcode === Opcode.Hold) {
               const item = decodeHold(message.body);
               if (authenticated) this.emit('held', item); else earlyHeld = item;
+              continue;
+            }
+            if (message.opcode === Opcode.Time) {
+              const seconds = decodeTime(message.body);
+              if (authenticated) this.emit('time', seconds); else earlyTime = seconds;
               continue;
             }
             if (message.opcode === Opcode.BlockChange) {
@@ -129,6 +135,7 @@ export class WorldConnection extends EventEmitter {
                   if (earlyObjects) this.emit('worldobjects', earlyObjects);
                   if (earlyInventory) this.emit('inventory', earlyInventory);
                   if (earlyHeld !== undefined) this.emit('held', earlyHeld);
+                  if (earlyTime !== undefined) this.emit('time', earlyTime);
                 }
               }
             } else {

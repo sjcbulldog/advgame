@@ -7,7 +7,9 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time }
+// A game day lasts one real hour.
+export const DAY_SECONDS = 3600;
 
 export interface Frame { opcode: Opcode; id: number; body: Buffer }
 export interface PlayerState extends Position { heading: number; walking: boolean }
@@ -54,7 +56,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Hold);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Time);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -427,4 +429,19 @@ export function encodeHold(item: number): Buffer {
 export function decodeHold(body: Buffer): number {
   requireValid(body.length === 4);
   return body.readUInt32BE();
+}
+
+// World time as seconds into the game day, in [0, DAY_SECONDS). Clients keep the clock running between updates.
+export function encodeTime(seconds: number): Buffer {
+  requireValid(Number.isFinite(seconds) && seconds >= 0 && seconds < DAY_SECONDS);
+  const body = Buffer.alloc(8);
+  body.writeDoubleBE(seconds);
+  return body;
+}
+
+export function decodeTime(body: Buffer): number {
+  requireValid(body.length === 8);
+  const seconds = body.readDoubleBE();
+  requireValid(Number.isFinite(seconds) && seconds >= 0 && seconds < DAY_SECONDS);
+  return seconds;
 }

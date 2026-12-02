@@ -12,6 +12,7 @@ import { WorldStore } from './world.js';
 import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
 import { ObjectStore } from './objects.js';
+import { WorldClock, parseGameTime } from './clock.js';
 
 async function main(): Promise<void> {
   try { loadEnvFile(); } catch (error) {
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
   const positions = await PlayerPositions.open(worldDir);
+  const clock = await WorldClock.open(worldDir);
   const world = await WorldStore.load(filename, seed);
   if (values.seed !== undefined && world.seed !== seed) {
     console.warn(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
@@ -37,14 +39,14 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects,
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock,
       positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state) } });
   } catch (error) {
     await database.pool.end();
     throw error;
   }
   console.log(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
-  const help = 'Commands: adduser <login> [display name], status, quit';
+  const help = 'Commands: adduser <username>, settime <HH:MM|dawn|noon|dusk|midnight>, status, quit';
   console.log(help);
   let hidden = false;
   const output = new Writable({
@@ -63,23 +65,29 @@ async function main(): Promise<void> {
   let commandTask: Promise<void> | undefined;
   let stopping = false;
   const askPassword = async (prompt: string): Promise<string> => {
-    process.stdout.write(prompt);
     hidden = Boolean(process.stdin.isTTY);
     const answer = terminal.question('', { signal: questions.signal });
+    // Written after question() so its line refresh can't erase it; hidden output swallows later refreshes.
+    process.stdout.write(prompt);
     try { return await answer; } finally {
       hidden = false;
       if (process.stdin.isTTY) process.stdout.write('\n');
     }
   };
-  const addUser = async (login: string, displayName = login): Promise<void> => {
+  const askText = async (prompt: string): Promise<string> =>
+    (await terminal.question(prompt, { signal: questions.signal })).trim();
+  const addUser = async (login: string): Promise<void> => {
     let password = '';
     let confirmation = '';
     try {
+      validateUserDetails(login, login);
+      const displayName = await askText('Display Name: ');
       validateUserDetails(login, displayName);
+      const email = await askText('Email: ');
       password = await askPassword('Password: ');
-      confirmation = await askPassword('Confirm password: ');
+      confirmation = await askPassword('Confirmation Password: ');
       if (password !== confirmation) throw new Error('Passwords do not match');
-      await database.addUser(login, password, displayName);
+      await database.addUser(login, password, displayName, email);
       console.log(`User "${login}" added.`);
     } catch (error) {
       if (!stopping) console.error('Add user failed:', (error as Error).message);
@@ -98,6 +106,7 @@ async function main(): Promise<void> {
       await commandTask;
       await service.close();
       await world.save(filename);
+      await clock.save();
       console.log(`Saved ${world.size} regions to ${filename}`);
     } catch (error) {
       console.error('Shutdown/save failed:', (error as Error).message);
@@ -110,11 +119,19 @@ async function main(): Promise<void> {
     if (stopping) return;
     if (line.trim() === 'quit') void stop();
     else if (commandTask) console.log('A user command is already in progress');
-    else if (line.trim() === 'status') console.log(`${world.size} generated regions`);
+    else if (line.trim() === 'status') console.log(`${world.size} generated regions; game time ${clock.format()}`);
+    else if (/^settime(?:\s|$)/u.test(line.trim())) {
+      const seconds = parseGameTime(line.trim().slice('settime'.length));
+      if (seconds === undefined) { console.log('Usage: settime <HH:MM|dawn|noon|dusk|midnight>'); return; }
+      clock.set(seconds);
+      service.syncTime();
+      void clock.save().catch(() => {});
+      console.log(`Game time set to ${clock.format()}`);
+    }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {
-      const match = /^adduser\s+(\S+)(?:\s+(.+))?$/u.exec(line.trim());
-      if (!match) { console.log('Usage: adduser <login> [display name]'); return; }
-      commandTask = addUser(match[1], match[2]).finally(() => { commandTask = undefined; });
+      const match = /^adduser\s+(\S+)$/u.exec(line.trim());
+      if (!match) { console.log('Usage: adduser <username>'); return; }
+      commandTask = addUser(match[1]).finally(() => { commandTask = undefined; });
     } else console.log(help);
   });
   terminal.on('SIGINT', () => void stop());

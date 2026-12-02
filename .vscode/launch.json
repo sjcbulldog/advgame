@@ -28,6 +28,35 @@
       "outputCapture": "std"
     },
     {
+      "name": "Client 1: Launch Electron",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}\\client\\node_modules\\.bin\\electron.cmd",
+      "args": [
+        "--remote-debugging-port=9223",
+        "--user-data-dir=${workspaceFolder}\\client\\.userdata1",
+        "."
+      ],
+      "cwd": "${workspaceFolder}\\client",
+      "preLaunchTask": "Client: Build",
+      "outFiles": ["${workspaceFolder}/client/dist/**/*.js"],
+      "outputCapture": "std"
+    },
+    {
+      "name": "Client 2: Launch Electron",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}\\client\\node_modules\\.bin\\electron.cmd",
+      "args": [
+        "--remote-debugging-port=9224",
+        "--user-data-dir=${workspaceFolder}\\client\\.userdata2",
+        "."
+      ],
+      "cwd": "${workspaceFolder}\\client",
+      "outFiles": ["${workspaceFolder}/client/dist/**/*.js"],
+      "outputCapture": "std"
+    },
+    {
       "name": "Client: Attach to Renderer",
       "type": "chrome",
       "request": "attach",
@@ -41,6 +70,15 @@
       "configurations": [
         "Server: Launch advserve",
         "Client: Launch Electron"
+      ],
+      "stopAll": true
+    },
+    {
+      "name": "Server + 2 Clients: Launch",
+      "configurations": [
+        "Server: Launch advserve",
+        "Client 1: Launch Electron",
+        "Client 2: Launch Electron"
       ],
       "stopAll": true
     }

@@ -8,6 +8,7 @@ import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition, ObjectData, InventoryData } from './bridge.js';
+import { Sky, DAY_SECONDS } from './sky.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 
 const REACH = 5;
@@ -134,10 +135,16 @@ const renderInventory = (): void => {
   renderHand();
 }
 
-scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+const ambient = new THREE.AmbientLight(0xffffff, 1.1);
+scene.add(ambient);
 const light = new THREE.DirectionalLight(0xffffff, 2.2);
 light.position.set(3, 5, 6);
 scene.add(light);
+const sky = new Sky(scene, ambient, light);
+// The server sends the world time; the clock runs locally between updates (one game day per real hour).
+let timeBase = DAY_SECONDS / 3;
+let timeAt = performance.now();
+window.adv.onTime(seconds => { timeBase = seconds; timeAt = performance.now(); });
 
 function clearRegions(): void {
   for (const { mesh } of regions.values()) {
@@ -420,6 +427,7 @@ renderer.setAnimationLoop((time) => {
     }
   }
   updateFirstPersonCamera(camera, position, heading, pitch);
+  sky.update((timeBase + (time - timeAt) / 1000) % DAY_SECONDS, camera.position);
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
   coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;

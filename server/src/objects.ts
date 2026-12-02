@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { EMPTY, REGION_SIZE, positionKey, type InventoryItem, type PlayerState, type Position, type Region,
+import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
   type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF } from '@adv/protocol';
 import { GRASS, DIRT, STONE, LOG } from './world.js';
 
@@ -11,15 +11,8 @@ export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe']);
 export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe']]);
 
 const FILE = 'objects.json';
-const SPAWN_ODDS = 600;
 
 interface Stored { id: number; name: string; block?: number; userId?: string; x?: number; y?: number; z?: number }
-
-function hash(x: number, y: number, z: number, seed: number): number {
-  let n = (Math.imul(x, 73856093) ^ Math.imul(y, 83492791) ^ Math.imul(z, 19349663) ^ Math.imul(seed, 2654435761)) >>> 0;
-  n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d) >>> 0;
-  return (n ^ (n >>> 12)) >>> 0;
-}
 
 // Objects live either in the world (a free block above a solid block) or in a player's inventory.
 export class ObjectStore {
@@ -57,34 +50,6 @@ export class ObjectStore {
   }
 
   private change(): void { this.revision++; this.dirty = true; }
-
-  // A freshly generated region receives its initial objects exactly once.
-  populate(region: Region, seed: number, isSolid: (type: number) => boolean): void {
-    const key = positionKey(region);
-    if (this.placed.has(key) || !this.names.length) return;
-    this.placed.add(key);
-    this.dirty = true;
-    const at = (x: number, y: number, z: number) => region.blocks[x + REGION_SIZE * (y + REGION_SIZE * z)];
-    for (let z = 0; z < REGION_SIZE; z++) {
-      for (let x = 0; x < REGION_SIZE; x++) {
-        const wx = region.x * REGION_SIZE + x, wz = region.z * REGION_SIZE + z;
-        const value = hash(wx, region.y, wz, seed);
-        if (value % SPAWN_ODDS !== 0) continue;
-        for (let y = REGION_SIZE - 1; y >= 1; y--) {
-          const below = at(x, y - 1, z);
-          if (at(x, y, z) === EMPTY && below === GRASS && isSolid(below)) {
-            this.objects.set(this.nextId, {
-              id: this.nextId, name: this.names[(value >>> 10) % this.names.length],
-              x: wx, y: region.y * REGION_SIZE + y, z: wz
-            });
-            this.nextId++;
-            this.change();
-            break;
-          }
-        }
-      }
-    }
-  }
 
   private def(object: Stored): number {
     return object.block !== undefined ? BLOCK_DEF | object.block : this.names.indexOf(object.name);

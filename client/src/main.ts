@@ -69,6 +69,9 @@ function createWindow(): void {
   connection.on('inventory', items => {
     if (!window.isDestroyed()) window.webContents.send('adv:inventory', items);
   });
+  connection.on('time', seconds => {
+    if (!window.isDestroyed()) window.webContents.send('adv:time', seconds);
+  });
   connection.on('status', message => {
     if (!window.isDestroyed()) window.webContents.send('adv:status', message);
   });

@@ -1,9 +1,8 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, encodeBlockChange, decodeHold, encodeHold,
+  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, encodeBlockChange, decodeHold, encodeHold, encodeTime,
   HITS_TO_BREAK, EMPTY, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
-import { Vampires } from './vampires.js';
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
@@ -19,6 +18,7 @@ interface Options {
     save(userId: string, state: PlayerState): Promise<void>;
   };
   objects?: ObjectStore;
+  clock?: { now(): number };
   port?: number;
   textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
 }
@@ -28,6 +28,7 @@ interface Player { userId: string; state?: PlayerState; unsaved: boolean }
 export async function startServer(options: Options): Promise<{
   server: Server;
   port: number;
+  syncTime(): void;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -36,6 +37,7 @@ export async function startServer(options: Options): Promise<{
   const players = new Map<Socket, Player>();
   const ready = new Map<Socket, (actors: Actor[]) => void>();
   const objectSenders = new Map<Socket, () => void>();
+  const timeSenders = new Map<Socket, () => void>();
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
@@ -52,9 +54,6 @@ export async function startServer(options: Options): Promise<{
   };
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
-  const vampires = new Vampires(options.world.seed);
-  const hasVampires = options.textures.entities.some(entity => entity.name === 'vampire' && entity.type === 'human');
-  const viewers = new Map<Socket, { center: Position; updated: number }>();
   const server = createServer(socket => {
     if (sockets.size >= 64) { socket.destroy(); return; }
     sockets.add(socket);
@@ -110,6 +109,12 @@ export async function startServer(options: Options): Promise<{
                 });
                 playersChanged = true;
                 send(Opcode.Welcome, message.id, encodeWelcome(user.displayName, saved ?? undefined));
+                if (options.clock) {
+                  const clock = options.clock;
+                  const sendTime = () => send(Opcode.Time, 1, encodeTime(clock.now()));
+                  timeSenders.set(socket, sendTime);
+                  sendTime();
+                }
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
                   send(Opcode.ObjectDefs, 1, objectDefBody);
@@ -142,10 +147,8 @@ export async function startServer(options: Options): Promise<{
           } else if (state === 'ready' && message.opcode === Opcode.GetEntities && message.body.length === 0) {
             send(Opcode.Entities, message.id, entityBody);
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
-            const center = decodePosition(message.body);
-            if (hasVampires) viewers.set(socket, { center, updated: Date.now() });
-            vampires.update([...viewers.values()].map(viewer => viewer.center), 0);
-            send(Opcode.Actors, message.id, encodeActors(vampires.snapshot(center)));
+            decodePosition(message.body);
+            send(Opcode.Actors, message.id, encodeActors([]));
           } else if (state === 'ready' && message.opcode === Opcode.Move) {
             const player = players.get(socket);
             if (!player) throw new Error('Missing player');
@@ -196,7 +199,6 @@ export async function startServer(options: Options): Promise<{
             const p = decodePosition(message.body);
             try {
               const region = options.world.getRegion(p);
-              options.objects?.populate(region, options.world.seed, type => !nonSolid.has(type));
               send(Opcode.Region, message.id, encodeRegion(region));
             } catch {
               send(Opcode.Error, message.id, Buffer.from('Region unavailable'));
@@ -212,7 +214,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; clearTimeout(timer); sockets.delete(socket); viewers.delete(socket); ready.delete(socket); objectSenders.delete(socket);
+      state = 'closed'; clearTimeout(timer); sockets.delete(socket); ready.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
       const player = players.get(socket);
       if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
     });
@@ -226,14 +228,16 @@ export async function startServer(options: Options): Promise<{
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Missing TCP address');
-  let previousTick = Date.now();
   let lastBroadcast = 0;
   let lastSave = 0;
+  let lastTime = 0;
+  const syncTime = () => {
+    lastTime = Date.now();
+    for (const send of timeSenders.values()) { try { send(); } catch { /* Skip. */ } }
+  };
   const simulation = setInterval(() => {
     const now = Date.now();
-    for (const [socket, viewer] of viewers) if (now - viewer.updated > 5000) viewers.delete(socket);
-    vampires.update([...viewers.values()].map(viewer => viewer.center), Math.min((now - previousTick) / 1000, 0.1));
-    previousTick = now;
+    if (now - lastTime >= 10000) syncTime();
     if (playersChanged && now - lastBroadcast >= 100) {
       playersChanged = false;
       lastBroadcast = now;
@@ -261,6 +265,7 @@ export async function startServer(options: Options): Promise<{
   return {
     server,
     port: address.port,
+    syncTime,
     async close() {
       clearInterval(simulation);
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

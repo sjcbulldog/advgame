@@ -170,12 +170,6 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   const digest = bytes => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
   assert.deepEqual(received.map(digest), expected.map(digest));
   assert.equal(await evaluate('window.__atlasDraws'), 11);
-  await eventually(() => evaluate('window.__actors.length >= 3 && window.__actors[0].length > 0'));
-  assert.ok(await evaluate(`window.__actors.some(snapshot => snapshot.some(actor => {
-    const initial = window.__actors[0].find(item => item.id === actor.id);
-    return initial && Math.hypot(actor.x - initial.x, actor.z - initial.z) > 0.1;
-  }))`), 'shared vampires should wander through main-process IPC');
-  assert.ok(await evaluate('/[1-9]\\d* vampires/.test(document.querySelector("#coordinates").textContent)'));
   assert.equal(await evaluate('document.querySelector("#status").textContent'), 'Connected as Integration test');
   assert.equal(await evaluate('typeof require'), 'undefined');
   assert.equal(await evaluate('fetch("https://example.invalid").then(() => false, () => true)'), true);

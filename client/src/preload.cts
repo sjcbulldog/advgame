@@ -37,6 +37,11 @@ const bridge: AdvBridge = {
     ipcRenderer.on('adv:region', handler);
     return () => ipcRenderer.removeListener('adv:region', handler);
   },
+  onTime(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, seconds: number) => callback(seconds);
+    ipcRenderer.on('adv:time', handler);
+    return () => ipcRenderer.removeListener('adv:time', handler);
+  },
   onStatus(callback) {
     const handler = (_event: Electron.IpcRendererEvent, message: string) => callback(message);
     ipcRenderer.on('adv:status', handler);

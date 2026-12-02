@@ -11,6 +11,7 @@ coverage/
 
 # Runtime world data
 /server/data/
+/client/.userdata*/
 
 # Package manager logs
 npm-debug.log*

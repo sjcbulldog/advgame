@@ -2,7 +2,15 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
-  EMPTY, REGION_VOLUME, MAX_FRAME, VERSION } from '../dist/index.js';
+  EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS } from '../dist/index.js';
+
+test('world time round-trips within one day and rejects out-of-range values', () => {
+  assert.equal(decodeTime(encodeTime(1234.5)), 1234.5);
+  assert.equal(new Decoder().push(frame(Opcode.Time, 1, encodeTime(0)))[0].opcode, Opcode.Time);
+  assert.throws(() => encodeTime(DAY_SECONDS));
+  assert.throws(() => encodeTime(-1));
+  assert.throws(() => decodeTime(Buffer.alloc(7)));
+});
 
 test('actor snapshots preserve position and reject malformed, duplicate or unbounded actors', () => {
   const actor = { id: 5, x: -1.5, y: 6.125, z: 2.5, heading: 0.5, walking: true };

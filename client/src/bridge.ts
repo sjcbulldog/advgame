@@ -29,6 +29,7 @@ export interface AdvBridge {
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;
   onHeld(callback: (item: number) => void): () => void;
+  onTime(callback: (seconds: number) => void): () => void;
   onStatus(callback: (message: string) => void): () => void;
 }
 
