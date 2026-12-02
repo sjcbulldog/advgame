@@ -2,15 +2,18 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
   type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG } from './world.js';
+import { GRASS, DIRT, STONE, LOG, WINDOW } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe']]);
+export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer']]);
 
 const FILE = 'objects.json';
+// Objects this close to a player (in blocks) fly to them at this speed (blocks per second); the client animates the same motion.
+export const ATTRACT_RANGE = 2;
+export const ATTRACT_SPEED = 6;
 
 interface Stored { id: number; name: string; block?: number; userId?: string; x?: number; y?: number; z?: number }
 
@@ -19,6 +22,7 @@ export class ObjectStore {
   private readonly objects = new Map<number, Stored>();
   private readonly placed = new Set<string>();
   private readonly held = new Map<string, number>();
+  private readonly attracted = new Map<number, { since: number; delay: number }>();
   private nextId = 1;
   private writing: Promise<void> = Promise.resolve();
   revision = 0;
@@ -66,6 +70,23 @@ export class ObjectStore {
     if (this.objects.get(id)?.userId !== userId || this.held.get(userId) === id) return;
     this.held.set(userId, id);
     this.change();
+  }
+
+  // Gives the user one tool of the given type if they carry none; returns whether one was added.
+  ensureTool(userId: string, type: string): boolean {
+    const index = this.types.indexOf(type);
+    if (index < 0) return false;
+    let carried = 0;
+    for (const object of this.objects.values()) {
+      if (object.userId !== userId) continue;
+      if (object.block === undefined && this.names.indexOf(object.name) === index) return false;
+      carried++;
+    }
+    if (carried >= MAX_INVENTORY) return false;
+    this.objects.set(this.nextId, { id: this.nextId, name: this.names[index], userId });
+    this.nextId++;
+    this.change();
+    return true;
   }
 
   // The tool type of an inventory item, if the user carries it and it is a tool.
@@ -131,6 +152,29 @@ export class ObjectStore {
     for (const object of this.objects.values()) {
       if (carried >= MAX_INVENTORY) break;
       if (object.userId !== undefined || !cells.has(`${object.x},${object.y},${object.z}`)) continue;
+      delete object.x; delete object.y; delete object.z;
+      object.userId = userId;
+      carried++;
+      picked = true;
+    }
+    if (picked) this.change();
+    return picked;
+  }
+
+  // Objects within ATTRACT_RANGE of the player drift toward them and are collected once they have had time to arrive.
+  // Call regularly with the current time so that standing still still collects nearby objects.
+  attract(userId: string, state: PlayerState, now: number): boolean {
+    const eye = { x: state.x, y: state.y + 0.9, z: state.z };
+    let carried = this.inventory(userId).length;
+    let picked = false;
+    for (const object of this.objects.values()) {
+      if (object.userId !== undefined || object.x === undefined || object.y === undefined || object.z === undefined) continue;
+      const distance = Math.hypot(object.x + 0.5 - eye.x, object.y + 0.5 - eye.y, object.z + 0.5 - eye.z);
+      if (distance > ATTRACT_RANGE) { this.attracted.delete(object.id); continue; }
+      let entry = this.attracted.get(object.id);
+      if (!entry) { entry = { since: now, delay: distance / ATTRACT_SPEED * 1000 }; this.attracted.set(object.id, entry); }
+      if (now - entry.since < entry.delay || carried >= MAX_INVENTORY) continue;
+      this.attracted.delete(object.id);
       delete object.x; delete object.y; delete object.z;
       object.userId = userId;
       carried++;

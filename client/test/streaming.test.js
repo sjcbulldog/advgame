@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import * as THREE from 'three';
 import { WorldConnection, surroundingRegions } from '../dist/connection.js';
-import { createRegionView, regionIsNearby } from '../dist/region-view.js';
+import { createRegionView, disposeRegionView, regionIsNearby } from '../dist/region-view.js';
 import { Decoder, Opcode, frame, encodeRegion, encodeTextures, encodeEntities, encodeActors, decodePosition, EMPTY, REGION_VOLUME } from '@adv/protocol';
 
 test('view regions use floor division around negative positions', () => {
@@ -53,6 +53,22 @@ test('water renders as a translucent child mesh and the blocks beneath it stay v
   assert.ok(mesh.children[0].geometry.getAttribute('position').count >= 6);
   assert.equal(mesh.geometry.getAttribute('position').count, 36);
   mesh.geometry.dispose(); mesh.children[0].geometry.dispose(); material.dispose(); water.dispose();
+});
+
+test('a window is a thin translucent pane parallel to the wall it sits in', () => {
+  const material = new THREE.MeshStandardMaterial();
+  const glass = new THREE.MeshStandardMaterial({ transparent: true });
+  const atlas = { material, window: glass, rows: new Map([[2, 1], [7, 2]]), height: 96 };
+  const blocks = new Uint16Array(8).fill(EMPTY);
+  blocks[0] = 7; blocks[4] = 2; // a wall block behind the window along z
+  const mesh = createRegionView({ x: 0, y: 0, z: 0, blocks }, 2, material, atlas);
+  const pane = mesh.children.find(child => child.material === glass);
+  assert.ok(pane);
+  const box = new THREE.Box3().setFromBufferAttribute(pane.geometry.getAttribute('position'));
+  assert.ok(Math.abs(box.max.x - box.min.x - 0.125) < 1e-6);
+  assert.equal(box.max.y - box.min.y, 1);
+  assert.equal(box.max.z - box.min.z, 1);
+  disposeRegionView(mesh); material.dispose(); glass.dispose();
 });
 
 test('main-process streaming deduplicates requests and loads only new regions after movement', { timeout: 10000 }, async t => {

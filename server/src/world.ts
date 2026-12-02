@@ -11,7 +11,7 @@ export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5;
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
 
@@ -59,7 +59,7 @@ function baseHeight(x: number, z: number, seed: number): number {
 // Forests and open fields are broad zones; elsewhere trees are scattered.
 function treeSpacing(x: number, z: number, seed: number): number {
   const zone = (Math.sin((x + seed % 389) / 33) + Math.cos((z - seed % 439) / 29) + Math.sin((x + z) / 53)) / 3;
-  if (zone > 0.2) return 6;
+  if (zone > 0.2) return 12;
   if (zone < -0.05) return 0;
   return 70;
 }

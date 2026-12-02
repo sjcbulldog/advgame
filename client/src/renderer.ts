@@ -408,7 +408,7 @@ renderer.setAnimationLoop((time) => {
   if (connected) {
     vampires?.update(dt);
     otherPlayers?.update(dt);
-    objectViews?.update(dt);
+    objectViews?.update(dt, { x: position.x, y: position.y + 0.9, z: position.z });
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;
     const motion = cameraRelativeMovement(new THREE.Vector3(
       Number(keys.has('KeyD')) - Number(keys.has('KeyA')),

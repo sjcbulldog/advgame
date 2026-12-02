@@ -37,6 +37,11 @@
             "id": 6,
             "name": "planks",
             "image" : "planks.png"
+        },
+        {
+            "id": 7,
+            "name": "window",
+            "image" : "window.png"
         }
     ],
     "entities" : [
@@ -75,6 +80,12 @@
             "name" : "Simple Pick Axe",
             "type" : "pickaxe",
             "image" : "pickaxe.png"
+        },
+        {
+            "id" : 4,
+            "name" : "Simple Hammer",
+            "type" : "hammer",
+            "image" : "hammer.png"
         }
     ],
     "buildings" : [
@@ -90,7 +101,8 @@
             "materials" : {
                 "sides": "planks",
                 "floor" : "planks",
-                "roof" : "planks"
+                "roof" : "planks",
+                "window" : "window"
             }
         }
     ]

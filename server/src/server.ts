@@ -117,6 +117,7 @@ export async function startServer(options: Options): Promise<{
                 }
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
+                  objects.ensureTool(user.id, 'hammer');
                   send(Opcode.ObjectDefs, 1, objectDefBody);
                   let lastWorld = '', lastInventory = '', lastHeld = -1;
                   objectSenders.set(socket, () => {
@@ -251,6 +252,9 @@ export async function startServer(options: Options): Promise<{
         }
         try { deliver([...others.values()].slice(0, 128)); } catch { /* Skip invalid state. */ }
       }
+    }
+    if (options.objects) {
+      for (const player of players.values()) if (player.state) options.objects.attract(player.userId, player.state, now);
     }
     if (options.objects && (options.objects.revision !== objectRevision)) {
       objectRevision = options.objects.revision;

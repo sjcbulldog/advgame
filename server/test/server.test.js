@@ -202,6 +202,65 @@ test('hitting a block with the right tool eight times turns it into a floating o
   assert.deepEqual(objects.near({ x: 0, y: Math.floor(rest / 16), z: 0 }, 0).map(o => ({ def: o.def, y: o.y })), [{ def: BLOCK_DEF | 1, y: rest }]);
 });
 
+test('a player without a hammer is given exactly one on login', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-hammer-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const objects = await ObjectStore.open(dir, ['shovel', 'hammer'], ['shovel', 'hammer']);
+  assert.equal(objects.ensureTool('1', 'hammer'), true);
+  assert.equal(objects.ensureTool('1', 'hammer'), false);
+  assert.equal(objects.inventory('1').length, 1);
+  assert.equal(objects.toolOf('1', objects.inventory('1')[0].id), 'hammer');
+  assert.equal(objects.ensureTool('2', 'sword'), false);
+});
+
+test('objects within two blocks are collected after their flight time, farther ones are not', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-attract-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const objects = await ObjectStore.open(dir, ['hammer'], ['hammer']);
+  objects.addBlock(1, { x: 11, y: 5, z: 10 });
+  objects.addBlock(1, { x: 14, y: 5, z: 10 });
+  const state = { x: 10.5, y: 4.1, z: 10.5, heading: 0, walking: false };
+  assert.equal(objects.attract('1', state, 1000), false);
+  assert.equal(objects.attract('1', state, 1100), false);
+  assert.equal(objects.attract('1', state, 1500), true);
+  assert.equal(objects.inventory('1').length, 1);
+  assert.equal(objects.near({ x: 0, y: 0, z: 0 }, 1).length, 1);
+});
+
+test('only a hammer breaks a window, which becomes a window block object', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-window-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'shovel', userId: '1' }, { id: 2, name: 'hammer', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['shovel', 'hammer'], ['shovel', 'hammer']);
+  const world = new WorldStore(7);
+  const y = 40;
+  world.setBlock({ x: 0, y, z: 0 }, 7);
+  world.setBlock({ x: 0, y: y - 1, z: 0 }, 2);
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { ...textures, objects: [
+      { name: 'shovel', type: 'shovel', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y: y - 1, z: 0.5, heading: 0, walking: false })));
+  const hit = item => frame(Opcode.Hit, 5, encodeHit({ x: 0, y, z: 0, item }));
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(hit(1));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 7);
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(hit(2));
+  for (;;) {
+    const m = await p.next();
+    if (m.opcode === Opcode.BlockChange) { assert.deepEqual(decodeBlockChange(m.body), { x: 0, y, z: 0, type: 65535 }); break; }
+  }
+  assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === (BLOCK_DEF | 7)));
+});
+
 test('the held item is stored with the objects and restored for the same user', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-held-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

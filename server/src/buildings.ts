@@ -3,6 +3,8 @@
 export interface BuildingDef {
   id: number; type: string; name: string;
   width: number; length: number; height: number; sides: number; floor: number; roof: number;
+  // Optional glass block, placed in the wall on one of the three sides without the door.
+  window?: number;
 }
 
 export const BUILDING_TYPES = new Set(['house']);
@@ -14,7 +16,7 @@ const ATTEMPTS = 80;
 const MAX_STEP = 3;
 const SPAWN_CLEARANCE = 8;
 
-export interface Site { def: BuildingDef; x: number; z: number; level: number }
+export interface Site { def: BuildingDef; x: number; z: number; level: number; windowSide: number }
 export type Ground = (x: number, z: number, seed: number) => number;
 
 let defs: BuildingDef[] = [];
@@ -52,7 +54,8 @@ export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, numbe
       width: size(entry.base?.width, 3, 24, 'base width'),
       length: size(entry.base?.length, 3, 24, 'base length'),
       height: size(entry.base?.height, 2, 12, 'base height'),
-      sides: material('sides'), floor: material('floor'), roof: material('roof')
+      sides: material('sides'), floor: material('floor'), roof: material('roof'),
+      ...(entry.materials?.window !== undefined ? { window: material('window') } : {})
     };
   });
 }
@@ -83,7 +86,7 @@ function planSite(cx: number, cz: number, seed: number, ground: Ground): Site | 
     }
     // Keep clear of lakes and mountain slopes.
     if (min < 2 || max > 9 || max - min > MAX_STEP) continue;
-    return { def, x, z, level: ground(x + (def.width >> 1), z + (def.length >> 1), seed) };
+    return { def, x, z, level: ground(x + (def.width >> 1), z + (def.length >> 1), seed), windowSide: mix(x, z, seed, 999) % 3 };
   }
   return null;
 }
@@ -128,7 +131,13 @@ export function buildingBlock(x: number, y: number, z: number, seed: number, gro
   const side = edge || lz === 0 || lz === def.length - 1;
   if (dy <= def.height) {
     const door = lz === 0 && lx === def.width >> 1 && dy <= 2;
-    return side && !door ? def.sides : undefined;
+    if (door) return undefined;
+    // One window, at eye height in the middle of a randomly chosen wall other than the front.
+    if (def.window !== undefined && dy === Math.min(2, def.height)) {
+      const [wx, wz] = [[def.width >> 1, def.length - 1], [0, def.length >> 1], [def.width - 1, def.length >> 1]][site.windowSide];
+      if (lx === wx && lz === wz) return def.window;
+    }
+    return side ? def.sides : undefined;
   }
   // The roof gains one block of height per block of depth from either edge, so the base length sets its slope.
   const roof = def.height + 1 + Math.min(lz, def.length - 1 - lz);

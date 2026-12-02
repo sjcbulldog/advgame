@@ -4,6 +4,9 @@ import type { TextureAtlas } from './textures.js';
 
 const EMPTY = 65535;
 const WATER = 5;
+const WINDOW = 7;
+// Window panes fill the block's height and width but are only an eighth of a block thick.
+const PANE = 0.125;
 const colors = [new THREE.Color(0x61a653), new THREE.Color(0x795238), new THREE.Color(0x929ba5)];
 const fallback = new THREE.Color(0xff00ff);
 const white = new THREE.Color(0xffffff);
@@ -47,31 +50,39 @@ export function createRegionView(region: RegionData, size: number, material: THR
   if (region.blocks.length !== size ** 3) throw new Error('Invalid region block count');
   const solid: Buffers = { positions: [], normals: [], colors: [], uvs: [] };
   const water: Buffers = { positions: [], normals: [], colors: [], uvs: [] };
+  const glass: Buffers = { positions: [], normals: [], colors: [], uvs: [] };
   const waterMaterial = atlas?.water;
+  const glassMaterial = atlas?.window;
   const faceTiles = [2, 3, 0, 1, 4, 5];
   const uvCorners = [[0, 0], [1, 0], [1, 1], [0, 1]];
   const inside = (x: number, y: number, z: number) => x >= 0 && y >= 0 && z >= 0 && x < size && y < size && z < size;
   const at = (x: number, y: number, z: number) => inside(x, y, z) ? region.blocks[x + size * (y + size * z)] : EMPTY;
+  const wallAt = (x: number, y: number, z: number) => { const t = at(x, y, z); return t !== EMPTY && t !== WINDOW && t !== WATER; };
   for (let z = 0; z < size; z++) {
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const type = at(x, y, z);
         if (type === EMPTY) continue;
         const isWater = waterMaterial !== undefined && type === WATER;
-        const target = isWater ? water : solid;
+        const isGlass = glassMaterial !== undefined && type === WINDOW;
+        const target = isWater ? water : isGlass ? glass : solid;
         const color = colors[type] ?? (atlas ? white : fallback);
+        // A window is a thin pane in the middle of its block, parallel to the wall it sits in.
+        const thinX = isGlass && (wallAt(x, y, z - 1) || wallAt(x, y, z + 1));
         for (const [faceIndex, face] of faces.entries()) {
           const [dx, dy, dz] = face.normal;
           const neighbor = at(x + dx, y + dy, z + dz);
           if (isWater) {
             // Only the surface (and anything facing air) is drawn; borders with other regions are left open.
             if (neighbor !== EMPTY || (!inside(x + dx, y + dy, z + dz) && dy !== 1)) continue;
-          } else if (neighbor !== EMPTY && !(waterMaterial && neighbor === WATER)) continue;
+          } else if (!isGlass && neighbor !== EMPTY && !(waterMaterial && neighbor === WATER) && !(glassMaterial && neighbor === WINDOW)) continue;
           for (const index of [0, 1, 2, 0, 2, 3]) {
             const corner = face.corners[index];
             // The surface sits slightly below the top of the block, like a real water level.
             const lowered = isWater && corner[1] === 1 ? 0.1 : 0;
-            target.positions.push(x + corner[0], y + corner[1] - lowered, z + corner[2]);
+            const px = thinX ? 0.5 + (corner[0] ? 1 : -1) * PANE / 2 : corner[0];
+            const pz = isGlass && !thinX ? 0.5 + (corner[2] ? 1 : -1) * PANE / 2 : corner[2];
+            target.positions.push(x + px, y + corner[1] - lowered, z + pz);
             target.normals.push(dx, dy, dz);
             target.colors.push(color.r, color.g, color.b);
             if (atlas) {
@@ -91,6 +102,11 @@ export function createRegionView(region: RegionData, size: number, material: THR
     const surface = new THREE.Mesh(buildGeometry(water, true), waterMaterial);
     surface.renderOrder = 1;
     mesh.add(surface);
+  }
+  if (glassMaterial && glass.positions.length) {
+    const panes = new THREE.Mesh(buildGeometry(glass, true), glassMaterial);
+    panes.renderOrder = 2;
+    mesh.add(panes);
   }
   mesh.position.set(region.x * size, region.y * size, region.z * size);
   return mesh;

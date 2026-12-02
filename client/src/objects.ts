@@ -7,6 +7,9 @@ const SIZE = 0.7;
 const CUBE_SIZE = 1 / 4;
 const BOB_AMPLITUDE = 0.125;
 const BOB_SPEED = 2.5;
+// Must match the server's ATTRACT_RANGE and ATTRACT_SPEED.
+const ATTRACT_RANGE = 2;
+const ATTRACT_SPEED = 6;
 
 // Block icons also carry their six face images, in the order used by BoxGeometry materials.
 export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[] }
@@ -25,7 +28,7 @@ export async function loadObjectIcons(defs: EntityTextureData[]): Promise<Object
   return icons;
 }
 
-const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves']]);
+const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window']]);
 
 // Mined blocks are shown with the first 32x32 face of their texture strip.
 export async function loadBlockIcons(textures: BlockTextureData[]): Promise<Map<number, ObjectIcon>> {
@@ -54,7 +57,8 @@ export function disposeObjectIcons(icons: Iterable<ObjectIcon>): void {
 export class ObjectViews {
   private readonly materials = new Map<number, THREE.SpriteMaterial | THREE.MeshBasicMaterial[]>();
   private readonly cube = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
-  private readonly views = new Map<number, { node: THREE.Object3D; phase: number; baseY: number }>();
+  private readonly views = new Map<number, { node: THREE.Object3D; phase: number; home: THREE.Vector3; offset: THREE.Vector3 }>();
+  private readonly goal = new THREE.Vector3();
   private time = 0;
 
   constructor(private readonly scene: THREE.Scene, icons: Map<number, ObjectIcon>) {
@@ -68,7 +72,7 @@ export class ObjectViews {
         return result;
       };
       this.materials.set(def, icon.faces
-        ? icon.faces.map(face => new THREE.MeshBasicMaterial({ map: texture(face) }))
+        ? icon.faces.map(face => new THREE.MeshBasicMaterial({ map: texture(face), transparent: true, alphaTest: 0.02 }))
         : new THREE.SpriteMaterial({ map: texture(icon.bitmap), transparent: true, alphaTest: 0.1 }));
     }
   }
@@ -89,11 +93,11 @@ export class ObjectViews {
           node.scale.set(SIZE, SIZE, 1);
         }
         this.scene.add(node);
-        entry = { node, phase: (object.id * 1.7) % (Math.PI * 2), baseY: 0 };
+        entry = { node, phase: (object.id * 1.7) % (Math.PI * 2), home: new THREE.Vector3(), offset: new THREE.Vector3() };
         this.views.set(object.id, entry);
       }
-      entry.baseY = object.y + 0.5;
-      entry.node.position.set(object.x + 0.5, entry.baseY, object.z + 0.5);
+      entry.home.set(object.x + 0.5, object.y + 0.5, object.z + 0.5);
+      entry.node.position.copy(entry.home).add(entry.offset);
     }
     for (const [id, entry] of this.views) {
       if (seen.has(id)) continue;
@@ -102,10 +106,18 @@ export class ObjectViews {
     }
   }
 
-  update(dt: number): void {
+  // Objects within ATTRACT_RANGE of the player (eye point `target`) fly toward them, matching the server's collection timing.
+  update(dt: number, target?: { x: number; y: number; z: number }): void {
     this.time += dt;
     for (const entry of this.views.values()) {
-      entry.node.position.y = entry.baseY + Math.sin(this.time * BOB_SPEED + entry.phase) * BOB_AMPLITUDE;
+      const near = target !== undefined && Math.hypot(entry.home.x - target.x, entry.home.y - target.y, entry.home.z - target.z) <= ATTRACT_RANGE;
+      const home = entry.home;
+      const bobbed = home.y + Math.sin(this.time * BOB_SPEED + entry.phase) * BOB_AMPLITUDE;
+      const goal = near ? this.goal.set(target.x - home.x, target.y - home.y, target.z - home.z) : this.goal.set(0, 0, 0);
+      const remaining = goal.sub(entry.offset);
+      const length = remaining.length();
+      if (length > 1e-6) entry.offset.addScaledVector(remaining, Math.min(1, ATTRACT_SPEED * dt / length));
+      entry.node.position.set(home.x + entry.offset.x, (near ? home.y : bobbed) + entry.offset.y, home.z + entry.offset.z);
     }
   }
 

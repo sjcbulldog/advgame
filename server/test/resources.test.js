@@ -7,7 +7,7 @@ import { loadTextures } from '../dist/resources.js';
 
 test('loads the configured block PNGs using world type IDs', async () => {
   const { blocks, entities, objects } = await loadTextures();
-  assert.deepEqual(blocks.map(texture => texture.id), [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(blocks.map(texture => texture.id), [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(blocks.find(texture => texture.id === 5).solid, false);
   for (const texture of blocks) {
     assert.equal(Buffer.from(texture.png).readUInt32BE(16), 192);
@@ -15,7 +15,7 @@ test('loads the configured block PNGs using world type IDs', async () => {
   }
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }]);
-  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe']);
+  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer']);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);
   for (const entity of entities) {
     assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);
@@ -33,8 +33,8 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const player = { name: 'player', type: 'human', image: 'player.png' };
   const writeManifest = (blocks, entities = [player], extra = {}) =>
     writeFile(manifest, JSON.stringify({ version: '1.0', worlddir: 'world', blocks, entities, ...extra }));
-  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks'][id], image: 'grass.png' });
-  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6)];
+  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks', 'window'][id], image: 'grass.png' });
+  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7)];
   await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
   const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };

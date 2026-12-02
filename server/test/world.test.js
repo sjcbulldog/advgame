@@ -8,7 +8,7 @@ import { EMPTY, REGION_SIZE } from '@adv/protocol';
 
 test('houses sit on levelled treeless ground with materials, a door and a roof sloping with the base length', () => {
   const seed = 42;
-  const def = { id: 0, type: 'house', name: 'House', width: 8, length: 8, height: 4, sides: 3, floor: 1, roof: 2 };
+  const def = { id: 0, type: 'house', name: 'House', width: 8, length: 8, height: 4, sides: 3, floor: 1, roof: 2, window: 7 };
   setBuildings([def]);
   try {
     let site;
@@ -24,6 +24,13 @@ test('houses sit on levelled treeless ground with materials, a door and a roof s
     assert.equal(at(4, 1, 0), EMPTY);
     assert.equal(at(4, 3, 0), def.sides);
     assert.equal(at(3, 2, 3), EMPTY);
+    // Exactly one window, at eye height in the middle of a wall other than the front.
+    const windows = [];
+    for (let dx = 0; dx < 8; dx++) for (let dz = 0; dz < 8; dz++) for (let dy = 1; dy <= 4; dy++) if (at(dx, dy, dz) === 7) windows.push([dx, dy, dz]);
+    assert.equal(windows.length, 1);
+    const [wx, wy, wz] = windows[0];
+    assert.equal(wy, 2);
+    assert.ok([[4, 7], [0, 4], [7, 4]].some(([ex, ez]) => ex === wx && ez === wz));
     // Roof rises one block per row from the front to the middle and falls back down.
     for (const [dz, rise] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 4], [5, 3], [6, 2], [7, 1]]) {
       assert.equal(at(3, 4 + rise, dz), def.roof);
