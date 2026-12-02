@@ -370,6 +370,7 @@ renderer.domElement.addEventListener('mousedown', event => {
   }, EMPTY);
   if (target && heldId !== undefined) void window.adv.hit(target, heldId).catch(() => undefined);
 });
+let lastSpace = -Infinity;
 window.addEventListener('keydown', event => {
   if (event.target instanceof HTMLInputElement || !connected) return;
   if (event.code === 'KeyI') {
@@ -377,9 +378,12 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (!inventoryPanel.hidden) return;
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft'].includes(event.code)) {
     event.preventDefault();
-    if (event.code === 'Space' && !event.repeat && !keys.has('Space')) player.jump();
+    if (event.code === 'Space' && !event.repeat && !keys.has('Space')) {
+      // A quick second press toggles flying instead of jumping again.
+      if (event.timeStamp - lastSpace < 300) { player.toggleFlying(); lastSpace = -Infinity; } else { lastSpace = event.timeStamp; player.jump(); }
+    }
     keys.add(event.code);
   }
 });
@@ -416,7 +420,7 @@ renderer.setAnimationLoop((time) => {
     const dz = THREE.MathUtils.clamp(position.z + motion.z, -limit, limit) - position.z;
     const oldX = position.x;
     const oldZ = position.z;
-    player.update(dx, dz, dt);
+    player.update(dx, dz, dt, Number(keys.has('Space')) - Number(keys.has('ShiftLeft')));
     walking = Math.hypot(position.x - oldX, position.z - oldZ) > 1e-4;
     playerView.updateWalking(Math.hypot(position.x - oldX, position.z - oldZ), dt, player.grounded);
     // Hide the local avatar so the eye-level camera cannot see inside its head.

@@ -7,6 +7,7 @@ const GRAVITY = 24;
 const TERMINAL_SPEED = 32;
 const STEP_SPEED = 8;
 const JUMP_HEIGHT = 1.5;
+const FLY_SPEED = 10;
 
 interface Step {
   targetY: number;
@@ -17,6 +18,7 @@ interface Step {
 export class GroundedPlayer {
   spawned = false;
   grounded = false;
+  flying = false;
   private velocityY = 0;
   private step?: Step;
 
@@ -83,8 +85,17 @@ export class GroundedPlayer {
     return false;
   }
 
+  toggleFlying(): boolean {
+    if (!this.spawned) return false;
+    this.flying = !this.flying;
+    this.velocityY = 0;
+    this.step = undefined;
+    if (this.flying) this.grounded = false;
+    return this.flying;
+  }
+
   jump(): boolean {
-    if (!this.spawned || !this.grounded || this.step) return false;
+    if (!this.spawned || !this.grounded || this.step || this.flying) return false;
     this.velocityY = Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
     this.grounded = false;
     return true;
@@ -125,11 +136,23 @@ export class GroundedPlayer {
     }
   }
 
-  update(dx: number, dz: number, dt: number): void {
+  update(dx: number, dz: number, dt: number, rise = 0): void {
     if (!this.spawned) return;
     // Small sweeps prevent fast horizontal movement and falling from skipping blocks.
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.1), Math.ceil(dt * 60));
     const elapsed = dt / steps;
+    if (this.flying) {
+      this.grounded = false;
+      this.velocityY = 0;
+      this.step = undefined;
+      for (let i = 0; i < steps; i++) {
+        this.horizontal('x', dx / steps);
+        this.horizontal('z', dz / steps);
+        const nextY = this.position.y + rise * FLY_SPEED * elapsed;
+        if (rise !== 0 && this.canOccupy(this.position.x, nextY, this.position.z)) this.position.y = nextY;
+      }
+      return;
+    }
     for (let i = 0; i < steps; i++) {
       if (this.step) { this.advanceStep(elapsed); continue; }
       this.grounded = this.velocityY <= 0 && this.supported(this.position.x, this.position.y, this.position.z);

@@ -12,6 +12,23 @@ function controller(height, maxY = 16) {
   return player;
 }
 
+test('flying holds altitude, rises on request, and toggling off lets the player fall to the ground', () => {
+  const player = controller(() => 0);
+  const ground = player.position.y;
+  assert.equal(player.toggleFlying(), true);
+  player.update(0, 0, 0.1, 0);
+  assert.equal(player.position.y, ground);
+  for (let i = 0; i < 10; i++) player.update(0, 0, 0.1, 1);
+  assert.ok(player.position.y > ground + 5);
+  const height = player.position.y;
+  player.update(0, 0, 0.5, 0);
+  assert.equal(player.position.y, height);
+  assert.equal(player.toggleFlying(), false);
+  for (let i = 0; i < 60; i++) player.update(0, 0, 0.05);
+  assert.equal(player.position.y, ground);
+  assert.equal(player.grounded, true);
+});
+
 test('player model is 1.8 blocks high with a sphere head, tube limbs and feet at its origin', () => {
   const player = createPlayerView();
   const bounds = new THREE.Box3().setFromObject(player);
