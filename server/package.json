@@ -1,0 +1,23 @@
+{
+  "name": "advserve",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "advserve": "./dist/main.js" },
+  "scripts": {
+    "build": "npm --prefix ../packages/protocol run build && tsc",
+    "start": "npm run build && node dist/main.js",
+    "test": "npm run build && node --env-file-if-exists=.env --test"
+  },
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@adv/protocol": "file:../packages/protocol",
+    "mysql2": "^3.15.3",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^5.9.3"
+  }
+}

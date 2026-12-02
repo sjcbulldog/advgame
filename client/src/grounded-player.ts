@@ -1,0 +1,160 @@
+import type { WorldPosition } from './bridge.js';
+import { PLAYER_HEIGHT, PLAYER_RADIUS } from './player.js';
+import { EMPTY, type BlockLookup } from './terrain.js';
+
+const EPSILON = 1e-7;
+const GRAVITY = 24;
+const TERMINAL_SPEED = 32;
+const STEP_SPEED = 8;
+const JUMP_HEIGHT = 1.5;
+
+interface Step {
+  targetY: number;
+  axis?: 'x' | 'z';
+  distance?: number;
+}
+
+export class GroundedPlayer {
+  spawned = false;
+  grounded = false;
+  private velocityY = 0;
+  private step?: Step;
+
+  constructor(readonly position: WorldPosition, private readonly blockAt: BlockLookup) {}
+
+  get rising(): boolean { return !this.grounded && this.velocityY > 0; }
+  get stepping(): boolean { return this.step !== undefined; }
+
+  private footprint(x: number, z: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    return {
+      minX: Math.floor(x - PLAYER_RADIUS + EPSILON),
+      maxX: Math.floor(x + PLAYER_RADIUS - EPSILON),
+      minZ: Math.floor(z - PLAYER_RADIUS + EPSILON),
+      maxZ: Math.floor(z + PLAYER_RADIUS - EPSILON)
+    };
+  }
+
+  private canOccupy(x: number, y: number, z: number): boolean {
+    const bounds = this.footprint(x, z);
+    for (let bx = bounds.minX; bx <= bounds.maxX; bx++) {
+      for (let bz = bounds.minZ; bz <= bounds.maxZ; bz++) {
+        for (let by = Math.floor(y + EPSILON); by <= Math.floor(y + PLAYER_HEIGHT - EPSILON); by++) {
+          if (this.blockAt(bx, by, bz) !== EMPTY) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private supported(x: number, y: number, z: number): boolean {
+    if (Math.abs(y - Math.round(y)) > EPSILON) return false;
+    const bounds = this.footprint(x, z);
+    for (let bx = bounds.minX; bx <= bounds.maxX; bx++) {
+      for (let bz = bounds.minZ; bz <= bounds.maxZ; bz++) {
+        const type = this.blockAt(bx, Math.round(y) - 1, bz);
+        if (type !== undefined && type !== EMPTY) return true;
+      }
+    }
+    return false;
+  }
+
+  spawn(minY: number, maxY: number): boolean {
+    const { x, z } = this.position;
+    for (let y = Math.floor(maxY - PLAYER_HEIGHT); y > minY; y--) {
+      if (this.canOccupy(x, y, z) && this.supported(x, y, z)) {
+        this.position.y = y;
+        this.velocityY = 0;
+        this.step = undefined;
+        this.spawned = this.grounded = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  jump(): boolean {
+    if (!this.spawned || !this.grounded || this.step) return false;
+    this.velocityY = Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
+    this.grounded = false;
+    return true;
+  }
+
+  private horizontal(axis: 'x' | 'z', distance: number): void {
+    if (distance === 0 || this.step) return;
+    const { x, y, z } = this.position;
+    const nextX = axis === 'x' ? x + distance : x;
+    const nextZ = axis === 'z' ? z + distance : z;
+    if (this.canOccupy(nextX, y, nextZ)) {
+      this.position[axis] += distance;
+    } else if (this.grounded && this.canOccupy(x, y + 1, z) &&
+      this.canOccupy(nextX, y + 1, nextZ) && this.supported(nextX, y + 1, nextZ)) {
+      this.step = { targetY: y + 1, axis, distance };
+    }
+  }
+
+  private advanceStep(dt: number): void {
+    const step = this.step;
+    if (!step) return;
+    const difference = step.targetY - this.position.y;
+    const nextY = this.position.y + Math.sign(difference) * Math.min(Math.abs(difference), STEP_SPEED * dt);
+    if (!this.canOccupy(this.position.x, nextY, this.position.z)) {
+      this.step = undefined;
+      return;
+    }
+    this.position.y = nextY;
+    if (Math.abs(nextY - step.targetY) <= EPSILON) {
+      this.position.y = step.targetY;
+      if (step.axis && step.distance !== undefined) {
+        const x = step.axis === 'x' ? this.position.x + step.distance : this.position.x;
+        const z = step.axis === 'z' ? this.position.z + step.distance : this.position.z;
+        if (this.canOccupy(x, nextY, z)) this.position[step.axis] += step.distance;
+      }
+      this.step = undefined;
+      this.grounded = this.supported(this.position.x, this.position.y, this.position.z);
+    }
+  }
+
+  update(dx: number, dz: number, dt: number): void {
+    if (!this.spawned) return;
+    // Small sweeps prevent fast horizontal movement and falling from skipping blocks.
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.1), Math.ceil(dt * 60));
+    const elapsed = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      if (this.step) { this.advanceStep(elapsed); continue; }
+      this.grounded = this.velocityY <= 0 && this.supported(this.position.x, this.position.y, this.position.z);
+      this.horizontal('x', dx / steps);
+      this.horizontal('z', dz / steps);
+      if (this.step) { this.advanceStep(elapsed); continue; }
+      const { x, y, z } = this.position;
+      if (this.grounded && !this.supported(x, y, z) &&
+        this.canOccupy(x, y - 1, z) && this.supported(x, y - 1, z)) {
+        this.step = { targetY: y - 1 };
+        this.advanceStep(elapsed);
+        continue;
+      }
+      this.grounded = this.velocityY <= 0 && this.supported(x, this.position.y, z);
+      if (this.grounded) { this.velocityY = 0; continue; }
+      const oldVelocity = this.velocityY;
+      this.velocityY = Math.max(oldVelocity - GRAVITY * elapsed, -TERMINAL_SPEED);
+      const nextY = this.position.y + (oldVelocity + this.velocityY) * elapsed / 2;
+      const count = Math.max(1, Math.ceil(Math.abs(nextY - this.position.y) / 0.1));
+      const delta = (nextY - this.position.y) / count;
+      for (let n = 0; n < count; n++) {
+        const candidate = this.position.y + delta;
+        if (this.canOccupy(x, candidate, z)) {
+          this.position.y = candidate;
+        } else {
+          if (delta < 0) {
+            const floor = Math.floor(this.position.y + EPSILON);
+            if (floor >= candidate && this.canOccupy(x, floor, z) && this.supported(x, floor, z)) {
+              this.position.y = floor;
+              this.grounded = true;
+            }
+          }
+          this.velocityY = 0;
+          break;
+        }
+      }
+    }
+  }
+}

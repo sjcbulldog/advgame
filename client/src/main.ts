@@ -1,0 +1,77 @@
+import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { REGION_SIZE } from '@adv/protocol';
+import { WorldConnection, VIEW_RADIUS } from './connection.js';
+
+function createWindow(): void {
+  const port = Number(process.env.ADV_PORT ?? 3847);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid ADV_PORT');
+  const connection = new WorldConnection(port);
+  const window = new BrowserWindow({
+    width: 1000,
+    height: 760,
+    minWidth: 480,
+    minHeight: 480,
+    backgroundColor: '#0b1020',
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(app.getAppPath(), 'dist', 'preload.cjs')
+    }
+  });
+
+  window.loadFile(path.join(app.getAppPath(), 'src', 'index.html'));
+  window.once('ready-to-show', () => window.show());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('did-start-loading', () => connection.disconnect());
+  const trusted = (event: IpcMainInvokeEvent) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+      throw new Error('Untrusted IPC sender');
+    }
+  };
+  ipcMain.handle('adv:login', async (event, login: unknown, password: unknown) => {
+    trusted(event);
+    if (typeof login !== 'string' || typeof password !== 'string') throw new Error('Invalid credentials');
+    const { displayName, textures, entities } = await connection.login(login, password);
+    return { displayName, textures, entities, regionSize: REGION_SIZE, radius: VIEW_RADIUS };
+  });
+  ipcMain.handle('adv:move', (event, position) => { trusted(event); connection.move(position); });
+  ipcMain.handle('adv:disconnect', event => { trusted(event); connection.disconnect(); });
+  connection.on('region', region => {
+    if (!window.isDestroyed()) window.webContents.send('adv:region', region);
+  });
+  connection.on('status', message => {
+    if (!window.isDestroyed()) window.webContents.send('adv:status', message);
+  });
+  window.on('closed', () => {
+    connection.disconnect();
+    for (const channel of ['adv:login', 'adv:move', 'adv:disconnect']) ipcMain.removeHandler(channel);
+  });
+}
+
+app.whenReady().then(() => {
+  const clientRoot = path.resolve(app.getAppPath()) + path.sep;
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    let allowed = false;
+    try {
+      if (details.url.startsWith('file:')) {
+        const filename = path.resolve(fileURLToPath(details.url));
+        allowed = filename.startsWith(clientRoot);
+      }
+    } catch { /* Invalid and non-local URLs are blocked. */ }
+    callback({ cancel: !allowed });
+  });
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

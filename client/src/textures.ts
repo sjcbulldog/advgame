@@ -1,0 +1,72 @@
+import * as THREE from 'three';
+import type { BlockTextureData, EntityTextureData } from './bridge.js';
+import type { PlayerMaterials } from './player.js';
+
+export interface TextureAtlas {
+  material: THREE.MeshStandardMaterial;
+  rows: Map<number, number>;
+  height: number;
+}
+
+export async function createTextureAtlas(textures: BlockTextureData[]): Promise<TextureAtlas> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = (textures.length + 1) * 32;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create texture atlas');
+  context.fillStyle = '#ff00ff';
+  context.fillRect(0, 0, canvas.width, 32);
+  const rows = new Map<number, number>();
+  for (const [index, texture] of textures.entries()) {
+    if (rows.has(texture.id)) throw new Error('Duplicate block texture');
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(texture.png)], { type: 'image/png' }));
+    try {
+      if (bitmap.width !== 192 || bitmap.height !== 32) throw new Error('Invalid block texture dimensions');
+      context.drawImage(bitmap, 0, (index + 1) * 32);
+      rows.set(texture.id, index + 1);
+    } finally { bitmap.close(); }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.magFilter = THREE.NearestFilter;
+  map.minFilter = THREE.NearestFilter;
+  map.generateMipmaps = false;
+  return { material: new THREE.MeshStandardMaterial({ map, roughness: 0.9 }), rows, height: canvas.height };
+}
+
+export function disposeTextureAtlas(atlas: TextureAtlas): void {
+  atlas.material.map?.dispose();
+  atlas.material.dispose();
+}
+
+export async function createPlayerMaterials(entity: EntityTextureData): Promise<PlayerMaterials> {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(entity.png)], { type: 'image/png' }));
+  const materials: THREE.MeshStandardMaterial[] = [];
+  try {
+    if (bitmap.width !== 128 || bitmap.height !== 32) throw new Error('Invalid player texture dimensions');
+    for (let i = 0; i < 4; i++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 32;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Could not create player texture');
+      context.drawImage(bitmap, i * 32, 0, 32, 32, 0, 0, 32, 32);
+      const map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.magFilter = THREE.NearestFilter;
+      map.minFilter = THREE.NearestFilter;
+      map.generateMipmaps = false;
+      materials.push(new THREE.MeshStandardMaterial({ map, roughness: 0.8 }));
+    }
+    return { head: materials[0], arms: materials[1], body: materials[2], legs: materials[3] };
+  } catch (error) {
+    for (const material of materials) { material.map?.dispose(); material.dispose(); }
+    throw error;
+  } finally { bitmap.close(); }
+}
+
+export function disposePlayerMaterials(materials: PlayerMaterials): void {
+  for (const material of Object.values(materials)) {
+    if (material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
+    material.dispose();
+  }
+}

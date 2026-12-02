@@ -1,0 +1,26 @@
+{
+    "blocks" : [
+        {
+            "id": 0,
+            "name": "grass",
+            "image" : "grass.png"
+        },
+        {
+            "id": 1,
+            "name": "dirt",
+            "image" : "dirt.png"
+        },
+        {
+            "id": 2,
+            "name": "stone",
+            "image" : "stone.png"
+        }
+    ],
+    "entities" : [
+        {
+            "name" : "player",
+            "type" : "human",
+            "image" : "player.png"
+        }
+    ]
+}

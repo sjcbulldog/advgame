@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; style-src 'self'; script-src 'self' 'sha256-WetLlAZmB+GyC0peBcuc8bx/aEDwA0pvIaKtcGuOY00='">
+    <title>Cube World</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">A LITTLE WORLD OF CUBES</p>
+          <h1>Cube World<span>.</span></h1>
+          <p class="subtitle">WASD to walk. Left/Right to rotate. Space to jump.</p>
+        </div>
+        <button id="disconnect" type="button" hidden>Disconnect</button>
+      </header>
+      <form id="login-form">
+        <label>Login <input id="login" autocomplete="username" maxlength="64" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <button id="connect" type="submit">Connect</button>
+      </form>
+      <p id="status" role="status">Disconnected. Connect to advserve to load the world.</p>
+      <div id="scene" role="img" aria-label="A streamed three-dimensional cube world"></div>
+      <footer><span class="dot"></span> <span id="coordinates"></span></footer>
+    </main>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "../node_modules/three/build/three.module.js",
+          "@adv/world": "../node_modules/@adv/world/index.js"
+        }
+      }
+    </script>
+    <script type="module" src="../dist/renderer.js"></script>
+  </body>
+</html>

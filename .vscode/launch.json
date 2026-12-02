@@ -1,0 +1,48 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Server: Launch advserve",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}\\server\\dist\\main.js",
+      "cwd": "${workspaceFolder}\\server",
+      "preLaunchTask": "Server: Build",
+      "console": "integratedTerminal",
+      "outFiles": ["${workspaceFolder}/server/dist/**/*.js"]
+    },
+    {
+      "name": "Client: Launch Electron",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}\\client\\node_modules\\.bin\\electron.cmd",
+      "args": [
+        "--remote-debugging-port=9222",
+        "."
+      ],
+      "cwd": "${workspaceFolder}\\client",
+      "preLaunchTask": "Client: Build",
+      "outFiles": [
+        "${workspaceFolder}/client/dist/**/*.js"
+      ],
+      "outputCapture": "std"
+    },
+    {
+      "name": "Client: Attach to Renderer",
+      "type": "chrome",
+      "request": "attach",
+      "port": 9222,
+      "webRoot": "${workspaceFolder}\\client"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Server + Client: Launch",
+      "configurations": [
+        "Server: Launch advserve",
+        "Client: Launch Electron"
+      ],
+      "stopAll": true
+    }
+  ]
+}

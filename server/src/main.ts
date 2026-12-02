@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { loadEnvFile } from 'node:process';
+import { Writable } from 'node:stream';
+import { openDatabase, validateUserDetails } from './database.js';
+import { startServer } from './server.js';
+import { WorldStore } from './world.js';
+import { loadTextures } from './resources.js';
+
+async function main(): Promise<void> {
+  try { loadEnvFile(); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const port = Number(process.env.ADV_PORT ?? 3847);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid ADV_PORT');
+  const filename = path.resolve(process.env.ADV_WORLD_FILE ?? 'data/world.adv.gz');
+  const textures = await loadTextures();
+  const world = await WorldStore.load(filename, Number(process.env.ADV_WORLD_SEED ?? 12345));
+  const database = await openDatabase();
+  let service;
+  try {
+    service = await startServer({ world, authenticate: database.authenticate, port, textures });
+  } catch (error) {
+    await database.pool.end();
+    throw error;
+  }
+  console.log(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
+  const help = 'Commands: adduser <login> [display name], status, quit';
+  console.log(help);
+  let hidden = false;
+  const output = new Writable({
+    write(chunk, encoding, callback) {
+      if (hidden) callback();
+      else process.stdout.write(chunk, encoding, callback);
+    }
+  });
+  const terminal = createInterface({
+    input: process.stdin,
+    output,
+    terminal: process.stdin.isTTY,
+    historySize: 0
+  });
+  const questions = new AbortController();
+  let commandTask: Promise<void> | undefined;
+  let stopping = false;
+  const askPassword = async (prompt: string): Promise<string> => {
+    const answer = terminal.question(prompt, { signal: questions.signal });
+    hidden = Boolean(process.stdin.isTTY);
+    try { return await answer; } finally {
+      hidden = false;
+      if (process.stdin.isTTY) process.stdout.write('\n');
+    }
+  };
+  const addUser = async (login: string, displayName = login): Promise<void> => {
+    let password = '';
+    let confirmation = '';
+    try {
+      validateUserDetails(login, displayName);
+      password = await askPassword('Password: ');
+      confirmation = await askPassword('Confirm password: ');
+      if (password !== confirmation) throw new Error('Passwords do not match');
+      await database.addUser(login, password, displayName);
+      console.log(`User "${login}" added.`);
+    } catch (error) {
+      if (!stopping) console.error('Add user failed:', (error as Error).message);
+    } finally {
+      password = '';
+      confirmation = '';
+    }
+  };
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    questions.abort();
+    terminal.close();
+    process.stdin.destroy();
+    try {
+      await commandTask;
+      await service.close();
+      await world.save(filename);
+      console.log(`Saved ${world.size} regions to ${filename}`);
+    } catch (error) {
+      console.error('Shutdown/save failed:', (error as Error).message);
+      process.exitCode = 1;
+    } finally {
+      await database.pool.end();
+    }
+  };
+  terminal.on('line', line => {
+    if (stopping) return;
+    if (line.trim() === 'quit') void stop();
+    else if (commandTask) console.log('A user command is already in progress');
+    else if (line.trim() === 'status') console.log(`${world.size} generated regions`);
+    else if (/^adduser(?:\s|$)/u.test(line.trim())) {
+      const match = /^adduser\s+(\S+)(?:\s+(.+))?$/u.exec(line.trim());
+      if (!match) { console.log('Usage: adduser <login> [display name]'); return; }
+      commandTask = addUser(match[1], match[2]).finally(() => { commandTask = undefined; });
+    } else console.log(help);
+  });
+  terminal.on('SIGINT', () => void stop());
+  process.on('SIGINT', () => void stop());
+  process.on('SIGTERM', () => void stop());
+  service.server.on('error', error => {
+    console.error('Server error:', error.message);
+    process.exitCode = 1;
+    void stop();
+  });
+}
+
+main().catch(error => {
+  console.error('advserve startup failed:', error.message);
+  process.exitCode = 1;
+});

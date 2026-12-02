@@ -1,0 +1,23 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Server: Build",
+      "type": "npm",
+      "script": "build",
+      "path": "server",
+      "problemMatcher": ["$tsc"],
+      "group": "build"
+    },
+    {
+      "label": "Client: Build",
+      "type": "npm",
+      "script": "build",
+      "path": "client",
+      "problemMatcher": [
+        "$tsc"
+      ],
+      "group": "build"
+    }
+  ]
+}

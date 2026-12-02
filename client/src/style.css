@@ -1,0 +1,74 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", sans-serif;
+  background: #0b1020;
+  color: #f3f5ff;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  min-width: 480px;
+  min-height: 100vh;
+}
+
+main {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 48px 56px 32px;
+  background: radial-gradient(ellipse at 50% 52%, #202b49 0%, #10182b 43%, #0b1020 78%);
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+}
+
+.eyebrow, footer {
+  color: #8190ac;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.eyebrow { margin: 0 0 12px; }
+h1 { margin: 0; font-size: 32px; letter-spacing: -0.04em; }
+h1 span { color: #9c8bff; }
+.subtitle { margin: 8px 0 0; color: #9aa8c2; font-size: 14px; }
+
+button {
+  flex-shrink: 0;
+  border: 1px solid #49546e;
+  border-radius: 8px;
+  background: #ffffff0a;
+  color: #e8ecfa;
+  padding: 11px 15px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button:hover { background: #ffffff18; }
+button:focus-visible { outline: 2px solid #a89cff; outline-offset: 3px; }
+button span { margin-left: 9px; font-size: 16px; }
+
+#scene { flex: 1; min-height: 0; }
+#login-form { display: flex; align-items: end; gap: 16px; margin-top: 20px; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 6px; color: #9aa8c2; font-size: 13px; }
+input { background: #10182b; border: 1px solid #49546e; border-radius: 6px; color: #f3f5ff; padding: 10px; font: inherit; }
+input:focus-visible { outline: 2px solid #a89cff; outline-offset: 3px; }
+button:disabled { opacity: 0.5; cursor: default; }
+#status { color: #9aa8c2; font-size: 13px; }
+#scene canvas { display: block; width: 100%; height: 100%; }
+footer { padding-top: 16px; }
+.dot { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #9c8bff; }
+
+@media (max-width: 600px) {
+  main { padding: 32px 28px 24px; }
+  h1 { font-size: 26px; }
+}

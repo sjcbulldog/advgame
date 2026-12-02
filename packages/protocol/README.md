@@ -1,0 +1,54 @@
+# @adv/protocol
+
+Shared Node.js TypeScript codec for advserve and Electron's main process.
+Not loaded by the browser renderer. Build with `npm run build`; test with `npm test`.
+Install dependencies here before building the server or client.
+
+All multibyte values use **big-endian** byte order. TCP can fragment/coalesce
+arbitrarily; `Decoder` buffers partial frames and validates complete frames.
+
+## Frame
+
+| Field | Bytes | Meaning |
+| --- | --- | --- |
+| Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
+| Version | 1 | 3 |
+| Opcode | 1 | Message type below |
+| Request ID | 4 | Unsigned, nonzero; response echoes the request |
+| Body | Variable | Opcode-specific payload |
+
+## Messages
+
+| Opcode | Direction | Body |
+| --- | --- | --- |
+| 1 Login | Client to server | u16 login-byte length, u16 password-byte length, UTF-8 login, UTF-8 password |
+| 2 Welcome | Server to client | UTF-8 display name, up to 256 bytes |
+| 3 GetRegion | Client to server | Three signed i32 region coordinates: x, y, z |
+| 4 Region | Server to client | x/y/z as above, u8 encoding, encoded cell data |
+| 5 Error | Server to client | UTF-8 generic error description |
+| 6 GetTextures | Client to server | Empty; sent after Welcome |
+| 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u32 PNG byte length, PNG bytes |
+| 8 GetEntities | Client to server | Empty; sent after receiving block textures |
+| 9 Entities | Server to client | u16 count, then entries: u8 name length, u8 type length, u32 PNG length, name, type, PNG bytes |
+
+The first request must be Login. Wait for Welcome before requesting regions.
+Login names contain 1-64 UTF-8 bytes and passwords 1-256 bytes; malformed UTF-8 is
+rejected. Failed logins receive Error followed by connection close. Unsupported
+versions, malformed messages, and request flooding close the connection.
+Region-unavailable errors carry the failed request ID. The client requests and
+validates block and entity textures before requesting regions; protocol version 3
+is required by both client and server. Block catalogs contain 1-64 unique IDs.
+Entity catalogs contain 1-64 uniquely named entities; names and types contain
+1-64 ASCII letters, digits, underscores, or hyphens. Each PNG is at most 65536
+bytes and each complete frame must fit the frame size limit.
+
+Region coordinates are integers in [-65535, 65535], with world origin
+`(x * 16, y * 16, z * 16)`. Negative block positions map to regions with floor
+division, not truncation. Cell order is `x + 16 * (y + 16 * z)`. Type indexes
+0-65534 are externally defined; 65535 denotes empty, not a renderable type.
+
+Encoding 0 is exactly 4096 u16 type values. Encoding 1 is a sequence of
+`(u16 type, u16 run length)` pairs; nonzero run lengths must sum to exactly 4096.
+The encoder chooses RLE only when smaller than raw storage. A fully empty or
+uniform region requires 17 body bytes; raw regions require 8205 body bytes.
+No arbitrary JSON objects, remote code, or renderer-provided URLs are accepted.
