@@ -120,12 +120,13 @@ export function treeBlocks(x: number, z: number, seed: number): Map<number, numb
 
 // Short bushes (a stem, a ring of foliage and a second foliage layer, with some berries) are scattered thinly over
 // mountain slopes, above the tree line and below the bare stone peaks. Like trees they are a pure function of position.
-const BUSH_SPACING = 90;
+const BUSH_SPACING = 50;
+const BUSH_MAX_GROUND = 22;
 
 function bushBase(x: number, z: number, seed: number): number | undefined {
   if (nearBuilding(x, z, seed, baseHeight)) return undefined;
   const ground = terrainHeight(x, z, seed);
-  if (ground <= MAX_TREE_GROUND || ground > SNOWLESS_PEAK) return undefined;
+  if (ground <= MAX_TREE_GROUND || ground > BUSH_MAX_GROUND) return undefined;
   return treeHash(x, z, seed ^ 0x5bd1e995) % BUSH_SPACING === 0 ? ground + 1 : undefined;
 }
 

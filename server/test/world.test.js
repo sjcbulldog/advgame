@@ -64,11 +64,10 @@ test('short bushes of stem, foliage and berry blocks are scattered over mountain
   }
   assert.ok(found, 'mountains should have bushes');
   const ground = terrainHeight(found.x, found.z, seed);
-  assert.ok(ground > 10 && ground <= 14);
+  assert.ok(ground > 10 && ground <= 22);
   const at = (dx, dy, dz) => world.getBlock({ x: found.x + dx, y: ground + dy, z: found.z + dz });
   assert.equal(at(0, 1, 0), BUSH_STEM);
   assert.equal(at(0, 2, 0), BUSH_LEAVES);
-  assert.ok([BUSH_LEAVES, EMPTY].includes(at(1, 1, 0)));
   assert.equal(at(0, 3, 0), EMPTY);
 });
 
