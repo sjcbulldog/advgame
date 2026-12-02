@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, decodeHold, encodeHold, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -66,6 +66,7 @@ export class WorldConnection extends EventEmitter {
       let objectDefs: EntityTexture[] = [];
       let earlyObjects: WorldObject[] | undefined;
       let earlyInventory: InventoryItem[] | undefined;
+      let earlyHeld: number | undefined;
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
         socket.write(frame(Opcode.Login, 1, body), () => body.fill(0));
@@ -84,6 +85,15 @@ export class WorldConnection extends EventEmitter {
             if (message.opcode === Opcode.WorldObjects) {
               const objects = decodeWorldObjects(message.body);
               if (authenticated) this.emit('worldobjects', objects); else earlyObjects = objects;
+              continue;
+            }
+            if (message.opcode === Opcode.Hold) {
+              const item = decodeHold(message.body);
+              if (authenticated) this.emit('held', item); else earlyHeld = item;
+              continue;
+            }
+            if (message.opcode === Opcode.BlockChange) {
+              if (authenticated) this.applyBlockChange(decodeBlockChange(message.body));
               continue;
             }
             if (message.opcode === Opcode.Inventory) {
@@ -118,6 +128,7 @@ export class WorldConnection extends EventEmitter {
                   resolve({ displayName, position, textures, entities, objects: objectDefs });
                   if (earlyObjects) this.emit('worldobjects', earlyObjects);
                   if (earlyInventory) this.emit('inventory', earlyInventory);
+                  if (earlyHeld !== undefined) this.emit('held', earlyHeld);
                 }
               }
             } else {
@@ -198,6 +209,26 @@ export class WorldConnection extends EventEmitter {
     this.wanted = new Map(surroundingRegions(position).map(p => [positionKey(p), p]));
     for (const key of this.cache.keys()) if (!this.wanted.has(key)) this.cache.delete(key);
     this.pump();
+  }
+
+  hold(item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Hold, 4, encodeHold(item)));
+  }
+
+  hit(position: Position, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Hit, 4, encodeHit({ x: position.x, y: position.y, z: position.z, item })));
+  }
+
+  // Mined blocks update the cached region, which is then sent to the view like any loaded region.
+  private applyBlockChange(change: Position & { type: number }): void {
+    const key = positionKey({ x: Math.floor(change.x / REGION_SIZE), y: Math.floor(change.y / REGION_SIZE), z: Math.floor(change.z / REGION_SIZE) });
+    const region = this.cache.get(key);
+    if (!region) return;
+    const mod = (v: number) => ((v % REGION_SIZE) + REGION_SIZE) % REGION_SIZE;
+    region.blocks[mod(change.x) + REGION_SIZE * (mod(change.y) + REGION_SIZE * mod(change.z))] = change.type;
+    this.emit('region', region);
   }
 
   private pump(): void {

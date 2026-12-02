@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold }
 
 export interface Frame { opcode: Opcode; id: number; body: Buffer }
 export interface PlayerState extends Position { heading: number; walking: boolean }
@@ -54,7 +54,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Inventory);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Hold);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -321,6 +321,13 @@ export function decodeActors(body: Buffer): Actor[] {
 
 export const MAX_WORLD_OBJECTS = 256;
 export const MAX_INVENTORY = 512;
+// Objects and inventory items whose def has this flag are mined blocks; the low bits hold the block type.
+export const BLOCK_DEF = 0x8000;
+export const HITS_TO_BREAK = 8;
+
+export function isValidDef(def: number): boolean {
+  return Number.isInteger(def) && def >= 0 && (def < MAX_TEXTURES || (def >= BLOCK_DEF && def - BLOCK_DEF < EMPTY && def <= 0xffff));
+}
 
 // Object definitions are sent as entity-style records: name, object type and sprite PNG.
 export const encodeObjectDefs = encodeEntities;
@@ -333,7 +340,7 @@ export function encodeWorldObjects(objects: WorldObject[]): Buffer {
   for (const [i, object] of objects.entries()) {
     const offset = 2 + i * 18;
     requireValid(Number.isInteger(object.id) && object.id > 0 && object.id <= 0xffffffff &&
-      Number.isInteger(object.def) && object.def >= 0 && object.def < MAX_TEXTURES);
+      isValidDef(object.def));
     validatePosition(object);
     body.writeUInt32BE(object.id, offset);
     body.writeUInt16BE(object.def, offset + 4);
@@ -367,7 +374,7 @@ export function encodeInventory(items: InventoryItem[]): Buffer {
   body.writeUInt16BE(items.length);
   for (const [i, item] of items.entries()) {
     requireValid(Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffffffff &&
-      Number.isInteger(item.def) && item.def >= 0 && item.def < MAX_TEXTURES);
+      isValidDef(item.def));
     body.writeUInt32BE(item.id, 2 + i * 6);
     body.writeUInt16BE(item.def, 6 + i * 6);
   }
@@ -383,4 +390,41 @@ export function decodeInventory(body: Buffer): InventoryItem[] {
     items.push(item);
   }
   return items;
+}
+
+// A hit names the block and the inventory item used for it (0 for bare hands).
+export function encodeHit(hit: Position & { item: number }): Buffer {
+  requireValid(Number.isInteger(hit.item) && hit.item >= 0 && hit.item <= 0xffffffff);
+  return Buffer.concat([encodePosition(hit), Buffer.from([hit.item >>> 24, hit.item >>> 16, hit.item >>> 8, hit.item].map(v => v & 0xff))]);
+}
+
+export function decodeHit(body: Buffer): Position & { item: number } {
+  requireValid(body.length === 16);
+  return { ...decodePosition(body.subarray(0, 12)), item: body.readUInt32BE(12) };
+}
+
+export function encodeBlockChange(change: Position & { type: number }): Buffer {
+  requireValid(Number.isInteger(change.type) && change.type >= 0 && change.type <= EMPTY);
+  const body = Buffer.alloc(14);
+  body.set(encodePosition(change));
+  body.writeUInt16BE(change.type, 12);
+  return body;
+}
+
+export function decodeBlockChange(body: Buffer): Position & { type: number } {
+  requireValid(body.length === 14);
+  return { ...decodePosition(body.subarray(0, 12)), type: body.readUInt16BE(12) };
+}
+
+// The item a player holds, as an inventory item id; 0 means nothing. Sent by the client to change it and by the server to restore it.
+export function encodeHold(item: number): Buffer {
+  requireValid(Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
+  const body = Buffer.alloc(4);
+  body.writeUInt32BE(item);
+  return body;
+}
+
+export function decodeHold(body: Buffer): number {
+  requireValid(body.length === 4);
+  return body.readUInt32BE();
 }

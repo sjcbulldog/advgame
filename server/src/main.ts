@@ -25,7 +25,8 @@ async function main(): Promise<void> {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
   const { worldDir, ...textures } = await loadTextures();
-  const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name));
+  const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
+    textures.objects.map(object => object.type));
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
   const positions = await PlayerPositions.open(worldDir);

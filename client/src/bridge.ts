@@ -20,12 +20,15 @@ export interface MoveData extends WorldPosition { heading: number; walking: bool
 export interface AdvBridge {
   login(login: string, password: string): Promise<LoginResult>;
   move(position: MoveData): Promise<void>;
+  hit(position: WorldPosition, item: number): Promise<void>;
+  hold(item: number): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;
   onActors(callback: (actors: ActorData[]) => void): () => void;
   onPlayers(callback: (players: ActorData[]) => void): () => void;
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;
+  onHeld(callback: (item: number) => void): () => void;
   onStatus(callback: (message: string) => void): () => void;
 }
 

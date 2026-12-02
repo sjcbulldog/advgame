@@ -108,6 +108,23 @@ export class WorldStore {
     return region;
   }
 
+  getBlock(p: Position): number {
+    const region = this.getRegion({ x: Math.floor(p.x / REGION_SIZE), y: Math.floor(p.y / REGION_SIZE), z: Math.floor(p.z / REGION_SIZE) });
+    return region.blocks[this.index(p)];
+  }
+
+  // Returns the changed region so callers can announce the new block.
+  setBlock(p: Position, type: number): Region {
+    const region = this.getRegion({ x: Math.floor(p.x / REGION_SIZE), y: Math.floor(p.y / REGION_SIZE), z: Math.floor(p.z / REGION_SIZE) });
+    region.blocks[this.index(p)] = type;
+    return region;
+  }
+
+  private index(p: Position): number {
+    const mod = (v: number) => ((v % REGION_SIZE) + REGION_SIZE) % REGION_SIZE;
+    return mod(p.x) + REGION_SIZE * (mod(p.y) + REGION_SIZE * mod(p.z));
+  }
+
   async save(filename: string): Promise<void> {
     const snapshot = gzipSync(JSON.stringify({
       version: 1, generator: 1, seed: this.seed,

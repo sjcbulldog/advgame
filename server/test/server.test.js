@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, decodeBlockChange, BLOCK_DEF, HITS_TO_BREAK } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
@@ -164,4 +164,61 @@ test('objects in the world are sent to players and picked up on entering their b
     }
   }
   assert.deepEqual(objects.near({ x: 0, y: 0, z: 0 }, 2), []);
+});
+
+test('hitting a block with the right tool eight times turns it into a floating object', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-mining-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'shovel', userId: '1' }, { id: 2, name: 'axe', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['shovel', 'axe'], ['shovel', 'axe']);
+  const world = new WorldStore(7);
+  let y = 0;
+  while (world.getBlock({ x: 0, y, z: 0 }) !== 1) y++;
+  // Undermine the block so the mined object must fall to the next solid block.
+  world.setBlock({ x: 0, y: y - 1, z: 0 }, 65535);
+  let rest = y - 1;
+  while (world.getBlock({ x: 0, y: rest - 1, z: 0 }) === 65535) rest--;
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { ...textures, objects: [
+      { name: 'shovel', type: 'shovel', png: Buffer.from([8]) }, { name: 'axe', type: 'axe', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y, z: 0.5, heading: 0, walking: false })));
+  const hit = item => frame(Opcode.Hit, 5, encodeHit({ x: 0, y, z: 0, item }));
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(hit(2));
+  for (let i = 0; i < HITS_TO_BREAK - 1; i++) p.socket.write(hit(1));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 1);
+  p.socket.write(hit(1));
+  for (;;) {
+    const m = await p.next();
+    if (m.opcode === Opcode.BlockChange) { assert.deepEqual(decodeBlockChange(m.body), { x: 0, y, z: 0, type: 65535 }); break; }
+  }
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
+  assert.deepEqual(objects.near({ x: 0, y: Math.floor(rest / 16), z: 0 }, 0).map(o => ({ def: o.def, y: o.y })), [{ def: BLOCK_DEF | 1, y: rest }]);
+});
+
+test('the held item is stored with the objects and restored for the same user', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-held-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'axe', userId: '1' }, { id: 2, name: 'axe', userId: '2' }]
+  }));
+  const store = await ObjectStore.open(dir, ['axe'], ['axe']);
+  store.setHeld('1', 2);
+  assert.equal(store.heldBy('1'), 0);
+  store.setHeld('1', 1);
+  await store.save();
+  const reopened = await ObjectStore.open(dir, ['axe'], ['axe']);
+  assert.equal(reopened.heldBy('1'), 1);
+  assert.equal(reopened.heldBy('2'), 0);
+  reopened.setHeld('1', 0);
+  assert.equal(reopened.heldBy('1'), 0);
 });

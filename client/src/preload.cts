@@ -4,6 +4,13 @@ import type { AdvBridge, RegionData, ActorData, ObjectData, InventoryData } from
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
   move: position => ipcRenderer.invoke('adv:move', position),
+  hold: item => ipcRenderer.invoke('adv:hold', item),
+  onHeld(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, item: number) => callback(item);
+    ipcRenderer.on('adv:held', handler);
+    return () => ipcRenderer.removeListener('adv:held', handler);
+  },
+  hit: (position, item) => ipcRenderer.invoke('adv:hit', position, item),
   disconnect: () => ipcRenderer.invoke('adv:disconnect'),
   onActors(callback) {
     const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);

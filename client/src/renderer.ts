@@ -2,14 +2,16 @@ import * as THREE from 'three';
 import { createRegionView, regionIsNearby, regionKey } from './region-view.js';
 import { cameraRelativeMovement } from './movement.js';
 import { createPlayerView, type PlayerMaterials } from './player.js';
-import { turnWithMouse, updateFirstPersonCamera } from './first-person.js';
+import { turnWithMouse, lookUpWithMouse, targetBlock, updateFirstPersonCamera } from './first-person.js';
 import { GroundedPlayer } from './grounded-player.js';
-import { Terrain } from './terrain.js';
+import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition, ObjectData, InventoryData } from './bridge.js';
-import { ObjectViews, loadObjectIcons, disposeObjectIcons, type ObjectIcon } from './objects.js';
+import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 
+const REACH = 5;
+const SWING_MS = 350;
 const container = document.getElementById('scene');
 const form = document.querySelector<HTMLFormElement>('#login-form');
 const loginInput = document.querySelector<HTMLInputElement>('#login');
@@ -42,7 +44,7 @@ let vampires: VampireViews | undefined;
 let otherPlayers: VampireViews | undefined;
 let savedY: number | undefined;
 let objectViews: ObjectViews | undefined;
-let objectIcons: ObjectIcon[] = [];
+let objectIcons = new Map<number, ObjectIcon>();
 let worldObjects: ObjectData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
@@ -59,6 +61,9 @@ let previousTime = 0;
 let movePending = false;
 let connectionGeneration = 0;
 let heading = 0;
+let pitch = 0;
+let lastSwing = 0;
+let inventoryTab: 'objects' | 'blocks' = 'objects';
 const cameraOffset = new THREE.Vector3(0, 0, 1);
 const playerView = createPlayerView();
 playerView.visible = false;
@@ -67,22 +72,66 @@ let terrain = new Terrain(regionSize);
 const isSolid = (type: number) => !nonSolid.has(type);
 let player = new GroundedPlayer(position, (x, y, z) => terrain.getBlock(x, y, z), isSolid);
 
+const hand = document.getElementById('hand');
+const tabObjects = document.getElementById('tab-objects');
+const tabBlocks = document.getElementById('tab-blocks');
+if (!tabObjects || !tabBlocks) throw new Error('Missing inventory tabs');
+let heldId: number | undefined;
+
+const drawIcon = (icon: ObjectIcon): HTMLCanvasElement => {
+  const canvas = document.createElement('canvas');
+  canvas.width = icon.bitmap.width;
+  canvas.height = icon.bitmap.height;
+  canvas.getContext('2d')?.drawImage(icon.bitmap, 0, 0);
+  return canvas;
+};
+
+const renderHand = (): void => {
+  if (!hand) return;
+  hand.replaceChildren();
+  const held = inventory.find(item => item.id === heldId);
+  const icon = held ? objectIcons.get(held.def) : undefined;
+  if (icon) hand.append(drawIcon(icon));
+  hand.hidden = !icon;
+};
+
+const setInventoryOpen = (open: boolean): void => {
+  inventoryPanel.hidden = !open;
+  keys.clear();
+  if (open) {
+    document.exitPointerLock();
+  } else if (connected && player.spawned) {
+    void renderer.domElement.requestPointerLock().catch(() => undefined);
+  }
+};
+
 const renderInventory = (): void => {
   inventoryList.replaceChildren();
+  if (heldId !== undefined && !inventory.some(item => item.id === heldId)) heldId = undefined;
   const counts = new Map<number, number>();
-  for (const item of inventory) counts.set(item.def, (counts.get(item.def) ?? 0) + 1);
+  const firstOf = new Map<number, number>();
+  for (const item of inventory) {
+    counts.set(item.def, (counts.get(item.def) ?? 0) + 1);
+    if (!firstOf.has(item.def)) firstOf.set(item.def, item.id);
+  }
+  const heldDef = inventory.find(item => item.id === heldId)?.def;
   for (const [def, count] of counts) {
-    const icon = objectIcons[def];
-    if (!icon) continue;
+    const icon = objectIcons.get(def);
+    if (!icon || Boolean(def & BLOCK_DEF) !== (inventoryTab === 'blocks')) continue;
     const row = document.createElement('li');
-    const canvas = document.createElement('canvas');
-    canvas.width = icon.bitmap.width;
-    canvas.height = icon.bitmap.height;
-    canvas.getContext('2d')?.drawImage(icon.bitmap, 0, 0);
-    row.append(canvas, count > 1 ? `${icon.name} x${count}` : icon.name);
+    if (def === heldDef) row.className = 'held';
+    row.addEventListener('click', () => {
+      heldId = def === heldDef ? undefined : firstOf.get(def);
+      void window.adv.hold(heldId ?? 0).catch(() => undefined);
+      renderInventory();
+    });
+    row.append(drawIcon(icon), count > 1 ? `${icon.name} x${count}` : icon.name);
     inventoryList.append(row);
   }
   inventoryEmpty.hidden = inventoryList.childElementCount > 0;
+  tabObjects.classList.toggle('active', inventoryTab === 'objects');
+  tabBlocks.classList.toggle('active', inventoryTab === 'blocks');
+  renderHand();
 }
 
 scene.add(new THREE.AmbientLight(0xffffff, 1.1));
@@ -144,17 +193,19 @@ form.addEventListener('submit', async event => {
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
       return;
     }
-    let loadedIcons: ObjectIcon[] = [];
+    const loadedIcons = new Map<number, ObjectIcon>();
     try {
-      loadedIcons = await loadObjectIcons(result.objects);
+      (await loadObjectIcons(result.objects)).forEach((icon, index) => loadedIcons.set(index, icon));
+      for (const [def, icon] of await loadBlockIcons(result.textures)) loadedIcons.set(def, icon);
     } catch (error) {
+      disposeObjectIcons(loadedIcons.values());
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
       throw error;
     }
     if (generation !== connectionGeneration) {
-      disposeObjectIcons(loadedIcons);
+      disposeObjectIcons(loadedIcons.values());
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
@@ -179,6 +230,7 @@ form.addEventListener('submit', async event => {
     position.z = result.position?.z ?? 0.5;
     savedY = result.position?.y;
     heading = result.position?.heading ?? 0;
+    pitch = 0;
     walking = false;
     clearRegions();
     terrain = new Terrain(regionSize);
@@ -196,6 +248,7 @@ form.addEventListener('submit', async event => {
     if (generation !== connectionGeneration) return;
     submit.disabled = false;
     form.hidden = false;
+    loginInput.focus();
     await window.adv.disconnect();
     status.textContent = (error as Error).message;
   } finally {
@@ -211,6 +264,7 @@ window.adv.onStatus(message => {
     connected = false;
     submit.disabled = false;
     form.hidden = false;
+    loginInput.focus();
     disconnect.hidden = true;
     keys.clear();
     clearRegions();
@@ -226,10 +280,12 @@ window.adv.onStatus(message => {
     otherPlayers = undefined;
     objectViews?.dispose();
     objectViews = undefined;
-    disposeObjectIcons(objectIcons);
-    objectIcons = [];
+    disposeObjectIcons(objectIcons.values());
+    objectIcons = new Map();
     worldObjects = [];
     inventory = [];
+    heldId = undefined;
+    renderHand();
     inventoryPanel.hidden = true;
     if (vampireMaterials) { disposePlayerMaterials(vampireMaterials); vampireMaterials = undefined; }
   }
@@ -240,6 +296,10 @@ window.adv.onActors(actors => {
 window.adv.onWorldObjects(objects => {
   worldObjects = objects;
   objectViews?.setObjects(objects);
+});
+window.adv.onHeld(item => {
+  heldId = item || undefined;
+  renderInventory();
 });
 window.adv.onInventory(items => {
   inventory = items;
@@ -264,7 +324,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement) return;
+  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -280,14 +340,31 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('mousemove', event => {
   if (connected && document.pointerLockElement === renderer.domElement) {
     heading = turnWithMouse(heading, event.movementX);
+    pitch = lookUpWithMouse(pitch, event.movementY);
   }
+});
+tabObjects.addEventListener('click', () => { inventoryTab = 'objects'; renderInventory(); });
+tabBlocks.addEventListener('click', () => { inventoryTab = 'blocks'; renderInventory(); });
+renderer.domElement.addEventListener('mousedown', event => {
+  if (event.button !== 0 || !connected || !player.spawned || document.pointerLockElement !== renderer.domElement) return;
+  const now = performance.now();
+  if (now - lastSwing < SWING_MS) return;
+  lastSwing = now;
+  if (hand && !hand.hidden) {
+    hand.classList.remove('swing');
+    void hand.offsetWidth;
+    hand.classList.add('swing');
+  }
+  const target = targetBlock(position, heading, pitch, REACH, (x, y, z) => terrain.getBlock(x, y, z), EMPTY);
+  if (target && heldId !== undefined) void window.adv.hit(target, heldId).catch(() => undefined);
 });
 window.addEventListener('keydown', event => {
   if (event.target instanceof HTMLInputElement || !connected) return;
   if (event.code === 'KeyI') {
-    if (!event.repeat) inventoryPanel.hidden = !inventoryPanel.hidden;
+    if (!event.repeat) setInventoryOpen(inventoryPanel.hidden);
     return;
   }
+  if (!inventoryPanel.hidden) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
     event.preventDefault();
     if (event.code === 'Space' && !event.repeat && !keys.has('Space')) player.jump();
@@ -308,6 +385,7 @@ function resize(): void {
 
 new ResizeObserver(resize).observe(container);
 resize();
+loginInput.focus();
 renderer.setAnimationLoop((time) => {
   const dt = Math.min((time - previousTime) / 1000, 0.1);
   previousTime = time;
@@ -341,7 +419,7 @@ renderer.setAnimationLoop((time) => {
       }).finally(() => { movePending = false; });
     }
   }
-  updateFirstPersonCamera(camera, position, heading);
+  updateFirstPersonCamera(camera, position, heading, pitch);
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
   coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;

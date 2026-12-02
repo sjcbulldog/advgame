@@ -1,11 +1,15 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, type Position, type PlayerState, type Actor, type BlockTexture,
+  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, encodeBlockChange, decodeHold, encodeHold,
+  HITS_TO_BREAK, EMPTY, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import { Vampires } from './vampires.js';
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
-import type { ObjectStore } from './objects.js';
+import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
+
+const REACH = 7;
+const HIT_MEMORY_MS = 5000;
 
 interface Options {
   world: WorldStore;
@@ -35,6 +39,7 @@ export async function startServer(options: Options): Promise<{
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
+  const hits = new Map<string, { count: number; last: number }>();
   let playersChanged = false;
   let objectRevision = -1;
   let authenticating = 0;
@@ -108,12 +113,14 @@ export async function startServer(options: Options): Promise<{
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
                   send(Opcode.ObjectDefs, 1, objectDefBody);
-                  let lastWorld = '', lastInventory = '';
+                  let lastWorld = '', lastInventory = '', lastHeld = -1;
                   objectSenders.set(socket, () => {
                     const player = players.get(socket);
                     if (!player) return;
                     const inventory = encodeInventory(objects.inventory(player.userId)).toString('base64');
                     if (inventory !== lastInventory) { lastInventory = inventory; send(Opcode.Inventory, 1, Buffer.from(inventory, 'base64')); }
+                    const held = objects.heldBy(player.userId);
+                    if (held !== lastHeld) { lastHeld = held; send(Opcode.Hold, 1, encodeHold(held)); }
                     if (!player.state) return;
                     const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
                     const world = encodeWorldObjects(objects.near(center, 2)).toString('base64');
@@ -147,6 +154,43 @@ export async function startServer(options: Options): Promise<{
             player.unsaved = true;
             playersChanged = true;
             options.objects?.pickup(player.userId, player.state, previous);
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Hold) {
+            const player = players.get(socket);
+            if (player) options.objects?.setHeld(player.userId, decodeHold(message.body));
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Hit) {
+            const hit = decodeHit(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            if (!player?.state || !objects) continue;
+            const tool = objects.toolOf(player.userId, hit.item);
+            const dx = hit.x + 0.5 - player.state.x, dy = hit.y + 0.5 - (player.state.y + 1.6), dz = hit.z + 0.5 - player.state.z;
+            if (!tool || Math.hypot(dx, dy, dz) > REACH) continue;
+            const type = options.world.getBlock(hit);
+            if (BLOCK_TOOLS.get(type) !== tool) continue;
+            const now = Date.now();
+            const key = `${hit.x},${hit.y},${hit.z}`;
+            for (const [k, v] of hits) if (now - v.last > HIT_MEMORY_MS) hits.delete(k);
+            const entry = hits.get(key) ?? { count: 0, last: now };
+            entry.count++;
+            entry.last = now;
+            hits.set(key, entry);
+            if (entry.count < HITS_TO_BREAK) continue;
+            hits.delete(key);
+            options.world.setBlock(hit, EMPTY);
+            const land = (x: number, y: number, z: number) => {
+              for (let i = 0; i < 256; i++) {
+                const below = options.world.getBlock({ x, y: y - 1, z });
+                if (below !== EMPTY && !nonSolid.has(below)) break;
+                y--;
+              }
+              return y;
+            };
+            objects.settleAbove(hit, land);
+            objects.addBlock(type, { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+            const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: hit.x, y: hit.y, z: hit.z, type: EMPTY }));
+            for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
             objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.GetRegion) {
             const p = decodePosition(message.body);

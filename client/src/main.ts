@@ -40,6 +40,16 @@ function createWindow(): void {
     return { displayName, position, textures, entities, objects, regionSize: REGION_SIZE, radius: VIEW_RADIUS };
   });
   ipcMain.handle('adv:move', (event, position) => { trusted(event); connection.move(position); });
+  ipcMain.handle('adv:hit', (event, position, item: unknown) => {
+    trusted(event);
+    if (!position || ![position.x, position.y, position.z].every(Number.isInteger) || !Number.isInteger(item)) throw new Error('Invalid hit');
+    connection.hit(position, item as number);
+  });
+  ipcMain.handle('adv:hold', (event, item: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(item)) throw new Error('Invalid item');
+    connection.hold(item as number);
+  });
   ipcMain.handle('adv:disconnect', event => { trusted(event); connection.disconnect(); });
   connection.on('region', region => {
     if (!window.isDestroyed()) window.webContents.send('adv:region', region);
@@ -53,6 +63,9 @@ function createWindow(): void {
   connection.on('worldobjects', objects => {
     if (!window.isDestroyed()) window.webContents.send('adv:worldobjects', objects);
   });
+  connection.on('held', item => {
+    if (!window.isDestroyed()) window.webContents.send('adv:held', item);
+  });
   connection.on('inventory', items => {
     if (!window.isDestroyed()) window.webContents.send('adv:inventory', items);
   });
@@ -61,7 +74,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:hold', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 
