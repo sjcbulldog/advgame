@@ -5,7 +5,7 @@ import { EMPTY, REGION_SIZE, positionKey, type InventoryItem, type PlayerState, 
 import { GRASS } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe']);
 
 const FILE = 'objects.json';
 const SPAWN_ODDS = 600;

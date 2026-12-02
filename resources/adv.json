@@ -46,6 +46,24 @@
             "name" : "Simple Sword",
             "type" : "sword",
             "image" : "sword.png"
+        },
+        {
+            "id" : 1,
+            "name" : "Simple Axe",
+            "type" : "axe",
+            "image" : "axe.png"
+        },
+        {
+            "id" : 2,
+            "name" : "Simple Shovel",
+            "type" : "shovel",
+            "image" : "shovel.png"
+        },
+        {
+            "id" : 3,
+            "name" : "Simple Pick Axe",
+            "type" : "pickaxe",
+            "image" : "pickaxe.png"
         }
     ]
 }

@@ -136,7 +136,7 @@ letters, digits, underscores, or hyphens. Invalid or missing resources fail star
 The `vampire` human skin uses the same four-panel layout as `player`.
 A block may set `"solid": false` to let players walk through it; blocks are solid
 otherwise. The optional `objects` section lists `{name, type, image}` entries; `type`
-must be one the server knows (currently only `sword`), `image` is a 32x32 PNG with
+must be one the server knows (`sword`, `axe`, `shovel`, `pickaxe`), `image` is a 32x32 PNG with
 alpha, and names are unique (letters, digits, spaces, underscores, hyphens).
 Objects spawn sparsely on grass in newly generated regions, float one block above
 the ground bobbing a quarter block, and move into a player's inventory when the

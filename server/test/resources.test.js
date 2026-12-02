@@ -14,7 +14,7 @@ test('loads the configured block PNGs using world type IDs', async () => {
   }
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }]);
-  assert.deepEqual(objects.map(({ type }) => type), ['sword']);
+  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe']);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);
   for (const entity of entities) {
     assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);
