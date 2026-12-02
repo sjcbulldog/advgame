@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, decodeBlockChange, BLOCK_DEF, HITS_TO_BREAK } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, decodeBlockChange, BLOCK_DEF, HITS_TO_BREAK } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
@@ -259,6 +259,48 @@ test('only a hammer breaks a window, which becomes a window block object', { tim
     if (m.opcode === Opcode.BlockChange) { assert.deepEqual(decodeBlockChange(m.body), { x: 0, y, z: 0, type: 65535 }); break; }
   }
   assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === (BLOCK_DEF | 7)));
+});
+
+test('a door is placed across the view, opens and closes with use, and is broken by a hammer', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-door-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'door', userId: '1' }, { id: 2, name: 'hammer', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['door', 'hammer'], ['door', 'hammer']);
+  const world = new WorldStore(7);
+  const y = 40;
+  for (const y2 of [y, y + 1]) world.setBlock({ x: 0, y: y2, z: 0 }, 65535);
+  world.setBlock({ x: 0, y: y - 1, z: 0 }, 2);
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
+      { name: 'door', type: 'door', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0.5, y, z: 3.5, heading: 0, walking: false })));
+  const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+  p.socket.write(frame(Opcode.Place, 5, encodePlace({ x: 0, y, z: 0, item: 1, target: { x: 0, y: y - 1, z: 0 } })));
+  await settle();
+  // Facing along -z, the door spans x.
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 12);
+  assert.equal(world.getBlock({ x: 0, y: y + 1, z: 0 }), 13);
+  p.socket.write(frame(Opcode.Use, 6, encodePosition({ x: 0, y: y + 1, z: 0 })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 16);
+  assert.equal(world.getBlock({ x: 0, y: y + 1, z: 0 }), 17);
+  p.socket.write(frame(Opcode.Use, 7, encodePosition({ x: 0, y, z: 0 })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 12);
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(frame(Opcode.Hit, 8, encodeHit({ x: 0, y: y + 1, z: 0, item: 2 })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
+  assert.equal(world.getBlock({ x: 0, y: y + 1, z: 0 }), 65535);
+  assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === 0));
 });
 
 test('the held item is stored with the objects and restored for the same user', async t => {

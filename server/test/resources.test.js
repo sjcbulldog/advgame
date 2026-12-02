@@ -7,15 +7,16 @@ import { loadTextures } from '../dist/resources.js';
 
 test('loads the configured block PNGs using world type IDs', async () => {
   const { blocks, entities, objects } = await loadTextures();
-  assert.deepEqual(blocks.map(texture => texture.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(blocks.map(texture => texture.id),   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 16 }, (_, i) => 12 + i)]);
   assert.equal(blocks.find(texture => texture.id === 5).solid, false);
+    assert.deepEqual(blocks.filter(texture => texture.id >= 12).map(texture => texture.solid !== false), [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]);
   for (const texture of blocks) {
     assert.equal(Buffer.from(texture.png).readUInt32BE(16), 192);
     assert.equal(Buffer.from(texture.png).readUInt32BE(20), 32);
   }
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }]);
-  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer']);
+  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door']);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);
   for (const entity of entities) {
     assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);

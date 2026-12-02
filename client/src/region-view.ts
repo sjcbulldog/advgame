@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RegionData, WorldPosition } from './bridge.js';
 import type { TextureAtlas } from './textures.js';
+import { isDoor } from './doors.js';
 
 const EMPTY = 65535;
 const WATER = 5;
@@ -62,7 +63,7 @@ export function createRegionView(region: RegionData, size: number, material: THR
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const type = at(x, y, z);
-        if (type === EMPTY) continue;
+        if (type === EMPTY || isDoor(type)) continue;
         const isWater = waterMaterial !== undefined && type === WATER;
         const isGlass = glassMaterial !== undefined && type === WINDOW;
         const target = isWater ? water : isGlass ? glass : solid;
@@ -75,7 +76,7 @@ export function createRegionView(region: RegionData, size: number, material: THR
           if (isWater) {
             // Only the surface (and anything facing air) is drawn; borders with other regions are left open.
             if (neighbor !== EMPTY || (!inside(x + dx, y + dy, z + dz) && dy !== 1)) continue;
-          } else if (!isGlass && neighbor !== EMPTY && !(waterMaterial && neighbor === WATER) && !(glassMaterial && neighbor === WINDOW)) continue;
+          } else if (!isGlass && neighbor !== EMPTY && !isDoor(neighbor) && !(waterMaterial && neighbor === WATER) && !(glassMaterial && neighbor === WINDOW)) continue;
           for (const index of [0, 1, 2, 0, 2, 3]) {
             const corner = face.corners[index];
             // The surface sits slightly below the top of the block, like a real water level.

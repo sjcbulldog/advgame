@@ -1,7 +1,7 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, encodeBlockChange, decodeHold, encodeHold, encodeTime,
-  HITS_TO_BREAK, EMPTY, type Position, type PlayerState, type Actor, type BlockTexture,
+  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime,
+  HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
@@ -42,6 +42,11 @@ export async function startServer(options: Options): Promise<{
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
   const hits = new Map<string, { count: number; last: number }>();
+  const setBlock = (p: Position, type: number) => {
+    options.world.setBlock(p, type);
+    const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: p.x, y: p.y, z: p.z, type }));
+    for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
+  };
   let playersChanged = false;
   let objectRevision = -1;
   let authenticating = 0;
@@ -118,6 +123,7 @@ export async function startServer(options: Options): Promise<{
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
                   objects.ensureTool(user.id, 'hammer');
+                  objects.ensureTool(user.id, 'door');
                   send(Opcode.ObjectDefs, 1, objectDefBody);
                   let lastWorld = '', lastInventory = '', lastHeld = -1;
                   objectSenders.set(socket, () => {
@@ -182,7 +188,6 @@ export async function startServer(options: Options): Promise<{
             hits.set(key, entry);
             if (entry.count < HITS_TO_BREAK) continue;
             hits.delete(key);
-            options.world.setBlock(hit, EMPTY);
             const land = (x: number, y: number, z: number) => {
               for (let i = 0; i < 256; i++) {
                 const below = options.world.getBlock({ x, y: y - 1, z });
@@ -191,11 +196,56 @@ export async function startServer(options: Options): Promise<{
               }
               return y;
             };
+            if (isDoor(type)) {
+              const bottom = { x: hit.x, y: doorParts(type).top ? hit.y - 1 : hit.y, z: hit.z };
+              for (const y of [bottom.y, bottom.y + 1]) setBlock({ x: bottom.x, y, z: bottom.z }, EMPTY);
+              objects.settleAbove({ ...bottom, y: bottom.y + 1 }, land);
+              objects.addItem('door', { x: bottom.x, y: land(bottom.x, bottom.y, bottom.z), z: bottom.z });
+              objectRevision = -1;
+              continue;
+            }
+            setBlock(hit, EMPTY);
             objects.settleAbove(hit, land);
             objects.addBlock(type, { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
-            const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: hit.x, y: hit.y, z: hit.z, type: EMPTY }));
-            for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
             objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Place) {
+            const place = decodePlace(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            if (!player?.state || !objects || objects.toolOf(player.userId, place.item) !== 'door') continue;
+            const dx = place.x + 0.5 - player.state.x, dy = place.y + 1 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
+            if (Math.hypot(dx, dy, dz) > REACH) continue;
+            const upper = { x: place.x, y: place.y + 1, z: place.z };
+            const below = options.world.getBlock({ x: place.x, y: place.y - 1, z: place.z });
+            if (options.world.getBlock(place) !== EMPTY || options.world.getBlock(upper) !== EMPTY ||
+              below === EMPTY || nonSolid.has(below)) continue;
+            // Placing a door must not entomb the player who places it.
+            if (Math.floor(player.state.x) === place.x && Math.floor(player.state.z) === place.z &&
+              Math.floor(player.state.y) + 1 >= place.y && Math.floor(player.state.y) <= upper.y) continue;
+            // The door spans the screen's horizontal direction: across x when facing mostly along z.
+            const axis = Math.abs(Math.sin(player.state.heading)) > Math.abs(Math.cos(player.state.heading)) ? 1 : 0;
+            // The door sits flush against the block that was aimed at; failing that, on the far side from the player.
+            const thin = axis === 0 ? 'z' : 'x';
+            const toward = place.target[thin] - place[thin];
+            const facing = axis === 0 ? -Math.cos(player.state.heading) : -Math.sin(player.state.heading);
+            const edge = toward !== 0 ? Number(toward > 0) : Number(facing > 0);
+            if (!objects.consume(player.userId, place.item)) continue;
+            setBlock(place, doorType(false, axis, false, edge));
+            setBlock(upper, doorType(true, axis, false, edge));
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Use) {
+            const use = decodePosition(message.body);
+            const player = players.get(socket);
+            if (!player?.state) continue;
+            const dx = use.x + 0.5 - player.state.x, dy = use.y + 0.5 - (player.state.y + 1.6), dz = use.z + 0.5 - player.state.z;
+            const type = options.world.getBlock(use);
+            if (!isDoor(type) || Math.hypot(dx, dy, dz) > REACH) continue;
+            const parts = doorParts(type);
+            const other = { x: use.x, y: use.y + (parts.top ? -1 : 1), z: use.z };
+            const otherType = options.world.getBlock(other);
+            if (!isDoor(otherType) || doorParts(otherType).top === parts.top) continue;
+            setBlock(use, doorType(parts.top, parts.axis, !parts.open, parts.edge));
+            setBlock(other, doorType(!parts.top, parts.axis, !parts.open, parts.edge));
           } else if (state === 'ready' && message.opcode === Opcode.GetRegion) {
             const p = decodePosition(message.body);
             try {

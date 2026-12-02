@@ -25,6 +25,14 @@ export function targetBlock(
   position: WorldPosition, heading: number, pitch: number, reach: number,
   blockAt: (x: number, y: number, z: number) => number | undefined, empty: number
 ): WorldPosition | undefined {
+  return targetFace(position, heading, pitch, reach, blockAt, empty)?.block;
+}
+
+// Like targetBlock, but also returns the empty cell in front of the struck face (where a new object would go).
+export function targetFace(
+  position: WorldPosition, heading: number, pitch: number, reach: number,
+  blockAt: (x: number, y: number, z: number) => number | undefined, empty: number
+): { block: WorldPosition; before?: WorldPosition } | undefined {
   const origin = { x: position.x, y: position.y + EYE_HEIGHT, z: position.z };
   const dir = {
     x: -Math.sin(heading) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(heading) * Math.cos(pitch)
@@ -40,11 +48,13 @@ export function targetBlock(
     const edge = dir[axis] > 0 ? cell[axis] + 1 - origin[axis] : origin[axis] - cell[axis];
     next[axis] = dir[axis] === 0 ? Infinity : edge * delta[axis];
   }
+  let before: WorldPosition | undefined;
   for (;;) {
     const type = blockAt(cell.x, cell.y, cell.z);
-    if (type !== undefined && type !== empty) return { ...cell };
+    if (type !== undefined && type !== empty) return { block: { ...cell }, before };
     const axis = axes.reduce((best, a) => next[a] < next[best] ? a : best);
     if (next[axis] > reach) return undefined;
+    before = { ...cell };
     cell[axis] += step[axis];
     next[axis] += delta[axis];
   }

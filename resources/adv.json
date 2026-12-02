@@ -64,7 +64,23 @@
             "id": 11,
             "name": "bricks",
             "image" : "bricks.png"
-        }
+        },
+        { "id": 12, "name": "door_bottom_x_closed", "image": "door_bottom.png" },
+        { "id": 13, "name": "door_top_x_closed", "image": "door_top.png" },
+        { "id": 14, "name": "door_bottom_z_closed", "image": "door_bottom.png" },
+        { "id": 15, "name": "door_top_z_closed", "image": "door_top.png" },
+        { "id": 16, "name": "door_bottom_x_open", "image": "door_bottom.png", "solid": false },
+        { "id": 17, "name": "door_top_x_open", "image": "door_top.png", "solid": false },
+        { "id": 18, "name": "door_bottom_z_open", "image": "door_bottom.png", "solid": false },
+        { "id": 19, "name": "door_top_z_open", "image": "door_top.png", "solid": false },
+        { "id": 20, "name": "door_bottom_x_closed_high", "image": "door_bottom.png" },
+        { "id": 21, "name": "door_top_x_closed_high", "image": "door_top.png" },
+        { "id": 22, "name": "door_bottom_z_closed_high", "image": "door_bottom.png" },
+        { "id": 23, "name": "door_top_z_closed_high", "image": "door_top.png" },
+        { "id": 24, "name": "door_bottom_x_open_high", "image": "door_bottom.png", "solid": false },
+        { "id": 25, "name": "door_top_x_open_high", "image": "door_top.png", "solid": false },
+        { "id": 26, "name": "door_bottom_z_open_high", "image": "door_bottom.png", "solid": false },
+        { "id": 27, "name": "door_top_z_open_high", "image": "door_top.png", "solid": false }
     ],
     "entities" : [
         {
@@ -108,6 +124,12 @@
             "name" : "Simple Hammer",
             "type" : "hammer",
             "image" : "hammer.png"
+        },
+        {
+            "id" : 5,
+            "name" : "Door",
+            "type" : "door",
+            "image" : "door.png"
         }
     ],
     "buildings" : [

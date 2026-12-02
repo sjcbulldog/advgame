@@ -1,14 +1,15 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF } from '@adv/protocol';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES } from '@adv/protocol';
 import { GRASS, DIRT, STONE, LOG, WINDOW } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer']]);
+export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'],
+  ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer'])]);
 
 const FILE = 'objects.json';
 // Objects this close to a player (in blocks) fly to them at this speed (blocks per second); the client animates the same motion.
@@ -102,6 +103,26 @@ export class ObjectStore {
       const y = land(object.x, object.y, object.z);
       if (y !== object.y) { object.y = y; this.change(); }
     }
+  }
+
+  // Spends one carried item (such as a door being placed); returns whether the item was carried.
+  consume(userId: string, itemId: number): boolean {
+    const object = this.objects.get(itemId);
+    if (object?.userId !== userId || object.block !== undefined) return false;
+    this.objects.delete(itemId);
+    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.change();
+    return true;
+  }
+
+  // A broken door becomes an ordinary world object floating in the cell it came from.
+  addItem(type: string, at: Position): boolean {
+    const index = this.types.indexOf(type);
+    if (index < 0) return false;
+    this.objects.set(this.nextId, { id: this.nextId, name: this.names[index], x: at.x, y: at.y, z: at.z });
+    this.nextId++;
+    this.change();
+    return true;
   }
 
   // A mined block becomes an ordinary world object floating in the cell it came from.

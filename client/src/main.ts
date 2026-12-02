@@ -45,6 +45,17 @@ function createWindow(): void {
     if (!position || ![position.x, position.y, position.z].every(Number.isInteger) || !Number.isInteger(item)) throw new Error('Invalid hit');
     connection.hit(position, item as number);
   });
+  ipcMain.handle('adv:place', (event, position, item: unknown, target) => {
+    trusted(event);
+    const valid = (p: any) => p && [p.x, p.y, p.z].every(Number.isInteger);
+    if (!valid(position) || !valid(target) || !Number.isInteger(item)) throw new Error('Invalid placement');
+    connection.place(position, item as number, target);
+  });
+  ipcMain.handle('adv:use', (event, position) => {
+    trusted(event);
+    if (!position || ![position.x, position.y, position.z].every(Number.isInteger)) throw new Error('Invalid use');
+    connection.use(position);
+  });
   ipcMain.handle('adv:hold', (event, item: unknown) => {
     trusted(event);
     if (!Number.isInteger(item)) throw new Error('Invalid item');
@@ -77,7 +88,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:hold', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:hold', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -226,6 +226,16 @@ export class WorldConnection extends EventEmitter {
   hit(position: Position, item: number): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.Hit, 4, encodeHit({ x: position.x, y: position.y, z: position.z, item })));
+  }
+
+  place(position: Position, item: number, target: Position): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Place, 4, encodePlace({ x: position.x, y: position.y, z: position.z, item, target })));
+  }
+
+  use(position: Position): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Use, 4, encodePosition(position)));
   }
 
   // Mined blocks update the cached region, which is then sent to the view like any loaded region.

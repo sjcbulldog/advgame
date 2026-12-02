@@ -21,6 +21,8 @@ export interface AdvBridge {
   login(login: string, password: string): Promise<LoginResult>;
   move(position: MoveData): Promise<void>;
   hit(position: WorldPosition, item: number): Promise<void>;
+  place(position: WorldPosition, item: number, target: WorldPosition): Promise<void>;
+  use(position: WorldPosition): Promise<void>;
   hold(item: number): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;

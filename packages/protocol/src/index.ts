@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -56,7 +56,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Time);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Use);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -326,6 +326,27 @@ export const MAX_INVENTORY = 512;
 // Objects and inventory items whose def has this flag are mined blocks; the low bits hold the block type.
 export const BLOCK_DEF = 0x8000;
 export const HITS_TO_BREAK = 8;
+
+// A placed door is two stacked blocks of types DOOR_BASE..DOOR_BASE+15; the offset holds top (1), axis (2), open (4) and edge (8) bits.
+// Axis 0 spans the x direction when closed (thin in z); axis 1 spans z. A closed door sits flush with the low (0) or high (1)
+// edge of its block along its thin direction, and swings open about its low end into the block.
+export const DOOR_BASE = 12;
+export const DOOR_TYPES = 16;
+export const isDoor = (type: number): boolean => type >= DOOR_BASE && type < DOOR_BASE + DOOR_TYPES;
+export const doorType = (top: boolean, axis: number, open: boolean, edge = 0): number =>
+  DOOR_BASE + Number(top) + 2 * axis + 4 * Number(open) + 8 * edge;
+export const doorParts = (type: number): { top: boolean; axis: number; open: boolean; edge: number } =>
+  ({ top: Boolean((type - DOOR_BASE) & 1), axis: ((type - DOOR_BASE) >> 1) & 1, open: Boolean((type - DOOR_BASE) & 4), edge: ((type - DOOR_BASE) >> 3) & 1 });
+
+// A placement names the empty cell, the inventory item and the block that was aimed at.
+export function encodePlace(place: Position & { item: number; target: Position }): Buffer {
+  return Buffer.concat([encodeHit(place), encodePosition(place.target)]);
+}
+
+export function decodePlace(body: Buffer): Position & { item: number; target: Position } {
+  requireValid(body.length === 28);
+  return { ...decodeHit(body.subarray(0, 16)), target: decodePosition(body.subarray(16)) };
+}
 
 export function isValidDef(def: number): boolean {
   return Number.isInteger(def) && def >= 0 && (def < MAX_TEXTURES || (def >= BLOCK_DEF && def - BLOCK_DEF < EMPTY && def <= 0xffff));

@@ -37,7 +37,8 @@ test('houses sit on levelled treeless ground with materials, a door and a roof s
     for (let dx = -3; dx <= 10; dx++) for (let dz = -3; dz <= 10; dz++) assert.equal(isTrunk(x + dx, z + dz, seed), false);
     assert.equal(at(3, 0, 3), def.floor);
     assert.equal(at(0, 2, 3), def.sides);
-    assert.equal(at(4, 1, 0), EMPTY);
+    assert.equal(at(4, 1, 0), 12);
+    assert.equal(at(4, 2, 0), 13);
     assert.equal(at(4, 3, 0), def.sides);
     assert.equal(at(3, 2, 3), EMPTY);
     // Exactly one window, at eye height in the middle of a wall other than the front.

@@ -11,6 +11,8 @@ const bridge: AdvBridge = {
     return () => ipcRenderer.removeListener('adv:held', handler);
   },
   hit: (position, item) => ipcRenderer.invoke('adv:hit', position, item),
+  place: (position, item, target) => ipcRenderer.invoke('adv:place', position, item, target),
+  use: position => ipcRenderer.invoke('adv:use', position),
   disconnect: () => ipcRenderer.invoke('adv:disconnect'),
   onActors(callback) {
     const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createRegionView, disposeRegionView, regionIsNearby, regionKey } from './region-view.js';
 import { cameraRelativeMovement } from './movement.js';
 import { createPlayerView, type PlayerMaterials } from './player.js';
-import { turnWithMouse, lookUpWithMouse, targetBlock, updateFirstPersonCamera } from './first-person.js';
+import { turnWithMouse, lookUpWithMouse, targetFace, updateFirstPersonCamera } from './first-person.js';
 import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
@@ -10,6 +10,8 @@ import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, dispose
 import type { WorldPosition, ObjectData, InventoryData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
+import { isDoor } from './doors.js';
+import { DoorViews } from './door-views.js';
 
 const REACH = 5;
 const SWING_MS = 350;
@@ -46,10 +48,12 @@ let vampires: VampireViews | undefined;
 let otherPlayers: VampireViews | undefined;
 let savedY: number | undefined;
 let objectViews: ObjectViews | undefined;
+let doorViews: DoorViews | undefined;
 let objectIcons = new Map<number, ObjectIcon>();
 let worldObjects: ObjectData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
+let doorDefs = new Set<number>();
 let walking = false;
 const regions = new Map<string, { position: WorldPosition; mesh: THREE.Mesh }>();
 const position = { x: 0.5, y: 12, z: 0.5 };
@@ -153,6 +157,7 @@ function clearRegions(): void {
     disposeRegionView(mesh);
   }
   regions.clear();
+  doorViews?.dispose();
   terrain.clear();
 }
 
@@ -162,6 +167,7 @@ function updateStream(): Promise<void> {
     if (!regionIsNearby(region.position, streamedPosition, regionSize, radius)) {
       scene.remove(region.mesh);
       disposeRegionView(region.mesh);
+      doorViews?.removeRegion(key);
       regions.delete(key);
       terrain.deleteRegion(region.position);
     }
@@ -220,11 +226,14 @@ form.addEventListener('submit', async event => {
       return;
     }
     atlas = loadedAtlas;
+    doorViews?.dispose();
+    doorViews = new DoorViews(scene, loadedAtlas);
     objectIcons = loadedIcons;
     objectViews = new ObjectViews(scene, loadedIcons);
     objectViews.setObjects(worldObjects);
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
+    doorDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' ? [index] : []));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
     if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
@@ -280,6 +289,8 @@ window.adv.onStatus(message => {
     crosshair.hidden = true;
     document.exitPointerLock();
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
+    doorViews?.dispose();
+    doorViews = undefined;
     playerView.clearMaterials();
     if (playerMaterials) { disposePlayerMaterials(playerMaterials); playerMaterials = undefined; }
     vampires?.dispose();
@@ -324,6 +335,7 @@ window.adv.onRegion(region => {
   const mesh = createRegionView(region, regionSize, atlas.material, atlas);
   scene.add(mesh);
   regions.set(key, { position: { x: region.x, y: region.y, z: region.z }, mesh });
+  doorViews?.setRegion(key, region, regionSize);
   terrain.setRegion(region);
   if (!player.spawned) {
     const centerY = Math.floor(streamedPosition.y / regionSize);
@@ -354,7 +366,20 @@ document.addEventListener('mousemove', event => {
 tabObjects.addEventListener('click', () => { inventoryTab = 'objects'; renderInventory(); });
 tabBlocks.addEventListener('click', () => { inventoryTab = 'blocks'; renderInventory(); });
 renderer.domElement.addEventListener('mousedown', event => {
-  if (event.button !== 0 || !connected || !player.spawned || document.pointerLockElement !== renderer.domElement) return;
+  if (event.button !== 0 && event.button !== 2) return;
+  if (!connected || !player.spawned || document.pointerLockElement !== renderer.domElement) return;
+  const aim = (x: number, y: number, z: number) => {
+    const type = terrain.getBlock(x, y, z);
+    return type === 5 ? EMPTY : type;
+  };
+  const held = inventory.find(item => item.id === heldId);
+  const isDoorHeld = held !== undefined && doorDefs.has(held.def);
+  if (event.button === 2) {
+    const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
+    if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
+    return;
+  }
+  if (event.button !== 0) return;
   const now = performance.now();
   if (now - lastSwing < SWING_MS) return;
   lastSwing = now;
@@ -364,12 +389,15 @@ renderer.domElement.addEventListener('mousedown', event => {
     hand.classList.add('swing');
   }
   // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
-  const target = targetBlock(position, heading, pitch, REACH, (x, y, z) => {
-    const type = terrain.getBlock(x, y, z);
-    return type === 5 ? EMPTY : type;
-  }, EMPTY);
-  if (target && heldId !== undefined) void window.adv.hit(target, heldId).catch(() => undefined);
+  const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
+  if (!face || heldId === undefined) return;
+  if (isDoorHeld) {
+    if (face.before) void window.adv.place(face.before, heldId, face.block).catch(() => undefined);
+  } else {
+    void window.adv.hit(face.block, heldId).catch(() => undefined);
+  }
 });
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
 let lastSpace = -Infinity;
 window.addEventListener('keydown', event => {
   if (event.target instanceof HTMLInputElement || !connected) return;
@@ -408,6 +436,7 @@ renderer.setAnimationLoop((time) => {
   if (connected) {
     vampires?.update(dt);
     otherPlayers?.update(dt);
+    doorViews?.update(dt);
     objectViews?.update(dt, { x: position.x, y: position.y + 0.9, z: position.z });
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;
     const motion = cameraRelativeMovement(new THREE.Vector3(

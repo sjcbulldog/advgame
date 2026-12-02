@@ -1,3 +1,5 @@
+import { doorType } from '@adv/protocol';
+
 // Buildings are placed on a coarse grid of cells. Each cell holds at most one building whose position is a pure
 // function of the seed, so every region sees the same building and the same levelled ground around it.
 export interface BuildingDef {
@@ -131,7 +133,8 @@ export function buildingBlock(x: number, y: number, z: number, seed: number, gro
   const side = edge || lz === 0 || lz === def.length - 1;
   if (dy <= def.height) {
     const door = lz === 0 && lx === def.width >> 1 && dy <= 2;
-    if (door) return undefined;
+    // The doorway holds a closed door flush with the outside of the front wall.
+    if (door) return doorType(dy === 2, 0, false, 0);
     // One window, at eye height in the middle of a randomly chosen wall other than the front.
     if (def.window !== undefined && dy === Math.min(2, def.height)) {
       const [wx, wz] = [[def.width >> 1, def.length - 1], [0, def.length >> 1], [def.width - 1, def.length >> 1]][site.windowSide];
