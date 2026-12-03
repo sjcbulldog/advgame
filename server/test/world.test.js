@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
 
 test('house generation picks between the configured house types', () => {
@@ -108,6 +108,25 @@ test('trees are generated with trunks on grass, leaves above, and match across r
   }
 });
 
+test('mountain tops above the snow line wear a snowcap on their highest block', () => {
+  const seed = 42;
+  let capped = 0;
+  for (let x = -400; x <= 400 && capped < 5; x += 5) for (let z = -400; z <= 400 && capped < 5; z += 5) {
+    const top = terrainHeight(x, z, seed);
+    const rx = Math.floor(x / REGION_SIZE), rz = Math.floor(z / REGION_SIZE);
+    const at = y => generateRegion({ x: rx, y: Math.floor(y / REGION_SIZE), z: rz }, seed)
+      .blocks[(x - rx * REGION_SIZE) + REGION_SIZE * ((y - Math.floor(y / REGION_SIZE) * REGION_SIZE) + REGION_SIZE * (z - rz * REGION_SIZE))];
+    if (top > SNOW_LINE) {
+      capped++;
+      assert.equal(at(top), 2);
+      assert.equal(at(top + 1), SNOW);
+      assert.notEqual(at(top + 2), SNOW);
+    } else if (top > 0 && top <= SNOW_LINE && x % 25 === 0) {
+      assert.notEqual(at(top + 1), SNOW);
+    }
+  }
+  assert.ok(capped > 0, 'expected a peak above the snow line');
+});
 test('generation is deterministic, seeded and handles negative coordinates', () => {
   const p = { x: -1, y: 0, z: -1 };
   const a = new WorldStore(42);

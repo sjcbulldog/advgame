@@ -108,9 +108,6 @@ export class GroundedPlayer {
     const nextZ = axis === 'z' ? z + distance : z;
     if (this.canOccupy(nextX, y, nextZ)) {
       this.position[axis] += distance;
-    } else if (this.grounded && this.canOccupy(x, y + 1, z) &&
-      this.canOccupy(nextX, y + 1, nextZ) && this.supported(nextX, y + 1, nextZ)) {
-      this.step = { targetY: y + 1, axis, distance };
     }
   }
 

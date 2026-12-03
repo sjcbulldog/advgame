@@ -124,24 +124,21 @@ test('terrain lookup crosses negative region boundaries and distinguishes empty 
   assert.equal(terrain.getBlock(-1, -1, -1), undefined);
 });
 
-test('spawns on ground and animates one-block steps up and down', () => {
+test('does not step up a block automatically but steps down', () => {
   const player = controller(x => x >= 1 && x < 3 ? 1 : 0);
+  for (let i = 0; i < 80; i++) player.update(0.1, 0, 0.025);
+  assert.ok(player.position.x < 1, 'blocked by the one-block rise');
   assert.equal(player.position.y, 1);
-  const heights = [];
-  for (let i = 0; i < 80 && player.position.x < 4.5; i++) {
-    player.update(0.1, 0, 0.025);
-    heights.push(player.position.y);
-  }
-  assert.ok(player.position.x >= 4.5);
-  assert.ok(heights.some(y => y > 1 && y < 2), 'steps should have intermediate heights');
-  const peak = heights.indexOf(2);
-  assert.ok(peak >= 0);
-  assert.ok(heights.slice(0, peak).some(y => y > 1 && y < 2), 'step up is animated');
-  assert.ok(heights.slice(peak).some(y => y > 1 && y < 2), 'step down is animated');
-  assert.equal(player.position.y, 1);
-  assert.equal(player.grounded, true);
 });
 
+test('jumping while moving forward climbs a single block', () => {
+  const player = controller(x => x >= 1 ? 1 : 0);
+  player.jump();
+  for (let i = 0; i < 240; i++) player.update(0.05, 0, 1 / 60);
+  assert.ok(player.position.x > 2);
+  assert.equal(player.position.y, 2);
+  assert.equal(player.grounded, true);
+});
 test('jump rises 1.5 blocks, does not double jump and lands', () => {
   const player = controller(() => 0);
   const start = player.position.y;

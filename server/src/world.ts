@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
+import { signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
 import { buildingBlock, levelAt, nearBuilding, siteInCell, type Site } from './buildings.js';
 export { setBuildings, parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
 
@@ -11,13 +12,15 @@ export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10, SAND = 28;
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10, SAND = 28, SNOW = 30;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
 
 export const MOUNTAIN_HEIGHT = 26;
 export const LAKE_DEPTH = 9;
 const SNOWLESS_PEAK = 14;
+// Peaks higher than this wear a snowcap on their topmost block (above the highest bushes).
+export const SNOW_LINE = 22;
 const MAX_TREE_GROUND = 10;
 
 const smooth = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
@@ -179,6 +182,7 @@ export function generateRegion(p: Position, seed: number): Region {
           const built = buildingBlock(wx, altitude, wz, seed, baseHeight);
           const tree = built ?? trees.get(altitude) ?? bushes.get(altitude);
           if (tree !== undefined) blocks[index] = tree;
+          else if (altitude === top + 1 && top > SNOW_LINE) blocks[index] = SNOW;
         }
       }
     }
@@ -186,7 +190,34 @@ export function generateRegion(p: Position, seed: number): Region {
   return { ...p, blocks };
 }
 
+// A shopkeeper-style NPC that lives inside a building: it starts at (spawnX, spawnZ) and never leaves the
+// inclusive interior cell ranges. `y` is the feet level (the block above the floor).
+export interface NpcHome {
+  entity: string;
+  y: number;
+  minX: number; maxX: number; minZ: number; maxZ: number;
+  spawnX: number; spawnZ: number;
+}
+
+const MAX_NPC_HOMES = 256;
+const MAX_SIGNS = 4096;
+
+function validSign(sign: unknown): sign is Sign {
+  const s = sign as Sign;
+  return !!s && Number.isSafeInteger(s.id) && s.id > 0 && validSignShape(s) && validSignText(s.text);
+}
+
+function validNpcHome(home: unknown): home is NpcHome {
+  const h = home as NpcHome;
+  return !!h && typeof h.entity === 'string' && h.entity.length > 0 && h.entity.length <= 64 &&
+    [h.y, h.minX, h.maxX, h.minZ, h.maxZ, h.spawnX, h.spawnZ].every(v => Number.isInteger(v) && Math.abs(v) <= 1_000_000) &&
+    h.minX <= h.spawnX && h.spawnX <= h.maxX && h.minZ <= h.spawnZ && h.spawnZ <= h.maxZ;
+}
+
 export class WorldStore {
+  private readonly npcHomeList: NpcHome[] = [];
+  private readonly signList = new Map<number, Sign>();
+  private nextSignId = 1;
   private readonly regions = new Map<string, Region>();
   private readonly completedQuestInits = new Set<string>();
 
@@ -195,6 +226,54 @@ export class WorldStore {
   }
 
   get size(): number { return this.regions.size; }
+
+  get npcHomes(): readonly NpcHome[] { return this.npcHomeList; }
+  addNpcHome(home: NpcHome): void {
+    if (!validNpcHome(home) || this.npcHomeList.length >= MAX_NPC_HOMES) throw new Error('Invalid or too many NPC homes');
+    this.npcHomeList.push(home);
+  }
+
+  getSign(id: number): Sign | undefined { return this.signList.get(id); }
+  get signs(): readonly Sign[] { return [...this.signList.values()]; }
+
+  // A sign fits when all its cells are empty and free of other signs, and each corner has a solid block behind it.
+  signFits(shape: SignShape, solid: (type: number) => boolean): boolean {
+    if (!validSignShape(shape)) return false;
+    const cells = signCells(shape);
+    if (!cells.every(cell => this.getBlock(cell) === EMPTY)) return false;
+    if (!signCorners(shape).every(corner => solid(this.getBlock(signBacking(shape, corner))))) return false;
+    const taken = new Set(cells.map(positionKey));
+    for (const other of this.signList.values()) {
+      if (signCells(other).some(cell => taken.has(positionKey(cell)))) return false;
+    }
+    return true;
+  }
+
+  addSign(shape: SignShape, text: string): Sign {
+    if (!validSignShape(shape) || !validSignText(text) || this.signList.size >= MAX_SIGNS) throw new Error('Invalid or too many signs');
+    const sign = { id: this.nextSignId++, x: shape.x, y: shape.y, z: shape.z, face: shape.face, width: shape.width, height: shape.height, text };
+    this.signList.set(sign.id, sign);
+    return sign;
+  }
+
+  removeSign(id: number): Sign | undefined {
+    const sign = this.signList.get(id);
+    this.signList.delete(id);
+    return sign;
+  }
+
+  // Signs whose corners have lost their support are removed and returned.
+  collapseSigns(solid: (type: number) => boolean): Sign[] {
+    const fallen = [...this.signList.values()].filter(sign =>
+      !signCorners(sign).every(corner => solid(this.getBlock(signBacking(sign, corner)))));
+    for (const sign of fallen) this.signList.delete(sign.id);
+    return fallen;
+  }
+
+  signsNear(center: Position, radius: number): Sign[] {
+    const near = (v: number, c: number) => Math.abs(Math.floor(v / REGION_SIZE) - c) <= radius;
+    return [...this.signList.values()].filter(s => near(s.x, center.x) && near(s.y, center.y) && near(s.z, center.z));
+  }
 
   hasQuestInit(key: string): boolean { return this.completedQuestInits.has(key); }
   completeQuestInit(key: string): void {
@@ -246,6 +325,8 @@ export class WorldStore {
     const snapshot = gzipSync(JSON.stringify({
       version: 1, generator: 1, seed: this.seed,
       questInits: [...this.completedQuestInits],
+      npcs: this.npcHomeList,
+      signs: [...this.signList.values()],
       regions: [...this.regions.values()].map(r => encodeRegion(r).toString('base64'))
     }));
     await mkdir(path.dirname(filename), { recursive: true });
@@ -276,6 +357,20 @@ export class WorldStore {
           parsed.questInits.some((key: unknown) => typeof key !== 'string' || key.length < 1 || key.length > 1024) ||
           new Set(parsed.questInits).size !== parsed.questInits.length) throw new Error('Invalid saved quest initialization');
       for (const key of parsed.questInits) world.completedQuestInits.add(key);
+    }
+    if (parsed.npcs !== undefined) {
+      if (!Array.isArray(parsed.npcs) || parsed.npcs.length > MAX_NPC_HOMES || !parsed.npcs.every(validNpcHome)) {
+        throw new Error('Invalid saved NPCs');
+      }
+      world.npcHomeList.push(...parsed.npcs);
+    }
+    if (parsed.signs !== undefined) {
+      if (!Array.isArray(parsed.signs) || parsed.signs.length > MAX_SIGNS || !parsed.signs.every(validSign) ||
+          new Set(parsed.signs.map((s: Sign) => s.id)).size !== parsed.signs.length) throw new Error('Invalid saved signs');
+      for (const sign of parsed.signs as Sign[]) {
+        world.signList.set(sign.id, sign);
+        world.nextSignId = Math.max(world.nextSignId, sign.id + 1);
+      }
     }
     for (const encoded of parsed.regions) {
       if (typeof encoded !== 'string' || encoded.length > 12000 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(encoded)) {

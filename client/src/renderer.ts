@@ -7,12 +7,13 @@ import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, ObjectData, InventoryData } from './bridge.js';
+import type { WorldPosition, ObjectData, InventoryData, NpcData, EntityTextureData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
 import { DoorViews } from './door-views.js';
+import { SignViews, pickSign } from './signs.js';
 
 const REACH = 5;
 const SWING_MS = 350;
@@ -29,6 +30,13 @@ const underwater = document.getElementById('underwater');
 const inventoryPanel = document.getElementById('inventory');
 const inventoryList = document.getElementById('inventory-list');
 const inventoryEmpty = document.getElementById('inventory-empty');
+const signForm = document.querySelector<HTMLFormElement>('#sign-form');
+const signWidth = document.querySelector<HTMLInputElement>('#sign-width');
+const signHeight = document.querySelector<HTMLInputElement>('#sign-height');
+const signText = document.querySelector<HTMLTextAreaElement>('#sign-text');
+const signError = document.getElementById('sign-error');
+const signCancel = document.getElementById('sign-cancel');
+if (!signForm || !signWidth || !signHeight || !signText || !signError || !signCancel) throw new Error('Missing sign dialog elements');
 if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater ||
   !inventoryPanel || !inventoryList || !inventoryEmpty) {
   throw new Error('Missing world viewer elements');
@@ -53,15 +61,52 @@ let playerMaterials: PlayerMaterials | undefined;
 let vampireMaterials: PlayerMaterials | undefined;
 let vampires: VampireViews | undefined;
 let otherPlayers: VampireViews | undefined;
+// Server-controlled characters (shopkeepers and the like), one set of views per entity skin.
+const npcGroups = new Map<number, { materials: PlayerMaterials; views: VampireViews }>();
+const npcLoading = new Set<number>();
+let entityTextures: EntityTextureData[] = [];
+let latestNpcs: NpcData[] = [];
+
+function applyNpcs(): void {
+  const byEntity = new Map<number, NpcData[]>();
+  for (const npc of latestNpcs) byEntity.set(npc.entity, [...byEntity.get(npc.entity) ?? [], npc]);
+  for (const [entity, group] of npcGroups) group.views.snapshot(byEntity.get(entity) ?? []);
+  for (const entity of byEntity.keys()) if (!npcGroups.has(entity) && !npcLoading.has(entity)) void loadNpcGroup(entity);
+}
+
+async function loadNpcGroup(entity: number): Promise<void> {
+  const texture = entityTextures[entity];
+  if (!texture) return;
+  npcLoading.add(entity);
+  const generation = connectionGeneration;
+  try {
+    const materials = await createPlayerMaterials(texture);
+    if (!connected || generation !== connectionGeneration) { disposePlayerMaterials(materials); return; }
+    npcGroups.set(entity, { materials, views: new VampireViews(scene, materials, { name: texture.name, vampire: false, smoothing: 0.25 }) });
+    applyNpcs();
+  } catch { /* The NPC stays invisible if its skin cannot be loaded. */ } finally { npcLoading.delete(entity); }
+}
+
+function clearNpcs(): void {
+  for (const group of npcGroups.values()) { group.views.dispose(); disposePlayerMaterials(group.materials); }
+  npcGroups.clear();
+  latestNpcs = [];
+  entityTextures = [];
+}
 let savedY: number | undefined;
 let objectViews: ObjectViews | undefined;
 let heldView: HeldItemView | undefined;
 let doorViews: DoorViews | undefined;
+let signViews: SignViews | undefined;
+let signDefs = new Set<number>();
+// Where the sign being composed will go: the empty cell clicked (its bottom-left corner) and the wall face it covers.
+let pendingSign: { item: number; x: number; y: number; z: number; face: number } | undefined;
 let objectIcons = new Map<number, ObjectIcon>();
 let worldObjects: ObjectData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
-let doorDefs = new Set<number>();
+// Doors and snowcaps are placed against a block face with the held item.
+let placeableDefs = new Set<number>();
 let walking = false;
 const regions = new Map<string, { position: WorldPosition; mesh: THREE.Mesh }>();
 const position = { x: 0.5, y: 12, z: 0.5 };
@@ -239,15 +284,19 @@ form.addEventListener('submit', async event => {
     atlas = loadedAtlas;
     doorViews?.dispose();
     doorViews = new DoorViews(scene, loadedAtlas);
+    signViews?.dispose();
+    signViews = new SignViews(scene);
     objectIcons = loadedIcons;
     objectViews = new ObjectViews(scene, loadedIcons);
     heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms);
     objectViews.setObjects(worldObjects);
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
-    doorDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' ? [index] : []));
+    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' ? [index] : []));
+    signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
+    entityTextures = result.entities;
     if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
     otherPlayers = new VampireViews(scene, loadedPlayer, { name: 'player', vampire: false, smoothing: 0.25 });
     playerView.applyMaterials(loadedPlayer);
@@ -271,6 +320,7 @@ form.addEventListener('submit', async event => {
     passwordInput.blur();
     form.hidden = true;
     disconnect.hidden = false;
+    container.classList.add('online');
     status.textContent = `Connected as ${result.displayName}`;
     await updateStream();
   } catch (error) {
@@ -295,6 +345,7 @@ window.adv.onStatus(message => {
     form.hidden = false;
     loginInput.focus();
     disconnect.hidden = true;
+    container.classList.remove('online');
     keys.clear();
     clearRegions();
     playerView.visible = false;
@@ -303,6 +354,9 @@ window.adv.onStatus(message => {
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     doorViews?.dispose();
     doorViews = undefined;
+    signViews?.dispose();
+    signViews = undefined;
+    closeSignForm();
     heldView?.dispose();
     heldView = undefined;
     playerView.clearMaterials();
@@ -311,6 +365,7 @@ window.adv.onStatus(message => {
     vampires = undefined;
     otherPlayers?.dispose();
     otherPlayers = undefined;
+    clearNpcs();
     objectViews?.dispose();
     objectViews = undefined;
     disposeObjectIcons(objectIcons.values());
@@ -338,6 +393,14 @@ window.adv.onInventory(items => {
   inventory = items;
   renderInventory();
 });
+window.adv.onSigns(signs => {
+  if (connected) signViews?.setSigns(signs);
+});
+window.adv.onNpcs(npcs => {
+  if (!connected) return;
+  latestNpcs = npcs;
+  applyNpcs();
+});
 window.adv.onPlayers(players => {
   if (connected) otherPlayers?.snapshot(players);
 });
@@ -358,7 +421,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden) return;
+  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !signForm.hidden) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -387,7 +450,7 @@ renderer.domElement.addEventListener('mousedown', event => {
     return type === 5 ? EMPTY : type;
   };
   const held = inventory.find(item => item.id === heldId);
-  const isDoorHeld = held !== undefined && doorDefs.has(held.def);
+  const isPlaceableHeld = held !== undefined && placeableDefs.has(held.def);
   if (event.button === 2) {
     const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
     if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
@@ -400,8 +463,18 @@ renderer.domElement.addEventListener('mousedown', event => {
   heldView?.swing();
   // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
   const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
-  if (!face || heldId === undefined) return;
-  if (isDoorHeld) {
+  if (heldId === undefined) return;
+  if (held && signDefs.has(held.def)) {
+    if (face?.before) openSignForm(held.id, face.block, face.before);
+    return;
+  }
+  const sign = pickSign(position, heading, pitch, REACH, signViews?.signs ?? []);
+  if (sign && (!face || sign.distance <= face.distance + 0.05)) {
+    void window.adv.hitSign(sign.sign.id, heldId).catch(() => undefined);
+    return;
+  }
+  if (!face) return;
+  if (isPlaceableHeld) {
     if (face.before) void window.adv.place(face.before, heldId, face.block).catch(() => undefined);
   } else {
     void window.adv.hit(face.block, heldId).catch(() => undefined);
@@ -410,7 +483,7 @@ renderer.domElement.addEventListener('mousedown', event => {
 renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
 let lastSpace = -Infinity;
 window.addEventListener('keydown', event => {
-  if (event.target instanceof HTMLInputElement || !connected) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !connected) return;
   if (event.code === 'KeyI') {
     if (!event.repeat) setInventoryOpen(inventoryPanel.hidden);
     return;
@@ -427,6 +500,41 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
+
+function closeSignForm(): void {
+  pendingSign = undefined;
+  signForm!.hidden = true;
+  signError!.textContent = '';
+}
+
+function openSignForm(item: number, block: WorldPosition, before: WorldPosition): void {
+  // The sign's facing is the direction from the wall block to the empty cell; floors and ceilings cannot hold signs.
+  const normal = { x: before.x - block.x, y: before.y - block.y, z: before.z - block.z };
+  const face = normal.y === 0 ? [[0, 1], [1, 0], [0, -1], [-1, 0]].findIndex(([x, z]) => x === normal.x && z === normal.z) : -1;
+  if (face < 0) { status!.textContent = 'A sign must be attached to the side of a wall.'; return; }
+  pendingSign = { item, x: before.x, y: before.y, z: before.z, face };
+  signWidth!.value = '1';
+  signHeight!.value = '1';
+  signText!.value = '';
+  signError!.textContent = '';
+  signForm!.hidden = false;
+  document.exitPointerLock();
+  signText!.focus();
+}
+
+signForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!pendingSign) return;
+  const width = Number(signWidth.value), height = Number(signHeight.value), text = signText.value;
+  if (![width, height].every(v => Number.isInteger(v) && v >= 1)) { signError.textContent = 'Width and height must be whole numbers of at least 1.'; return; }
+  if (width * height > 16) { signError.textContent = 'A sign cannot cover more than 16 blocks.'; return; }
+  if (Array.from(text).length > 256) { signError.textContent = 'The text cannot exceed 256 characters.'; return; }
+  const { item, ...where } = pendingSign;
+  closeSignForm();
+  void window.adv.placeSign(item, { ...where, width, height, text }).catch(() => undefined);
+});
+signCancel.addEventListener('click', closeSignForm);
+signForm.addEventListener('keydown', event => { if (event.code === 'Escape') closeSignForm(); });
 
 function resize(): void {
   if (!container) return;
@@ -446,6 +554,7 @@ renderer.setAnimationLoop((time) => {
   if (connected) {
     vampires?.update(dt);
     otherPlayers?.update(dt);
+    for (const group of npcGroups.values()) group.views.update(dt);
     doorViews?.update(dt);
     objectViews?.update(dt, { x: position.x, y: position.y + 0.9, z: position.z });
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;

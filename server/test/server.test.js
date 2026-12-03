@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, decodeBlockChange, encodeHold, decodeHold, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
@@ -432,6 +432,42 @@ test('a door is placed across the view, opens and closes with use, and is broken
   assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === 0));
 });
 
+test('a snowcap is placed on top of a solid block and mined with a shovel back into a snowcap', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-snow-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'snowcap', userId: '1' }, { id: 2, name: 'shovel', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['snowcap', 'shovel'], ['snowcap', 'shovel']);
+  const world = new WorldStore(7);
+  const y = 40;
+  world.setBlock({ x: 0, y, z: 0 }, 65535);
+  world.setBlock({ x: 0, y: y - 1, z: 0 }, 2);
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }, { id: 30, png: Buffer.from([2]), solid: false }], entities: textures.entities, objects: [
+      { name: 'snowcap', type: 'snowcap', png: Buffer.from([8]) }, { name: 'shovel', type: 'shovel', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0.5, y, z: 3.5, heading: 0, walking: false })));
+  const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+  // A cap must be aimed at the block below it.
+  p.socket.write(frame(Opcode.Place, 5, encodePlace({ x: 0, y, z: 0, item: 1, target: { x: 1, y: y - 1, z: 0 } })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
+  p.socket.write(frame(Opcode.Place, 6, encodePlace({ x: 0, y, z: 0, item: 1, target: { x: 0, y: y - 1, z: 0 } })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 30);
+  assert.ok(!objects.inventory('1').some(item => item.id === 1));
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(frame(Opcode.Hit, 7, encodeHit({ x: 0, y, z: 0, item: 2 })));
+  await settle();
+  assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
+  assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === 0));
+});
 test('the held item is stored with the objects and restored for the same user', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-held-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -448,4 +484,86 @@ test('the held item is stored with the objects and restored for the same user', 
   assert.equal(reopened.heldBy('2'), 0);
   reopened.setHeld('1', 0);
   assert.equal(reopened.heldBy('1'), 0);
+});
+
+test('a sign needs all four corners against solid blocks, carries text and is broken by a hammer', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-sign-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 4, placed: [], objects: [{ id: 1, name: 'sign', userId: '1' }, { id: 2, name: 'hammer', userId: '1' }, { id: 3, name: 'sign', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['sign', 'hammer'], ['sign', 'hammer']);
+  const world = new WorldStore(7);
+  const y = 40;
+  // A two-by-two wall at z=0 over x 0..1, with free air in front of it.
+  for (let x = -1; x <= 2; x++) for (let dy = 0; dy < 2; dy++) {
+    world.setBlock({ x, y: y + dy, z: 0 }, x >= 0 && x <= 1 ? 2 : 65535);
+    world.setBlock({ x, y: y + dy, z: 1 }, 65535);
+  }
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
+      { name: 'sign', type: 'sign', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 1, y, z: 4.5, heading: 0, walking: false })));
+  const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+  const shape = { x: 0, y, z: 1, face: 0, width: 2, height: 2 };
+  // Three wide: the right-hand corner has no block behind it.
+  p.socket.write(frame(Opcode.PlaceSign, 5, encodePlaceSign({ ...shape, width: 3, height: 1, item: 3, text: 'No' })));
+  await settle();
+  assert.equal(world.signs.length, 0);
+  p.socket.write(frame(Opcode.PlaceSign, 6, encodePlaceSign({ ...shape, item: 1, text: 'Hello, travellers' })));
+  await settle();
+  assert.equal(world.signs.length, 1);
+  assert.equal(world.signs[0].text, 'Hello, travellers');
+  // The sign item was spent, and the same cells cannot hold another sign.
+  p.socket.write(frame(Opcode.PlaceSign, 7, encodePlaceSign({ ...shape, width: 1, height: 1, item: 3, text: 'Again' })));
+  await settle();
+  assert.equal(world.signs.length, 1);
+  for (;;) {
+    const m = await p.next();
+    if (m.opcode === Opcode.Signs && decodeSigns(m.body).length) { assert.equal(decodeSigns(m.body)[0].text, 'Hello, travellers'); break; }
+  }
+  const id = world.signs[0].id;
+  for (let i = 0; i < HITS_TO_BREAK - 1; i++) p.socket.write(frame(Opcode.HitSign, 8, encodeHitSign({ id, item: 2 })));
+  await settle();
+  assert.equal(world.signs.length, 1);
+  p.socket.write(frame(Opcode.HitSign, 9, encodeHitSign({ id, item: 2 })));
+  await settle();
+  assert.equal(world.signs.length, 0);
+  assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 3).some(o => o.def === 0));
+});
+
+test('mining the block behind a sign corner makes the sign fall as an item', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-signfall-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, placed: [], objects: [{ id: 1, name: 'pickaxe', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['sign', 'pickaxe'], ['sign', 'pickaxe']);
+  const world = new WorldStore(7);
+  const y = 40;
+  world.setBlock({ x: 0, y, z: 0 }, 2);
+  world.setBlock({ x: 0, y, z: 1 }, 65535);
+  world.addSign({ x: 0, y, z: 1, face: 0, width: 1, height: 1 }, 'Gone soon');
+  const service = await startServer({
+    world, port: 0, objects, authenticate: auth,
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
+      { name: 'sign', type: 'sign', png: Buffer.from([8]) }, { name: 'pickaxe', type: 'pickaxe', png: Buffer.from([9]) }
+    ] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0.5, y, z: 3.5, heading: 0, walking: false })));
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(frame(Opcode.Hit, 5, encodeHit({ x: 0, y, z: 0, item: 1 })));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(world.signs.length, 0);
+  assert.ok(objects.near({ x: 0, y: Math.floor(y / 16) - 1, z: 0 }, 2).some(o => o.def === 0));
 });

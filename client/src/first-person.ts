@@ -32,7 +32,7 @@ export function targetBlock(
 export function targetFace(
   position: WorldPosition, heading: number, pitch: number, reach: number,
   blockAt: (x: number, y: number, z: number) => number | undefined, empty: number
-): { block: WorldPosition; before?: WorldPosition } | undefined {
+): { block: WorldPosition; before?: WorldPosition; distance: number } | undefined {
   const origin = { x: position.x, y: position.y + EYE_HEIGHT, z: position.z };
   const dir = {
     x: -Math.sin(heading) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(heading) * Math.cos(pitch)
@@ -49,12 +49,14 @@ export function targetFace(
     next[axis] = dir[axis] === 0 ? Infinity : edge * delta[axis];
   }
   let before: WorldPosition | undefined;
+  let distance = 0;
   for (;;) {
     const type = blockAt(cell.x, cell.y, cell.z);
-    if (type !== undefined && type !== empty) return { block: { ...cell }, before };
+    if (type !== undefined && type !== empty) return { block: { ...cell }, before, distance };
     const axis = axes.reduce((best, a) => next[a] < next[best] ? a : best);
     if (next[axis] > reach) return undefined;
     before = { ...cell };
+    distance = next[axis];
     cell[axis] += step[axis];
     next[axis] += delta[axis];
   }

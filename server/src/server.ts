@@ -1,10 +1,11 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime,
+  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
-import type { WorldStore } from './world.js';
+import { SNOW, type WorldStore } from './world.js';
+import type { Npcs } from './npcs.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
 
@@ -19,6 +20,7 @@ interface Options {
     save(userId: string, state: PlayerState): Promise<void>;
   };
   objects?: ObjectStore;
+  npcs?: Npcs;
   clock?: { now(): number };
   port?: number;
   textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
@@ -37,12 +39,31 @@ export async function startServer(options: Options): Promise<{
   const saves = new Set<Promise<void>>();
   const players = new Map<Socket, Player>();
   const ready = new Map<Socket, (actors: Actor[]) => void>();
+  const npcSenders = new Map<Socket, () => void>();
   const objectSenders = new Map<Socket, () => void>();
   const timeSenders = new Map<Socket, () => void>();
+  const signSenders = new Map<Socket, () => void>();
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
   const hits = new Map<string, { count: number; last: number }>();
+  const solid = (type: number) => type !== EMPTY && !nonSolid.has(type);
+  // An object released at (x, y, z) falls until something solid is below it.
+  const land = (x: number, y: number, z: number) => {
+    for (let i = 0; i < 256; i++) {
+      if (solid(options.world.getBlock({ x, y: y - 1, z }))) break;
+      y--;
+    }
+    return y;
+  };
+  let signsChanged = true;
+  // Signs that lost the wall behind a corner come off as floating sign items.
+  const dropFallenSigns = () => {
+    for (const sign of options.world.collapseSigns(solid)) {
+      options.objects?.addItem('sign', { x: sign.x, y: land(sign.x, sign.y, sign.z), z: sign.z });
+      signsChanged = true;
+    }
+  };
   const setBlock = (p: Position, type: number) => {
     options.world.setBlock(p, type);
     const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: p.x, y: p.y, z: p.z, type }));
@@ -105,7 +126,7 @@ export async function startServer(options: Options): Promise<{
                 if (socket.destroyed || state !== 'authenticating') return;
                 state = 'ready';
                 players.set(socket, { userId: user.id, state: saved ?? undefined, unsaved: false });
-                let lastSent = '';
+                let lastSent = '', lastSigns = '';
                 ready.set(socket, actors => {
                   const body = encodeActors(actors);
                   const key = actors.length ? body.toString('base64') : '';
@@ -113,6 +134,27 @@ export async function startServer(options: Options): Promise<{
                   lastSent = key;
                   send(Opcode.Players, 1, body);
                 });
+                if (options.npcs) {
+                  const npcs = options.npcs;
+                  let lastNpcs = '';
+                  npcSenders.set(socket, () => {
+                    const body = encodeNpcs(npcs.actors());
+                    const key = body.toString('base64');
+                    if (key === lastNpcs) return;
+                    lastNpcs = key;
+                    send(Opcode.Npcs, 1, body);
+                  });
+                }
+                signSenders.set(socket, () => {
+                  const player = players.get(socket);
+                  if (!player?.state) return;
+                  const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
+                  const body = encodeSigns(options.world.signsNear(center, 2).slice(0, MAX_SIGNS_SENT)).toString('base64');
+                  if (body === lastSigns) return;
+                  lastSigns = body;
+                  send(Opcode.Signs, 1, Buffer.from(body, 'base64'));
+                });
+                signsChanged = true;
                 playersChanged = true;
                 send(Opcode.Welcome, message.id, encodeWelcome(user.displayName, saved ?? undefined));
                 if (options.clock) {
@@ -198,33 +240,39 @@ export async function startServer(options: Options): Promise<{
             hits.set(key, entry);
             if (entry.count < HITS_TO_BREAK) continue;
             hits.delete(key);
-            const land = (x: number, y: number, z: number) => {
-              for (let i = 0; i < 256; i++) {
-                const below = options.world.getBlock({ x, y: y - 1, z });
-                if (below !== EMPTY && !nonSolid.has(below)) break;
-                y--;
-              }
-              return y;
-            };
             if (isDoor(type)) {
               const bottom = { x: hit.x, y: doorParts(type).top ? hit.y - 1 : hit.y, z: hit.z };
               for (const y of [bottom.y, bottom.y + 1]) setBlock({ x: bottom.x, y, z: bottom.z }, EMPTY);
               objects.settleAbove({ ...bottom, y: bottom.y + 1 }, land);
               objects.addItem('door', { x: bottom.x, y: land(bottom.x, bottom.y, bottom.z), z: bottom.z });
+              dropFallenSigns();
               objectRevision = -1;
               continue;
             }
             setBlock(hit, EMPTY);
             objects.settleAbove(hit, land);
-            objects.addBlock(type, { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+            if (type === SNOW) objects.addItem('snowcap', { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+            else objects.addBlock(type, { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+            dropFallenSigns();
             objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.Place) {
             const place = decodePlace(message.body);
             const player = players.get(socket);
             const objects = options.objects;
-            if (!player?.state || !objects || objects.toolOf(player.userId, place.item) !== 'door') continue;
+            const kind = player?.state && objects ? objects.toolOf(player.userId, place.item) : undefined;
+            if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap')) continue;
             const dx = place.x + 0.5 - player.state.x, dy = place.y + 1 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
             if (Math.hypot(dx, dy, dz) > REACH) continue;
+            if (kind === 'snowcap') {
+              // A snowcap sits in the empty cell on top of the solid block that was aimed at.
+              const under = { x: place.x, y: place.y - 1, z: place.z };
+              if (place.target.x !== under.x || place.target.y !== under.y || place.target.z !== under.z) continue;
+              if (options.world.getBlock(place) !== EMPTY || !solid(options.world.getBlock(under))) continue;
+              if (!objects.consume(player.userId, place.item)) continue;
+              setBlock(place, SNOW);
+              objectRevision = -1;
+              continue;
+            }
             const upper = { x: place.x, y: place.y + 1, z: place.z };
             const below = options.world.getBlock({ x: place.x, y: place.y - 1, z: place.z });
             if (options.world.getBlock(place) !== EMPTY || options.world.getBlock(upper) !== EMPTY ||
@@ -242,6 +290,39 @@ export async function startServer(options: Options): Promise<{
             if (!objects.consume(player.userId, place.item)) continue;
             setBlock(place, doorType(false, axis, false, edge));
             setBlock(upper, doorType(true, axis, false, edge));
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.PlaceSign) {
+            const place = decodePlaceSign(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            if (!player?.state || !objects || objects.toolOf(player.userId, place.item) !== 'sign') continue;
+            const dx = place.x + 0.5 - player.state.x, dy = place.y + 0.5 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
+            if (Math.hypot(dx, dy, dz) > REACH || !options.world.signFits(place, solid)) continue;
+            if (!objects.consume(player.userId, place.item)) continue;
+            options.world.addSign(place, place.text);
+            signsChanged = true;
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.HitSign) {
+            const hit = decodeHitSign(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            const sign = options.world.getSign(hit.id);
+            if (!player?.state || !objects || !sign || objects.toolOf(player.userId, hit.item) !== 'hammer') continue;
+            const cells = signCells(sign);
+            const near = cells.some(c => Math.hypot(c.x + 0.5 - player.state!.x, c.y + 0.5 - (player.state!.y + 1.6), c.z + 0.5 - player.state!.z) <= REACH);
+            if (!near) continue;
+            const now = Date.now();
+            const key = `sign:${sign.id}`;
+            for (const [k, v] of hits) if (now - v.last > HIT_MEMORY_MS) hits.delete(k);
+            const entry = hits.get(key) ?? { count: 0, last: now };
+            entry.count++;
+            entry.last = now;
+            hits.set(key, entry);
+            if (entry.count < HITS_TO_BREAK) continue;
+            hits.delete(key);
+            options.world.removeSign(sign.id);
+            objects.addItem('sign', { x: sign.x, y: land(sign.x, sign.y, sign.z), z: sign.z });
+            signsChanged = true;
             objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.Use) {
             const use = decodePosition(message.body);
@@ -275,7 +356,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; clearTimeout(timer); sockets.delete(socket); ready.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
+      state = 'closed'; clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
       const player = players.get(socket);
       if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
     });
@@ -296,8 +377,24 @@ export async function startServer(options: Options): Promise<{
     lastTime = Date.now();
     for (const send of timeSenders.values()) { try { send(); } catch { /* Skip. */ } }
   };
+  let lastTick = Date.now();
+  let lastNpcBroadcast = 0;
+  let lastSignBroadcast = 0;
   const simulation = setInterval(() => {
     const now = Date.now();
+    if (options.npcs) {
+      options.npcs.tick(Math.min((now - lastTick) / 1000, 0.5));
+      if (now - lastNpcBroadcast >= 100) {
+        lastNpcBroadcast = now;
+        for (const send of npcSenders.values()) { try { send(); } catch { /* Skip. */ } }
+      }
+    }
+    lastTick = now;
+    if (signsChanged || now - lastSignBroadcast >= 1000) {
+      signsChanged = false;
+      lastSignBroadcast = now;
+      for (const send of signSenders.values()) { try { send(); } catch { /* Skip. */ } }
+    }
     if (now - lastTime >= 10000) syncTime();
     if (playersChanged && now - lastBroadcast >= 100) {
       playersChanged = false;

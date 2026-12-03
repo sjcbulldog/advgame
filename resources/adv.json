@@ -81,7 +81,9 @@
         { "id": 25, "name": "door_top_x_open_high", "image": "door_top.png", "solid": false },
         { "id": 26, "name": "door_bottom_z_open_high", "image": "door_bottom.png", "solid": false },
         { "id": 27, "name": "door_top_z_open_high", "image": "door_top.png", "solid": false },
-        { "id": 28, "name": "sand", "image": "sand.png" }
+        { "id": 28, "name": "sand", "image": "sand.png" },
+        { "id": 29, "name": "smoothwood", "image": "smoothwood.png" },
+        { "id": 30, "name": "snow", "image": "snow.png", "solid": false }
     ],
     "entities" : [
         {
@@ -93,6 +95,11 @@
             "name" : "vampire",
             "type" : "human",
             "image" : "vampire.png"
+        },
+        {
+            "name" : "shopkeeper",
+            "type" : "human",
+            "image" : "shopkeeper.png"
         }
     ],
     "objects" : [
@@ -131,6 +138,18 @@
             "name" : "Door",
             "type" : "door",
             "image" : "door.png"
+        },
+        {
+            "id" : 6,
+            "name" : "Sign",
+            "type" : "sign",
+            "image" : "sign.png"
+        },
+        {
+            "id" : 7,
+            "name" : "Snowcap",
+            "type" : "snowcap",
+            "image" : "snowcap.png"
         }
     ],
     "buildings" : [
@@ -170,6 +189,7 @@
             "id" : 2,
             "type" : "house",
             "name" : "Shop",
+            "npc": "shopkeeper",
             "base" : {
                 "width" : 6,
                 "length" : 6,
@@ -179,11 +199,13 @@
                 "sides": "planks",
                 "floor" : "planks",
                 "roof" : "planks",
-                "window" : "window"
+                "window" : "window",
+                "counter" :"smoothwood"
             }
         }
     ],
     "quests" : [
-        "q1.json"
+        "q1.json",
+        "q2.json"
     ]
 }

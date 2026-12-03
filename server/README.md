@@ -31,6 +31,12 @@ world. An existing world keeps the seed saved with it. All world state (the
 generated regions in `world.adv.gz` and player positions in `players.json`) is stored
 in the manifest's `worlddir`.
 
+Log messages go to the console and a log file: `--logfile NAME` (default
+`advgame.log`) and `--loglevel=LEVEL` (`error`, `warning`, `info`, `debug`; default `info`).
+`--clear` deletes the existing world data (world, objects, player positions and clock) at
+startup so a fresh world is generated; database accounts are kept.
+Buildings appear only as part of quest towns; none are generated randomly.
+
 `resources\adv.json` must declare `"version": "1.0"`; the server refuses to start
 with any other version. Its `"worlddir"` is the directory (created if missing, and
 resolved relative to the server's working directory when not absolute) that holds the
@@ -85,7 +91,24 @@ Their `init` arrays run in order at startup. A `town` entry has a `name`, a
 `buildings` array of `{id, name}` entries referring to manifest building IDs, and a
 nonempty `road` (or `roads`) array naming solid blocks. The first road material is
 used for the three-block-wide main road; remaining materials are used for narrower
-connections to the buildings. A town has at most 16 buildings.
+connections to the buildings. A town has at most 64 buildings; more than 8 are laid out in a
+square grid, one road per row joined by a cross road down the middle.
+
+A house building whose materials define counter (a block name) gets a counter facing the
+door, with room behind it and a gap at one end. If its 
+pc names an entity, that NPC is placed
+behind the counter and wanders the building's interior but never leaves it. NPC homes are saved
+with the world, so only towns created after this feature get NPCs.
+
+Every town building gets a 1x1 sign with its name on the front wall above the door. The name
+comes from the building's entry in the quest's `town` section, falling back to the building
+definition's `name` if the entry has none.
+
+Players can place signs (an object of type `sign`): a sign of width x height blocks (at most 16
+blocks in total) with up to 256 characters of text goes on the side of a wall. Its four corners
+must each have a solid block behind them and its cells must be empty. A hammer (8 hits) breaks a
+sign into a floating sign item, as does mining a block behind a corner. Signs are saved with the
+world.
 
 Towns are levelled on unexplored region columns away from spawn and existing
 procedural buildings; startup fails if no suitable site or capacity is available.

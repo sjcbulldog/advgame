@@ -2,13 +2,13 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
   type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG, WINDOW, SAND } from './world.js';
+import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'],
+export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'], [SNOW, 'shovel'],
   ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer'])]);
 
 const FILE = 'objects.json';

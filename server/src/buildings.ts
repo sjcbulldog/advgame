@@ -7,6 +7,10 @@ export interface BuildingDef {
   width: number; length: number; height: number; sides: number; floor: number; roof: number;
   // Optional glass block, placed in the wall on one of the three sides without the door.
   window?: number;
+  // Optional counter block; a shop counter with room behind it for the NPC is built facing the door.
+  counter?: number;
+  // Name of the entity that keeps this building.
+  npc?: string;
 }
 
 export const BUILDING_TYPES = new Set(['house']);
@@ -29,7 +33,8 @@ export function setBuildings(definitions: BuildingDef[]): void {
   sites.clear();
 }
 
-export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, number> = new Map()): BuildingDef[] {
+export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, number> = new Map(),
+  entityNames: ReadonlySet<string> = new Set()): BuildingDef[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid building manifest');
   const ids = new Set<number>();
@@ -51,13 +56,18 @@ export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, numbe
       if (id === undefined) throw new Error(`Building "${entry.name}" ${part} material must name a block`);
       return id;
     };
+    if (entry.npc !== undefined && (typeof entry.npc !== 'string' || !entityNames.has(entry.npc))) {
+      throw new Error(`Building "${entry.name}" npc must name an entity`);
+    }
     return {
       id: entry.id, type: entry.type, name: entry.name,
       width: size(entry.base?.width, 3, 24, 'base width'),
       length: size(entry.base?.length, 3, 24, 'base length'),
       height: size(entry.base?.height, 2, 12, 'base height'),
       sides: material('sides'), floor: material('floor'), roof: material('roof'),
-      ...(entry.materials?.window !== undefined ? { window: material('window') } : {})
+      ...(entry.materials?.window !== undefined ? { window: material('window') } : {}),
+      ...(entry.materials?.counter !== undefined ? { counter: material('counter') } : {}),
+      ...(entry.npc !== undefined ? { npc: entry.npc } : {})
     };
   });
 }
@@ -67,6 +77,29 @@ function mix(a: number, b: number, c: number, d: number): number {
   n = Math.imul(n ^ (n >>> 15), 2654435761) >>> 0;
   n = Math.imul(n ^ (n >>> 13), 1597334677) >>> 0;
   return (n ^ (n >>> 16)) >>> 0;
+}
+
+export interface CounterPlan {
+  // Row (local z) of the counter, parallel to the front wall that holds the door.
+  row: number;
+  // Local x of the gap at one end of the counter, where the NPC walks out into the room.
+  gap: number;
+}
+
+// The counter fills the room's width at row `row`, leaving customers the front and the NPC the back.
+export function counterPlan(def: BuildingDef, windowSide: number): CounterPlan | undefined {
+  if (def.counter === undefined) return undefined;
+  const row = Math.max(2, Math.floor(def.length / 4));
+  if (def.width < 4 || row > def.length - 3) return undefined;
+  return { row, gap: windowSide % 2 === 0 ? 1 : def.width - 2 };
+}
+
+// Interior cells (local coordinates, inclusive) and the cell behind the counter where the NPC starts.
+export function interiorOf(site: Site): { minX: number; maxX: number; minZ: number; maxZ: number; spawnX: number; spawnZ: number } {
+  const { def } = site;
+  const plan = counterPlan(def, site.windowSide);
+  const spawnZ = plan ? plan.row + 1 : def.length >> 1;
+  return { minX: 1, maxX: def.width - 2, minZ: 1, maxZ: def.length - 2, spawnX: def.width >> 1, spawnZ };
 }
 
 // Looks for flat-enough ground in the cell and levels it for the building.
@@ -143,6 +176,10 @@ export function siteBlock(site: Site, x: number, y: number, z: number): number |
     if (def.window !== undefined && dy === Math.min(2, def.height)) {
       const [wx, wz] = [[def.width >> 1, def.length - 1], [0, def.length >> 1], [def.width - 1, def.length >> 1]][site.windowSide];
       if (lx === wx && lz === wz) return def.window;
+    }
+    if (dy === 1 && !side) {
+      const plan = counterPlan(def, site.windowSide);
+      if (plan && lz === plan.row && lx !== plan.gap) return def.counter;
     }
     return side ? def.sides : undefined;
   }

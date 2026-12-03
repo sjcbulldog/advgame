@@ -2,7 +2,30 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
-  EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS } from '../dist/index.js';
+  EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
+  encodeSigns, decodeSigns, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+
+test('signs round-trip and enforce the area and text limits', () => {
+  const sign = { id: 3, x: -5, y: 40, z: 9, face: 1, width: 4, height: 4, text: 'Héllo\nwörld 🙂' };
+  assert.deepEqual(decodeSigns(encodeSigns([sign])), [sign]);
+  const { id, ...shape } = sign;
+  assert.deepEqual(decodePlaceSign(encodePlaceSign({ ...shape, item: 7 })), { ...shape, item: 7 });
+  assert.throws(() => encodeSigns([{ ...sign, width: 5, height: 4 }]));
+  assert.throws(() => encodeSigns([{ ...sign, width: 0 }]));
+  assert.throws(() => encodeSigns([{ ...sign, text: 'x'.repeat(257) }]));
+  assert.throws(() => encodeSigns([{ ...sign, face: 4 }]));
+  assert.doesNotThrow(() => encodeSigns([{ ...sign, text: '🙂'.repeat(256) }]));
+  assert.throws(() => decodeSigns(Buffer.concat([encodeSigns([sign]), Buffer.from([0])])));
+});
+
+test('sign cells extend to the viewer\'s right and each corner is backed by the wall', () => {
+  // Facing +z the viewer looks toward -z, so right is +x; facing +x it is -z.
+  const shape = { x: 10, y: 5, z: 20, face: 0, width: 3, height: 2 };
+  assert.deepEqual(signCells(shape).map(c => [c.x, c.y, c.z]), [[10, 5, 20], [11, 5, 20], [12, 5, 20], [10, 6, 20], [11, 6, 20], [12, 6, 20]]);
+  assert.deepEqual(signCorners(shape).map(c => [c.x, c.y, c.z]), [[10, 5, 20], [12, 5, 20], [10, 6, 20], [12, 6, 20]]);
+  assert.deepEqual(signBacking(shape, { x: 12, y: 6, z: 20 }), { x: 12, y: 6, z: 19 });
+  assert.deepEqual(signCells({ ...shape, face: 1, width: 2, height: 1 }).map(c => [c.x, c.z]), [[10, 20], [10, 19]]);
+});
 
 test('world time round-trips within one day and rejects out-of-range values', () => {
   assert.equal(decodeTime(encodeTime(1234.5)), 1234.5);

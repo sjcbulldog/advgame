@@ -56,6 +56,16 @@ function createWindow(): void {
     if (!position || ![position.x, position.y, position.z].every(Number.isInteger)) throw new Error('Invalid use');
     connection.use(position);
   });
+  ipcMain.handle('adv:placesign', (event, item: unknown, sign: any) => {
+    trusted(event);
+    if (!Number.isInteger(item) || !sign || ![sign.x, sign.y, sign.z, sign.face, sign.width, sign.height].every(Number.isInteger) || typeof sign.text !== 'string') throw new Error('Invalid sign');
+    connection.placeSign(item as number, sign);
+  });
+  ipcMain.handle('adv:hitsign', (event, id: unknown, item: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(id) || !Number.isInteger(item)) throw new Error('Invalid sign hit');
+    connection.hitSign(id as number, item as number);
+  });
   ipcMain.handle('adv:hold', (event, item: unknown) => {
     trusted(event);
     if (!Number.isInteger(item)) throw new Error('Invalid item');
@@ -76,6 +86,12 @@ function createWindow(): void {
   connection.on('players', players => {
     if (!window.isDestroyed()) window.webContents.send('adv:players', players);
   });
+  connection.on('npcs', npcs => {
+    if (!window.isDestroyed()) window.webContents.send('adv:npcs', npcs);
+  });
+  connection.on('signs', signs => {
+    if (!window.isDestroyed()) window.webContents.send('adv:signs', signs);
+  });
   connection.on('worldobjects', objects => {
     if (!window.isDestroyed()) window.webContents.send('adv:worldobjects', objects);
   });
@@ -93,7 +109,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

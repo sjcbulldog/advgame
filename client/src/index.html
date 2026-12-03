@@ -10,11 +10,6 @@
   <body>
     <main>
       <header>
-        <div>
-          <p class="eyebrow">A LITTLE WORLD OF CUBES</p>
-          <h1>Cube World<span>.</span></h1>
-          <p class="subtitle">Click the view for mouse look. WASD to walk. Space to jump; double-tap Space to toggle flying (Space up, Left Shift down). Escape releases the mouse. I shows your inventory; click an item there to hold it. Left-click to hit a block: axe for logs, shovel for grass, dirt and sand, pick axe for stone (8 hits), hammer for windows and doors. Select a door and left-click to place it (it spans the screen's left-right direction); right-click a door to open or close it.</p>
-        </div>
         <button id="disconnect" type="button" hidden>Disconnect</button>
       </header>
       <form id="login-form">
@@ -26,6 +21,14 @@
       <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
         <div id="underwater" aria-hidden="true" hidden></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
+        <form id="sign-form" aria-label="New sign" hidden>
+          <h2>New sign</h2>
+          <label>Width (blocks) <input id="sign-width" type="number" min="1" max="16" value="1" required></label>
+          <label>Height (blocks) <input id="sign-height" type="number" min="1" max="16" value="1" required></label>
+          <label>Text (up to 256 characters) <textarea id="sign-text" rows="5" maxlength="512"></textarea></label>
+          <p id="sign-error" role="alert"></p>
+          <div class="buttons"><button type="submit">Place sign</button><button id="sign-cancel" type="button">Cancel</button></div>
+        </form>
         <aside id="inventory" aria-label="Inventory" hidden>
           <h2>Inventory</h2>
           <div class="tabs" role="tablist">

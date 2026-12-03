@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -77,6 +77,14 @@ export class WorldConnection extends EventEmitter {
           for (const message of decoder.push(data)) {
             if (message.opcode === Opcode.Players) {
               if (authenticated) this.emit('players', decodeActors(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.Npcs) {
+              if (authenticated) this.emit('npcs', decodeNpcs(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.Signs) {
+              if (authenticated) this.emit('signs', decodeSigns(message.body));
               continue;
             }
             if (message.opcode === Opcode.ObjectDefs) {
@@ -242,6 +250,16 @@ export class WorldConnection extends EventEmitter {
   use(position: Position): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.Use, 4, encodePosition(position)));
+  }
+
+  placeSign(item: number, sign: { x: number; y: number; z: number; face: number; width: number; height: number; text: string }): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.PlaceSign, 4, encodePlaceSign({ x: sign.x, y: sign.y, z: sign.z, face: sign.face, width: sign.width, height: sign.height, text: sign.text, item })));
+  }
+
+  hitSign(id: number, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.HitSign, 4, encodeHitSign({ id, item })));
   }
 
   // Mined blocks update the cached region, which is then sent to the view like any loaded region.

@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -19,6 +19,8 @@ export interface WorldObject extends Position { id: number; def: number }
 export interface InventoryItem { id: number; def: number }
 export interface EntityTexture { name: string; type: string; png: Uint8Array }
 export interface Actor extends Position { id: number; heading: number; walking: boolean }
+// An NPC's ntity is its index in the entity list sent at login, which selects its skin.
+export interface NpcActor extends Actor { entity: number }
 
 function requireValid(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid protocol message');
@@ -56,7 +58,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Drop);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.HitSign);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -321,6 +323,32 @@ export function decodeActors(body: Buffer): Actor[] {
   return actors;
 }
 
+export function encodeNpcs(npcs: NpcActor[]): Buffer {
+  requireValid(npcs.length <= 128);
+  const body = Buffer.alloc(2 + npcs.length * 34);
+  body.writeUInt16BE(npcs.length);
+  for (const [i, npc] of npcs.entries()) {
+    requireValid(Number.isInteger(npc.entity) && npc.entity >= 0 && npc.entity < MAX_TEXTURES);
+    const offset = 2 + i * 34;
+    encodeActors([npc]).copy(body, offset, 2);
+    body[offset + 33] = npc.entity;
+  }
+  return body;
+}
+
+export function decodeNpcs(body: Buffer): NpcActor[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= 128 && body.length === 2 + body.readUInt16BE() * 34);
+  const npcs: NpcActor[] = [];
+  for (let offset = 2; offset < body.length; offset += 34) {
+    const entity = body[offset + 33];
+    requireValid(entity < MAX_TEXTURES);
+    const [actor] = decodeActors(Buffer.concat([Buffer.from([0, 1]), body.subarray(offset, offset + 33)]));
+    npcs.push({ ...actor, entity });
+  }
+  requireValid(new Set(npcs.map(npc => npc.id)).size === npcs.length);
+  return npcs;
+}
+
 export const MAX_WORLD_OBJECTS = 256;
 export const MAX_INVENTORY = 512;
 // Objects and inventory items whose def has this flag are mined blocks; the low bits hold the block type.
@@ -465,4 +493,126 @@ export function decodeTime(body: Buffer): number {
   const seconds = body.readDoubleBE();
   requireValid(Number.isFinite(seconds) && seconds >= 0 && seconds < DAY_SECONDS);
   return seconds;
+}
+
+// A sign is a flat panel on the face of a wall. (x, y, z) is the empty cell at its bottom-left as seen by a viewer facing the wall;
+// `face` is the sign's outward normal (0 +z, 1 +x, 2 -z, 3 -x), and the sign extends `width` cells to the viewer's right and
+// `height` cells up. Every corner cell must be empty and have a solid block behind it.
+export const MAX_SIGN_AREA = 16;
+export const MAX_SIGN_TEXT = 256;
+export const MAX_SIGNS_SENT = 128;
+export interface Sign extends Position { id: number; face: number; width: number; height: number; text: string }
+export type SignShape = Position & { face: number; width: number; height: number };
+
+const FACE_NORMALS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+
+export function signNormal(face: number): { x: number; z: number } {
+  requireValid(Number.isInteger(face) && face >= 0 && face < 4);
+  return { x: FACE_NORMALS[face][0], z: FACE_NORMALS[face][1] };
+}
+
+export function validSignShape(sign: SignShape): boolean {
+  return Number.isInteger(sign.face) && sign.face >= 0 && sign.face < 4 &&
+    [sign.width, sign.height].every(v => Number.isInteger(v) && v >= 1 && v <= MAX_SIGN_AREA) &&
+    sign.width * sign.height <= MAX_SIGN_AREA && [sign.x, sign.y, sign.z].every(v => Number.isInteger(v) && Math.abs(v) <= MAX_COORD * REGION_SIZE);
+}
+
+export function validSignText(text: unknown): text is string {
+  return typeof text === 'string' && Array.from(text).length <= MAX_SIGN_TEXT && !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text);
+}
+
+// The cells the sign covers, and for each the solid block that must lie behind it.
+export function signCells(sign: SignShape): Position[] {
+  const normal = signNormal(sign.face);
+  const right = { x: normal.z, z: -normal.x };
+  const cells: Position[] = [];
+  for (let h = 0; h < sign.height; h++) {
+    for (let w = 0; w < sign.width; w++) cells.push({ x: sign.x + right.x * w, y: sign.y + h, z: sign.z + right.z * w });
+  }
+  return cells;
+}
+
+export function signCorners(sign: SignShape): Position[] {
+  const cells = signCells(sign);
+  return [cells[0], cells[sign.width - 1], cells[cells.length - sign.width], cells[cells.length - 1]];
+}
+
+export const signBacking = (sign: SignShape, cell: Position): Position => {
+  const normal = signNormal(sign.face);
+  return { x: cell.x - normal.x, y: cell.y, z: cell.z - normal.z };
+};
+
+function encodeSignBody(sign: SignShape & { text: string }): Buffer {
+  requireValid(validSignShape(sign) && validSignText(sign.text));
+  const text = Buffer.from(sign.text);
+  const body = Buffer.alloc(17 + text.length);
+  body.writeInt32BE(sign.x, 0); body.writeInt32BE(sign.y, 4); body.writeInt32BE(sign.z, 8);
+  body[12] = sign.face; body[13] = sign.width; body[14] = sign.height;
+  body.writeUInt16BE(text.length, 15);
+  body.set(text, 17);
+  return body;
+}
+
+function decodeSignBody(body: Buffer, offset: number): { sign: SignShape & { text: string }; end: number } {
+  requireValid(body.length >= offset + 17);
+  const length = body.readUInt16BE(offset + 15);
+  const end = offset + 17 + length;
+  requireValid(length <= MAX_SIGN_TEXT * 4 && body.length >= end);
+  const sign = {
+    x: body.readInt32BE(offset), y: body.readInt32BE(offset + 4), z: body.readInt32BE(offset + 8),
+    face: body[offset + 12], width: body[offset + 13], height: body[offset + 14],
+    text: utf8.decode(body.subarray(offset + 17, end))
+  };
+  requireValid(validSignShape(sign) && validSignText(sign.text));
+  return { sign, end };
+}
+
+// A request to place a sign: the inventory item followed by the sign itself.
+export function encodePlaceSign(place: SignShape & { item: number; text: string }): Buffer {
+  requireValid(Number.isInteger(place.item) && place.item > 0 && place.item <= 0xffffffff);
+  return Buffer.concat([encodeHold(place.item), encodeSignBody(place)]);
+}
+
+export function decodePlaceSign(body: Buffer): SignShape & { item: number; text: string } {
+  requireValid(body.length >= 4);
+  const { sign, end } = decodeSignBody(body, 4);
+  requireValid(end === body.length);
+  return { ...sign, item: body.readUInt32BE(0) };
+}
+
+// A hit on a placed sign: the sign id and the inventory item used (a hammer breaks it).
+export function encodeHitSign(hit: { id: number; item: number }): Buffer {
+  return Buffer.concat([encodeHold(hit.id), encodeHold(hit.item)]);
+}
+
+export function decodeHitSign(body: Buffer): { id: number; item: number } {
+  requireValid(body.length === 8);
+  return { id: body.readUInt32BE(0), item: body.readUInt32BE(4) };
+}
+
+export function encodeSigns(signs: Sign[]): Buffer {
+  requireValid(signs.length <= MAX_SIGNS_SENT);
+  const parts: Buffer[] = [Buffer.from([signs.length >> 8, signs.length & 0xff])];
+  for (const sign of signs) {
+    requireValid(Number.isInteger(sign.id) && sign.id > 0 && sign.id <= 0xffffffff);
+    parts.push(encodeHold(sign.id), encodeSignBody(sign));
+  }
+  return Buffer.concat(parts);
+}
+
+export function decodeSigns(body: Buffer): Sign[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= MAX_SIGNS_SENT);
+  const count = body.readUInt16BE();
+  const signs: Sign[] = [];
+  let offset = 2;
+  for (let i = 0; i < count; i++) {
+    requireValid(body.length >= offset + 4);
+    const id = body.readUInt32BE(offset);
+    requireValid(id > 0);
+    const { sign, end } = decodeSignBody(body, offset + 4);
+    signs.push({ id, ...sign });
+    offset = end;
+  }
+  requireValid(offset === body.length && new Set(signs.map(sign => sign.id)).size === signs.length);
+  return signs;
 }

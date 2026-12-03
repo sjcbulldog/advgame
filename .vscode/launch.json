@@ -6,6 +6,7 @@
       "type": "node",
       "request": "launch",
       "program": "${workspaceFolder}\\server\\dist\\main.js",
+      "args": ["--clear"],
       "cwd": "${workspaceFolder}\\server",
       "preLaunchTask": "Server: Build",
       "console": "integratedTerminal",

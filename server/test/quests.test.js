@@ -16,14 +16,14 @@ test('real quest creates every building and connected roads on a common level, o
   const resources = await loadTextures();
   setBuildings(resources.buildings);
   t.after(() => setBuildings([]));
-  assert.equal(resources.quests.length, 1);
-  const quest = resources.quests[0];
+  const quests = resources.quests.filter(entry => entry.name === 'XeroVille');
+  const quest = quests[0];
   assert.equal(quest.name, 'XeroVille');
   assert.equal(quest.buildings.length, 6);
   assert.equal(quest.buildings.filter(building => building.name === "Bill's House").length, 2);
 
   const world = new WorldStore(42);
-  const [town] = initializeTowns(world, resources.quests);
+  const [town] = initializeTowns(world, quests);
   const { x, z, level } = town;
   const at = (dx, dy, dz) => world.getBlock({ x: x + dx, y: level + dy, z: z + dz });
   let bx = 2;
@@ -44,11 +44,18 @@ test('real quest creates every building and connected roads on a common level, o
     assert.notEqual(at(dx, 0, dz), EMPTY, `missing ground at ${dx},${dz}`);
     if (dz < 8) assert.equal(at(dx, 1, dz), EMPTY, `blocked road at ${dx},${dz}`);
   }
+  assert.deepEqual(world.signs.map(sign => sign.text), quest.buildings.map(building => building.name));
+  bx = 2;
+  for (const [i, { def }] of quest.buildings.entries()) {
+    const sign = world.signs[i];
+    assert.deepEqual([sign.x, sign.y, sign.z, sign.face, sign.width, sign.height], [x + bx + (def.width >> 1) + 1, level + 3, z + 7, 2, 3, 1]);
+    bx += def.width + 4;
+  }
   world.setBlock({ x: x + 1, y: level, z: z + 3 }, 28);
   await world.save(filename);
   const saved = await readFile(filename);
   const restored = await WorldStore.load(filename, 123);
-  assert.deepEqual(initializeTowns(restored, resources.quests), []);
+  assert.deepEqual(initializeTowns(restored, quests), []);
   assert.equal(restored.getBlock({ x: x + 1, y: level, z: z + 3 }), 28);
   await assert.rejects(() => restored.save(path.join(filename, 'cannot-write.gz')));
   assert.deepEqual(await readFile(filename), saved);
@@ -58,12 +65,13 @@ test('town placement avoids generated columns at any altitude', async t => {
   const resources = await loadTextures();
   setBuildings(resources.buildings);
   t.after(() => setBuildings([]));
-  const first = initializeTowns(new WorldStore(42), resources.quests)[0];
+  const quests = resources.quests.filter(entry => entry.name === 'XeroVille');
+  const first = initializeTowns(new WorldStore(42), quests)[0];
   const world = new WorldStore(42);
   const occupied = { x: Math.floor(first.x / 16), y: -20, z: Math.floor(first.z / 16) };
   const region = world.getRegion(occupied);
   region.blocks[0] = 28;
-  const next = initializeTowns(world, resources.quests)[0];
+  const next = initializeTowns(world, quests)[0];
   assert.notDeepEqual([next.x, next.z], [first.x, first.z]);
   assert.equal(world.getRegion(occupied).blocks[0], 28);
 });
@@ -91,6 +99,25 @@ test('quest files resolve relative to the manifest and preserve init order', asy
   await assert.rejects(() => loadQuests(directory, ['a.json'], [def], blocks), /road material/);
   await writeFile(path.join(directory, 'a.json'), JSON.stringify({ init: [{ type: 'castle' }] }));
   await assert.rejects(() => loadQuests(directory, ['a.json'], [def], blocks), /Unsupported quest init/);
+});
+
+test('towns with more than 8 buildings are laid out as a square grid', () => {
+  const def = { id: 1, type: 'house', name: 'House', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const town = count => ({ key: `grid${count}`, name: 'Grid', roads: [2, 1],
+    buildings: Array.from({ length: count }, () => ({ name: 'House', def })) });
+  const world = new WorldStore(42);
+  const [nine] = initializeTowns(world, [town(9)]);
+  const columnX = [2, 16, 23];
+  const door = (col, row) => world.getBlock({ x: nine.x + columnX[col] + 1, y: nine.level + 1, z: nine.z + row * 13 + 8 });
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) assert.equal(door(col, row), 12, `door ${col},${row}`);
+  // The cross road runs at right angles to the row roads, through the gap in the middle column.
+  for (let dx = 9; dx <= 11; dx++) for (let dz = 2; dz <= 2 * 13 + 4; dz++) {
+    assert.equal(world.getBlock({ x: nine.x + dx, y: nine.level, z: nine.z + dz }), 2, `cross road ${dx},${dz}`);
+  }
+  // A town of exactly 8 stays in one row.
+  const line = new WorldStore(42);
+  const [eight] = initializeTowns(line, [town(8)]);
+  assert.equal(line.getBlock({ x: eight.x + 2 + 7 * 7 + 1, y: eight.level + 1, z: eight.z + 8 }), 12);
 });
 
 test('legacy saves without quest metadata remain readable', async t => {

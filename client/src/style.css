@@ -18,16 +18,12 @@ main {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 48px 56px 32px;
+  position: relative;
+  padding: 0;
   background: radial-gradient(ellipse at 50% 52%, #202b49 0%, #10182b 43%, #0b1020 78%);
 }
 
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-}
+header { position: absolute; top: 12px; left: 12px; z-index: 2; }
 
 .eyebrow, footer {
   color: #8190ac;
@@ -64,12 +60,12 @@ button span { margin-left: 9px; font-size: 16px; }
 #crosshair::before, #crosshair::after { content: ""; position: absolute; background: white; box-shadow: 0 0 2px black; }
 #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
 #crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
-#login-form { display: flex; align-items: end; gap: 16px; margin-top: 20px; flex-wrap: wrap; }
+#login-form { position: absolute; top: 12px; left: 12px; z-index: 2; display: flex; align-items: end; gap: 16px; flex-wrap: wrap; padding: 12px 16px; background: rgba(16, 24, 43, 0.92); border: 1px solid #49546e; border-radius: 8px; }
 label { display: flex; flex-direction: column; gap: 6px; color: #9aa8c2; font-size: 13px; }
 input { background: #10182b; border: 1px solid #49546e; border-radius: 6px; color: #f3f5ff; padding: 10px; font: inherit; }
 input:focus-visible { outline: 2px solid #a89cff; outline-offset: 3px; }
 button:disabled { opacity: 0.5; cursor: default; }
-#status { color: #9aa8c2; font-size: 13px; }
+#status { position: absolute; left: 12px; bottom: 36px; z-index: 2; margin: 0; color: #cfd8ec; font-size: 13px; text-shadow: 0 0 3px black; pointer-events: none; }
 #scene canvas { display: block; width: 100%; height: 100%; }
 #inventory { position: absolute; top: 16px; right: 16px; min-width: 200px; max-width: 320px; padding: 12px 16px; background: rgba(16, 24, 43, 0.88); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
 #inventory[hidden] { display: none; }
@@ -85,10 +81,20 @@ button:disabled { opacity: 0.5; cursor: default; }
 #inventory .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 #inventory .tabs button { flex: 1; padding: 4px 8px; background: transparent; color: white; border: 1px solid #9c8bff; border-radius: 4px; cursor: pointer; }
 #inventory .tabs button.active { background: rgba(156, 139, 255, 0.5); }
-footer { padding-top: 16px; }
+footer { padding: 8px 12px; }
 .dot { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #9c8bff; }
 
 @media (max-width: 600px) {
-  main { padding: 32px 28px 24px; }
+  main { padding: 0; }
   h1 { font-size: 26px; }
 }
+#sign-form { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; gap: 10px; width: 340px; padding: 16px; background: rgba(16, 24, 43, 0.95); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
+#sign-form[hidden] { display: none; }
+#sign-form h2 { margin: 0; font-size: 16px; }
+#sign-form label { display: grid; gap: 4px; font-size: 13px; }
+#sign-form textarea { resize: vertical; font: inherit; }
+#sign-form .buttons { display: flex; gap: 8px; }
+#sign-error { margin: 0; min-height: 1.2em; color: #ff9a9a; font-size: 13px; }
+
+#scene:not(.online) { background: #0b1020 url('background.png') center / cover no-repeat; }
+#scene:not(.online) canvas { visibility: hidden; }

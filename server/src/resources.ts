@@ -28,7 +28,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
-  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand']]);
+  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand'], [30, 'snow']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
     if (typeof image !== 'string' || path.basename(image) !== image || !/^[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');
@@ -87,7 +87,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   }
   if (objects.length) encodeEntities(objects);
   const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));
-  const buildings = parseBuildings(manifest.buildings, blockIds);
+  const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
     .map((block: { name: string; id: number }) => [block.name, block.id]));
   const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks);
