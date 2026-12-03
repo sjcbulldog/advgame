@@ -223,6 +223,12 @@ export class WorldConnection extends EventEmitter {
     this.socket.write(frame(Opcode.Hold, 4, encodeHold(item)));
   }
 
+  drop(item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    if (item === 0) throw new Error('Invalid item');
+    this.socket.write(frame(Opcode.Drop, 4, encodeHold(item)));
+  }
+
   hit(position: Position, item: number): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.Hit, 4, encodeHit({ x: position.x, y: position.y, z: position.z, item })));

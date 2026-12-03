@@ -1,0 +1,67 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { ObjectViews, BLOCK_DEF, loadBlockIcons, disposeObjectIcons } from '../dist/objects.js';
+
+test('sand blocks have a named inventory icon and six textured faces', async t => {
+  const previous = globalThis.createImageBitmap;
+  t.after(() => { if (previous === undefined) delete globalThis.createImageBitmap; else globalThis.createImageBitmap = previous; });
+  let closed = 0;
+  globalThis.createImageBitmap = async () => ({ close() { closed++; } });
+  const icons = await loadBlockIcons([{ id: 28, png: new Uint8Array([1]) }]);
+  const sand = icons.get(BLOCK_DEF | 28);
+  assert.equal(sand.name, 'Sand');
+  assert.equal(sand.faces.length, 6);
+  disposeObjectIcons(icons.values());
+  assert.equal(closed, 7);
+});
+
+test('floating objects have textured depth, rotate and bob, and keep pickup animation', t => {
+  const previous = globalThis.document;
+  t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
+  const pixels = new Uint8ClampedArray(2 * 2 * 4);
+  pixels[3] = 255;
+  pixels[7] = 255;
+  globalThis.document = { createElement: () => ({
+    width: 0, height: 0,
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixels }) })
+  }) };
+  const bitmap = { width: 2, height: 2 };
+  const scene = new THREE.Scene();
+  const icons = new Map([
+    [0, { name: 'tool', bitmap }],
+    [BLOCK_DEF, { name: 'block', bitmap, faces: Array(6).fill(bitmap) }]
+  ]);
+  const views = new ObjectViews(scene, icons);
+  views.setObjects([{ id: 1, def: 0, x: 0, y: 0, z: 0 }, { id: 2, def: BLOCK_DEF, x: 3, y: 0, z: 0 }]);
+  const [tool, block] = scene.children;
+  assert.ok(tool.isMesh && block.isMesh, 'both objects should be 3D meshes');
+  assert.ok(tool.material.map.isCanvasTexture, 'the tool must retain its texture');
+  assert.equal(tool.geometry.getAttribute('position').count, 48, 'only exposed silhouette edges are extruded');
+  const normal = tool.geometry.getAttribute('normal');
+  assert.equal(normal.getZ(0), 1);
+  assert.equal(normal.getZ(6), -1);
+  const sideUV = tool.geometry.getAttribute('uv');
+  assert.equal(sideUV.getX(12), 0.25);
+  assert.equal(sideUV.getY(12), 0.75);
+  tool.geometry.computeBoundingBox();
+  assert.ok(tool.geometry.boundingBox.max.z - tool.geometry.boundingBox.min.z > 0.07);
+  views.update(0.1);
+  const toolAngle = tool.rotation.y;
+  const blockAngle = block.rotation.y;
+  const oldY = tool.position.y;
+  views.update(0.2);
+  assert.ok(tool.rotation.y > toolAngle && block.rotation.y > blockAngle);
+  assert.notEqual(tool.position.y, oldY);
+  const oldX = tool.position.x;
+  views.update(0.05, { x: 1.5, y: 0.5, z: 0.5 });
+  assert.ok(tool.position.x > oldX, 'nearby objects still move toward the player');
+  let geometryDisposed = false;
+  let textureDisposed = false;
+  tool.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
+  tool.material.map.addEventListener('dispose', () => { textureDisposed = true; });
+  views.setObjects([]);
+  assert.equal(scene.children.length, 0);
+  views.dispose();
+  assert.ok(geometryDisposed && textureDisposed);
+});

@@ -30,6 +30,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u32 PNG byte length, PNG bytes |
 | 8 GetEntities | Client to server | Empty; sent after receiving block textures |
 | 9 Entities | Server to client | u16 count, then entries: u8 name length, u8 type length, u32 PNG length, name, type, PNG bytes |
+| 23 Drop | Client to server | u32 inventory item ID (same encoding as Hold); server validates ownership and chooses a nearby drop position |
 | 10 GetActors | Client to server | Three signed i32 region coordinates for the current viewing center |
 | 11 Actors | Server to client | u16 count, then 33-byte vampire entries: u32 ID, f64 x/y/z feet position, f32 heading radians, u8 walking (0/1) |
 | 20 Time | Server to client | f64 seconds into the game day, in [0, 3600). One game day lasts one real hour; sent after Welcome, every 10 s and on `settime`. Clients run the clock locally between updates |

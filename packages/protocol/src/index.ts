@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -56,7 +56,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Use);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Drop);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });

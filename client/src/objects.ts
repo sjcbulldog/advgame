@@ -5,8 +5,10 @@ export const BLOCK_DEF = 0x8000;
 
 const SIZE = 0.7;
 const CUBE_SIZE = 1 / 4;
+const ITEM_DEPTH = 0.08;
 const BOB_AMPLITUDE = 0.125;
 const BOB_SPEED = 2.5;
+const ROTATION_SPEED = Math.PI / 4;
 // Must match the server's ATTRACT_RANGE and ATTRACT_SPEED.
 const ATTRACT_RANGE = 2;
 const ATTRACT_SPEED = 6;
@@ -28,7 +30,7 @@ export async function loadObjectIcons(defs: EntityTextureData[]): Promise<Object
   return icons;
 }
 
-const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window'], [8, 'Bush stem'], [9, 'Bush leaves'], [10, 'Berries'], [11, 'Bricks']]);
+const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window'], [8, 'Bush stem'], [9, 'Bush leaves'], [10, 'Berries'], [11, 'Bricks'], [28, 'Sand']]);
 
 // Mined blocks are shown with the first 32x32 face of their texture strip.
 export async function loadBlockIcons(textures: BlockTextureData[]): Promise<Map<number, ObjectIcon>> {
@@ -52,10 +54,60 @@ export function disposeObjectIcons(icons: Iterable<ObjectIcon>): void {
   for (const icon of icons) { icon.bitmap.close(); for (const face of icon.faces ?? []) face.close(); }
 }
 
-// Objects in the world float in their block, bobbing up and down by a quarter of a block.
-// Mined blocks are drawn as small cubes; everything else is a sprite.
+function extrudeIcon(bitmap: ImageBitmap): { geometry: THREE.BufferGeometry; texture: THREE.CanvasTexture } {
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Cannot read object texture');
+  context.drawImage(bitmap, 0, 0);
+  const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  type Vertex = [number, number, number];
+  type UV = [number, number];
+  const quad = (vertices: [Vertex, Vertex, Vertex, Vertex], texcoords: [UV, UV, UV, UV]) => {
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      positions.push(...vertices[index]);
+      uvs.push(...texcoords[index]);
+    }
+  };
+  const s = SIZE / 2;
+  const d = ITEM_DEPTH / 2;
+  quad([[-s, -s, d], [s, -s, d], [s, s, d], [-s, s, d]], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  quad([[s, -s, -d], [-s, -s, -d], [-s, s, -d], [s, s, -d]], [[1, 0], [0, 0], [0, 1], [1, 1]]);
+  const opaque = (x: number, y: number) => x >= 0 && x < bitmap.width && y >= 0 && y < bitmap.height &&
+    data[(y * bitmap.width + x) * 4 + 3] >= 26;
+  for (let y = 0; y < bitmap.height; y++) {
+    for (let x = 0; x < bitmap.width; x++) {
+      if (!opaque(x, y)) continue;
+      const left = -s + SIZE * x / bitmap.width;
+      const right = -s + SIZE * (x + 1) / bitmap.width;
+      const top = s - SIZE * y / bitmap.height;
+      const bottom = s - SIZE * (y + 1) / bitmap.height;
+      const uv: UV = [(x + 0.5) / bitmap.width, 1 - (y + 0.5) / bitmap.height];
+      const coords: [UV, UV, UV, UV] = [uv, uv, uv, uv];
+      if (!opaque(x - 1, y)) quad([[left, bottom, -d], [left, bottom, d], [left, top, d], [left, top, -d]], coords);
+      if (!opaque(x + 1, y)) quad([[right, bottom, d], [right, bottom, -d], [right, top, -d], [right, top, d]], coords);
+      if (!opaque(x, y - 1)) quad([[left, top, d], [right, top, d], [right, top, -d], [left, top, -d]], coords);
+      if (!opaque(x, y + 1)) quad([[left, bottom, -d], [right, bottom, -d], [right, bottom, d], [left, bottom, d]], coords);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.computeVertexNormals();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  return { geometry, texture };
+}
+
+// Objects float and rotate; block drops use cubes and other icons are extruded.
 export class ObjectViews {
-  private readonly materials = new Map<number, THREE.SpriteMaterial | THREE.MeshBasicMaterial[]>();
+  private readonly materials = new Map<number, THREE.MeshBasicMaterial[] | THREE.MeshStandardMaterial>();
+  private readonly itemGeometry = new Map<number, THREE.BufferGeometry>();
   private readonly cube = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
   private readonly views = new Map<number, { node: THREE.Object3D; phase: number; home: THREE.Vector3; offset: THREE.Vector3 }>();
   private readonly goal = new THREE.Vector3();
@@ -71,27 +123,30 @@ export class ObjectViews {
         result.needsUpdate = true;
         return result;
       };
-      this.materials.set(def, icon.faces
-        ? icon.faces.map(face => new THREE.MeshBasicMaterial({ map: texture(face), transparent: true, alphaTest: 0.02 }))
-        : new THREE.SpriteMaterial({ map: texture(icon.bitmap), transparent: true, alphaTest: 0.1 }));
+      if (icon.faces) {
+        this.materials.set(def, icon.faces.map(face => new THREE.MeshBasicMaterial({ map: texture(face), transparent: true, alphaTest: 0.02 })));
+      } else {
+        const item = extrudeIcon(icon.bitmap);
+        this.itemGeometry.set(def, item.geometry);
+        this.materials.set(def, new THREE.MeshStandardMaterial({ map: item.texture, transparent: true, alphaTest: 0.1, roughness: 0.8 }));
+      }
     }
+  }
+
+  createMesh(def: number): THREE.Mesh | undefined {
+    const material = this.materials.get(def);
+    if (!material) return undefined;
+    return new THREE.Mesh(Array.isArray(material) ? this.cube : this.itemGeometry.get(def)!, material);
   }
 
   setObjects(objects: ObjectData[]): void {
     const seen = new Set<number>();
     for (const object of objects) {
-      const material = this.materials.get(object.def);
-      if (!material) continue;
+      if (!this.materials.has(object.def)) continue;
       seen.add(object.id);
       let entry = this.views.get(object.id);
       if (!entry) {
-        let node: THREE.Object3D;
-        if (Array.isArray(material)) {
-          node = new THREE.Mesh(this.cube, material);
-        } else {
-          node = new THREE.Sprite(material);
-          node.scale.set(SIZE, SIZE, 1);
-        }
+        const node = this.createMesh(object.def)!;
         this.scene.add(node);
         entry = { node, phase: (object.id * 1.7) % (Math.PI * 2), home: new THREE.Vector3(), offset: new THREE.Vector3() };
         this.views.set(object.id, entry);
@@ -118,6 +173,7 @@ export class ObjectViews {
       const length = remaining.length();
       if (length > 1e-6) entry.offset.addScaledVector(remaining, Math.min(1, ATTRACT_SPEED * dt / length));
       entry.node.position.set(home.x + entry.offset.x, (near ? home.y : bobbed) + entry.offset.y, home.z + entry.offset.z);
+      entry.node.rotation.y = (this.time * ROTATION_SPEED + entry.phase) % (2 * Math.PI);
     }
   }
 
@@ -125,6 +181,8 @@ export class ObjectViews {
     for (const entry of this.views.values()) this.scene.remove(entry.node);
     this.views.clear();
     this.cube.dispose();
+    for (const geometry of this.itemGeometry.values()) geometry.dispose();
+    this.itemGeometry.clear();
     for (const entry of this.materials.values()) {
       for (const material of Array.isArray(entry) ? entry : [entry]) { material.map?.dispose(); material.dispose(); }
     }

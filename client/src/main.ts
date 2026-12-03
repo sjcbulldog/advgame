@@ -61,6 +61,11 @@ function createWindow(): void {
     if (!Number.isInteger(item)) throw new Error('Invalid item');
     connection.hold(item as number);
   });
+  ipcMain.handle('adv:drop', (event, item: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffffffff) throw new Error('Invalid item');
+    connection.drop(item as number);
+  });
   ipcMain.handle('adv:disconnect', event => { trusted(event); connection.disconnect(); });
   connection.on('region', region => {
     if (!window.isDestroyed()) window.webContents.send('adv:region', region);
@@ -88,7 +93,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:hold', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

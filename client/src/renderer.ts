@@ -10,6 +10,7 @@ import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, dispose
 import type { WorldPosition, ObjectData, InventoryData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
+import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
 import { DoorViews } from './door-views.js';
 
@@ -35,6 +36,12 @@ if (!container || !form || !loginInput || !passwordInput || !submit || !disconne
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x10182b, 65, 110);
+const heldScene = new THREE.Scene();
+heldScene.name = 'held-item-overlay';
+heldScene.add(new THREE.AmbientLight(0xffffff, 1.1));
+const heldLight = new THREE.DirectionalLight(0xffffff, 2.2);
+heldLight.position.set(3, 5, 6);
+heldScene.add(heldLight);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 180);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -48,6 +55,7 @@ let vampires: VampireViews | undefined;
 let otherPlayers: VampireViews | undefined;
 let savedY: number | undefined;
 let objectViews: ObjectViews | undefined;
+let heldView: HeldItemView | undefined;
 let doorViews: DoorViews | undefined;
 let objectIcons = new Map<number, ObjectIcon>();
 let worldObjects: ObjectData[] = [];
@@ -78,7 +86,6 @@ let terrain = new Terrain(regionSize);
 const isSolid = (type: number) => !nonSolid.has(type);
 let player = new GroundedPlayer(position, (x, y, z) => terrain.getBlock(x, y, z), isSolid);
 
-const hand = document.getElementById('hand');
 const tabObjects = document.getElementById('tab-objects');
 const tabBlocks = document.getElementById('tab-blocks');
 if (!tabObjects || !tabBlocks) throw new Error('Missing inventory tabs');
@@ -93,12 +100,8 @@ const drawIcon = (icon: ObjectIcon): HTMLCanvasElement => {
 };
 
 const renderHand = (): void => {
-  if (!hand) return;
-  hand.replaceChildren();
   const held = inventory.find(item => item.id === heldId);
-  const icon = held ? objectIcons.get(held.def) : undefined;
-  if (icon) hand.append(drawIcon(icon));
-  hand.hidden = !icon;
+  heldView?.setItem(held?.def);
 };
 
 const setInventoryOpen = (open: boolean): void => {
@@ -130,6 +133,14 @@ const renderInventory = (): void => {
       heldId = def === heldDef ? undefined : firstOf.get(def);
       void window.adv.hold(heldId ?? 0).catch(() => undefined);
       renderInventory();
+    });
+    row.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      const item = firstOf.get(def);
+      if (!connected || !player.spawned || item === undefined) return;
+      void updateStream().then(() => window.adv.drop(item)).catch(error => {
+        status.textContent = (error as Error).message;
+      });
     });
     row.append(drawIcon(icon), count > 1 ? `${icon.name} x${count}` : icon.name);
     inventoryList.append(row);
@@ -230,6 +241,7 @@ form.addEventListener('submit', async event => {
     doorViews = new DoorViews(scene, loadedAtlas);
     objectIcons = loadedIcons;
     objectViews = new ObjectViews(scene, loadedIcons);
+    heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms);
     objectViews.setObjects(worldObjects);
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
@@ -291,6 +303,8 @@ window.adv.onStatus(message => {
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     doorViews?.dispose();
     doorViews = undefined;
+    heldView?.dispose();
+    heldView = undefined;
     playerView.clearMaterials();
     if (playerMaterials) { disposePlayerMaterials(playerMaterials); playerMaterials = undefined; }
     vampires?.dispose();
@@ -383,11 +397,7 @@ renderer.domElement.addEventListener('mousedown', event => {
   const now = performance.now();
   if (now - lastSwing < SWING_MS) return;
   lastSwing = now;
-  if (hand && !hand.hidden) {
-    hand.classList.remove('swing');
-    void hand.offsetWidth;
-    hand.classList.add('swing');
-  }
+  heldView?.swing();
   // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
   const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
   if (!face || heldId === undefined) return;
@@ -478,4 +488,11 @@ renderer.setAnimationLoop((time) => {
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
   coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;
   renderer.render(scene, camera);
+  if (connected && player.spawned && heldView?.visible) {
+    heldView.update(camera, dt);
+    renderer.clearDepth();
+    renderer.autoClear = false;
+    renderer.render(heldScene, camera);
+    renderer.autoClear = true;
+  }
 });

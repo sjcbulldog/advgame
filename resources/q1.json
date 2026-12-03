@@ -1,0 +1,37 @@
+{
+    "init" : [
+        {
+            "type" : "town",
+            "name" : "XeroVille",
+            "road" : ["stone", "dirt"],
+            "buildings" : [
+                {
+                    "id" : 1,
+                    "name" : "John's House"
+                },
+                {
+                    "id" : 2,
+                    "name" : "Weapons Shop"
+                },
+                {
+                    "id" : 2,
+                    "name" : "Blacksmith"
+                },
+                {
+                    "id" : 1,
+                    "name" : "Bill's House" 
+                },
+                                {
+                    "id" : 1,
+                    "name" : "Tom's House" 
+                },
+                {
+                    "id" : 1,
+                    "name" : "Bill's House" 
+                }                
+            ]
+        }
+    ],
+    "steps" : [
+    ]
+}

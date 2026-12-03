@@ -7,9 +7,10 @@ import { loadTextures } from '../dist/resources.js';
 
 test('loads the configured block PNGs using world type IDs', async () => {
   const { blocks, entities, objects } = await loadTextures();
-  assert.deepEqual(blocks.map(texture => texture.id),   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 16 }, (_, i) => 12 + i)]);
+  assert.deepEqual(blocks.map(texture => texture.id),   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 16 }, (_, i) => 12 + i), 28]);
   assert.equal(blocks.find(texture => texture.id === 5).solid, false);
-    assert.deepEqual(blocks.filter(texture => texture.id >= 12).map(texture => texture.solid !== false), [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]);
+  assert.deepEqual(blocks.filter(texture => texture.id >= 12 && texture.id < 28).map(texture => texture.solid !== false), [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]);
+  assert.notEqual(blocks.find(texture => texture.id === 28).solid, false);
   for (const texture of blocks) {
     assert.equal(Buffer.from(texture.png).readUInt32BE(16), 192);
     assert.equal(Buffer.from(texture.png).readUInt32BE(20), 32);
@@ -35,7 +36,7 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const writeManifest = (blocks, entities = [player], extra = {}) =>
     writeFile(manifest, JSON.stringify({ version: '1.0', worlddir: 'world', blocks, entities, ...extra }));
   const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks', 'window', 'bush_stem', 'bush_leaves', 'berries', 'bricks'][id], image: 'grass.png' });
-  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11)];
+  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 28, name: 'sand', image: 'grass.png' }];
   await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
   const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };
@@ -43,6 +44,13 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const loaded = (await loadTextures(manifest)).buildings;
   assert.deepEqual(loaded.map(({ width, length, height, sides, floor, roof }) => ({ width, length, height, sides, floor, roof })),
     [{ width: 6, length: 6, height: 3, sides: 6, floor: 1, roof: 2 }]);
+  await writeFile(path.join(directory, 'quest.json'), JSON.stringify({ init: [
+    { type: 'town', name: 'Test', road: ['stone'], buildings: [{ id: 0, name: 'House' }] }
+  ] }));
+  await writeManifest(valid, [player], { buildings: [building], quests: ['quest.json'] });
+  assert.equal((await loadTextures(manifest)).quests[0].name, 'Test');
+  await writeManifest(valid, [player], { buildings: [building], quests: ['missing.json'] });
+  await assert.rejects(() => loadTextures(manifest), /ENOENT/);
   await writeManifest(valid, [player], { buildings: [{ ...building, type: 'castle' }] });
   await assert.rejects(() => loadTextures(manifest), /building type/);
   await writeManifest(valid, [player], { buildings: [{ ...building, materials: { ...building.materials, roof: 'gold' } }] });
@@ -59,6 +67,10 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest([{ ...block(0), name: 'stone' }, ...valid.slice(1)]);
   await assert.rejects(() => loadTextures(manifest));
+  await writeManifest(valid.slice(0, -1));
+  await assert.rejects(() => loadTextures(manifest), /Missing generated block type 28/);
+  await writeManifest([...valid.slice(0, -1), { ...valid.at(-1), name: 'stone' }]);
+  await assert.rejects(() => loadTextures(manifest), /Unexpected name/);
   await writeManifest(valid, [player, player]);
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, image: '../player.png' }]);

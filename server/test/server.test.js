@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, decodeBlockChange, BLOCK_DEF, HITS_TO_BREAK } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, decodeBlockChange, encodeHold, decodeHold, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
@@ -36,6 +36,53 @@ const textures = {
   entities: [{ name: 'player', type: 'human', png: Buffer.from([4, 5]) },
     { name: 'vampire', type: 'human', png: Buffer.from([6, 7]) }]
 };
+
+test('authenticated drops update inventory, held item and shared floating objects without duplication', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-server-drop-'));
+  let service;
+  t.after(async () => {
+    await service?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await writeFile(path.join(directory, 'objects.json'), JSON.stringify({
+    nextId: 3, held: { '1': 1 }, objects: [
+      { id: 1, name: 'sword', userId: '1' }, { id: 2, name: 'sword', userId: '2' }
+    ]
+  }));
+  const objects = await ObjectStore.open(directory, ['sword'], ['sword']);
+  const world = new WorldStore(7);
+  for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
+    for (let y = 39; y <= 44; y++) world.setBlock({ x, y, z }, y === 39 ? 2 : EMPTY);
+  }
+  service = await startServer({
+    world, objects, port: 0, authenticate: async login => ({ id: login, displayName: login }),
+    textures: { ...textures, objects: [{ name: 'sword', type: 'sword', png: Buffer.from([8]) }] }
+  });
+  const peers = await Promise.all([peer(service.port), peer(service.port)]);
+  const waitFor = async (p, opcode, predicate) => {
+    for (;;) {
+      const message = await p.next();
+      if (message.opcode === opcode && predicate(message.body)) return message;
+    }
+  };
+  for (const [i, p] of peers.entries()) {
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin(String(i + 1), 'password')));
+    assert.equal((await p.next()).opcode, Opcode.Welcome);
+    p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: i ? 8.5 : 0.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  }
+  peers[0].socket.write(Buffer.concat([
+    frame(Opcode.Drop, 4, encodeHold(2)),
+    frame(Opcode.Drop, 4, encodeHold(1)),
+    frame(Opcode.Drop, 4, encodeHold(1))
+  ]));
+  await waitFor(peers[0], Opcode.Inventory, body => decodeInventory(body).length === 0);
+  await waitFor(peers[0], Opcode.Hold, body => decodeHold(body) === 0);
+  const snapshots = await Promise.all(peers.map(p =>
+    waitFor(p, Opcode.WorldObjects, body => decodeWorldObjects(body).some(item => item.id === 1))));
+  assert.deepEqual(decodeWorldObjects(snapshots[0].body), decodeWorldObjects(snapshots[1].body));
+  assert.equal(objects.inventory('2').length, 1);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }, 2).length, 1);
+});
 
 test('requires authentication and handles concurrent independent clients', { timeout: 10000 }, async t => {
   const world = new WorldStore(7);
@@ -133,7 +180,7 @@ test('objects in the world are sent to players and picked up on entering their b
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-objects-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, 'objects.json'), JSON.stringify({ nextId: 2, placed: [], objects: [{ id: 1, name: 'sword', x: 3, y: 5, z: 3 }] }));
-  const objects = await ObjectStore.open(dir, ['sword']);
+  const objects = await ObjectStore.open(dir, ['sword'], ['sword']);
   const service = await startServer({
     world: new WorldStore(7), port: 0, objects, authenticate: auth,
     textures: { ...textures, objects: [{ name: 'sword', type: 'sword', png: Buffer.from([8]) }] }
@@ -155,8 +202,8 @@ test('objects in the world are sent to players and picked up on entering their b
   p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 6.5, y: 5, z: 3.5, heading: 0, walking: false })));
   for (;;) {
     const m = await next();
-    if (m.opcode === Opcode.Inventory && decodeInventory(m.body).length === 1) {
-      assert.deepEqual(decodeInventory(m.body), [{ id: 1, def: 0 }]);
+    if (m.opcode === Opcode.Inventory && decodeInventory(m.body).length === 2) {
+      assert.deepEqual(decodeInventory(m.body).map(item => item.id).sort(), [1, 2]);
       break;
     }
   }
@@ -202,15 +249,97 @@ test('hitting a block with the right tool eight times turns it into a floating o
   assert.deepEqual(objects.near({ x: 0, y: Math.floor(rest / 16), z: 0 }, 0).map(o => ({ def: o.def, y: o.y })), [{ def: BLOCK_DEF | 1, y: rest }]);
 });
 
-test('a player without a hammer is given exactly one on login', async t => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-hammer-'));
+test('sand can be mined with a shovel and collected as a sand block', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-sand-mining-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, objects: [{ id: 1, name: 'shovel', userId: '1' }, { id: 2, name: 'axe', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['shovel', 'axe'], ['shovel', 'axe']);
+  const world = new WorldStore(7);
+  const at = { x: 0, y: 40, z: 0 };
+  world.setBlock({ ...at, y: 39 }, 2);
+  world.setBlock(at, 28);
+  service = await startServer({
+    world, objects, port: 0, authenticate: auth,
+    textures: { ...textures, objects: [
+      { name: 'shovel', type: 'shovel', png: Buffer.from([8]) },
+      { name: 'axe', type: 'axe', png: Buffer.from([9]) }
+    ] }
+  });
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  const hit = item => frame(Opcode.Hit, 5, encodeHit({ ...at, item }));
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(hit(2));
+  for (let i = 0; i < HITS_TO_BREAK - 1; i++) p.socket.write(hit(1));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(world.getBlock(at), 28);
+  p.socket.write(hit(1));
+  for (;;) {
+    const message = await p.next();
+    if (message.opcode === Opcode.BlockChange) break;
+  }
+  assert.equal(world.getBlock(at), EMPTY);
+  assert.ok(objects.near({ x: 0, y: 2, z: 0 }, 2).some(item => item.def === (BLOCK_DEF | 28)));
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  for (;;) {
+    const message = await p.next();
+    if (message.opcode === Opcode.Inventory && decodeInventory(message.body).some(item => item.def === (BLOCK_DEF | 28))) break;
+  }
+});
+
+test('login grants missing configured objects except doors without duplicating carried items', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-starter-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
+  const definitions = [
+    { name: 'sword', type: 'sword' }, { name: 'axe', type: 'axe' }, { name: 'shovel', type: 'shovel' },
+    { name: 'pickaxe', type: 'pickaxe' }, { name: 'hammer', type: 'hammer' },
+    { name: 'other sword', type: 'sword' }, { name: 'door', type: 'door' }
+  ];
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, objects: [{ id: 1, name: 'sword', userId: '1' }, { id: 2, name: 'door', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, definitions.map(item => item.name), definitions.map(item => item.type));
+  service = await startServer({
+    world: new WorldStore(7), port: 0, objects,
+    authenticate: async login => ({ id: login, displayName: login }),
+    textures: { ...textures, objects: definitions.map(item => ({ ...item, png: Buffer.from([8]) })) }
+  });
+  const login = async id => {
+    const p = await peer(service.port);
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin(id, 'password')));
+    assert.equal((await p.next()).opcode, Opcode.Welcome);
+    for (;;) {
+      const message = await p.next();
+      if (message.opcode === Opcode.Inventory) return { p, inventory: decodeInventory(message.body) };
+    }
+  };
+  const existing = await login('1');
+  assert.deepEqual(existing.inventory.map(item => item.def).sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6]);
+  const fresh = await login('2');
+  assert.deepEqual(fresh.inventory.map(item => item.def), [0, 1, 2, 3, 4, 5]);
+  const again = await login('1');
+  assert.deepEqual(again.inventory, existing.inventory);
+  assert.equal(objects.drop('1', existing.inventory.find(item => item.def === 1).id, { x: 0, y: 1, z: 0 }), true);
+  const replenished = await login('1');
+  assert.deepEqual(replenished.inventory.map(item => item.def).sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test('starter items do not exceed inventory capacity', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-starter-cap-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const objects = await ObjectStore.open(dir, ['shovel', 'hammer'], ['shovel', 'hammer']);
-  assert.equal(objects.ensureTool('1', 'hammer'), true);
-  assert.equal(objects.ensureTool('1', 'hammer'), false);
-  assert.equal(objects.inventory('1').length, 1);
-  assert.equal(objects.toolOf('1', objects.inventory('1')[0].id), 'hammer');
-  assert.equal(objects.ensureTool('2', 'sword'), false);
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: MAX_INVENTORY + 1,
+    objects: Array.from({ length: MAX_INVENTORY }, (_, i) => ({ id: i + 1, name: '', block: 1, userId: '1' }))
+  }));
+  const objects = await ObjectStore.open(dir, ['sword'], ['sword']);
+  objects.ensureStarterItems('1', [{ name: 'sword', type: 'sword' }]);
+  assert.equal(objects.inventory('1').length, MAX_INVENTORY);
+  assert.ok(objects.inventory('1').every(item => item.def === (BLOCK_DEF | 1)));
 });
 
 test('objects within two blocks are collected after their flight time, farther ones are not', async t => {

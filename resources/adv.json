@@ -80,7 +80,8 @@
         { "id": 24, "name": "door_bottom_x_open_high", "image": "door_bottom.png", "solid": false },
         { "id": 25, "name": "door_top_x_open_high", "image": "door_top.png", "solid": false },
         { "id": 26, "name": "door_bottom_z_open_high", "image": "door_bottom.png", "solid": false },
-        { "id": 27, "name": "door_top_z_open_high", "image": "door_top.png", "solid": false }
+        { "id": 27, "name": "door_top_z_open_high", "image": "door_top.png", "solid": false },
+        { "id": 28, "name": "sand", "image": "sand.png" }
     ],
     "entities" : [
         {
@@ -164,6 +165,25 @@
                 "roof" : "planks",
                 "window" : "window"
             }
-        }        
+        }        ,
+        {
+            "id" : 2,
+            "type" : "house",
+            "name" : "Shop",
+            "base" : {
+                "width" : 6,
+                "length" : 6,
+                "height" : 4
+            },
+            "materials" : {
+                "sides": "planks",
+                "floor" : "planks",
+                "roof" : "planks",
+                "window" : "window"
+            }
+        }
+    ],
+    "quests" : [
+        "q1.json"
     ]
 }

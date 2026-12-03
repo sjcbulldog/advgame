@@ -7,6 +7,15 @@ Block textures are loaded by the server, transferred after login to the client
 main process, and sent through IPC to the renderer. The renderer uses the six
 32x32 faces in each server-provided strip with nearest-neighbor filtering. The
 player's server-provided 128x32 atlas contains head, arms, body, and leg panels.
+
+Right-click an inventory entry to drop one item from that stack. It becomes a
+shared, persistent floating item on nearby clear ground, preferably ahead of you,
+outside automatic pickup range. Dropping a held item also clears your hand.
+If there is no suitable nearby space, the item stays in your inventory.
+Floating tools have textured depth, while block items remain small cubes; both
+rotate slowly as they bob.
+Selected items appear in 3D in the player's hand in front of the camera and swing
+when used.
 The vampire atlas uses the same layout, with a pale face, red eyes and fangs.
 Non-hostile vampires appear randomly near active players and wander with animated
 limbs and smooth terrain steps. Their positions come from the server through the

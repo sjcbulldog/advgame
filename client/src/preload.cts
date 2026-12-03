@@ -5,6 +5,7 @@ const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
   move: position => ipcRenderer.invoke('adv:move', position),
   hold: item => ipcRenderer.invoke('adv:hold', item),
+  drop: item => ipcRenderer.invoke('adv:drop', item),
   onHeld(callback) {
     const handler = (_event: Electron.IpcRendererEvent, item: number) => callback(item);
     ipcRenderer.on('adv:held', handler);

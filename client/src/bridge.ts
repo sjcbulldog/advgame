@@ -24,6 +24,7 @@ export interface AdvBridge {
   place(position: WorldPosition, item: number, target: WorldPosition): Promise<void>;
   use(position: WorldPosition): Promise<void>;
   hold(item: number): Promise<void>;
+  drop(item: number): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;
   onActors(callback: (actors: ActorData[]) => void): () => void;

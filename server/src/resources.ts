@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
+import { loadQuests, type TownInit } from './quests.js';
 import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
 
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; buildings: BuildingDef[]; worldDir: string
+  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; buildings: BuildingDef[]; quests: TownInit[]; worldDir: string
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -27,7 +28,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
-  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks']]);
+  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
     if (typeof image !== 'string' || path.basename(image) !== image || !/^[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');
@@ -85,6 +86,10 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32) });
   }
   if (objects.length) encodeEntities(objects);
-  return { blocks: textures, entities, objects,
-    buildings: parseBuildings(manifest.buildings, new Map(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]))), worldDir };
+  const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));
+  const buildings = parseBuildings(manifest.buildings, blockIds);
+  const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
+    .map((block: { name: string; id: number }) => [block.name, block.id]));
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks);
+  return { blocks: textures, entities, objects, buildings, quests, worldDir };
 }

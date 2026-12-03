@@ -13,6 +13,8 @@ import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
+import { startWorldAutosave } from './world-autosave.js';
+import { initializeTowns } from './quests.js';
 
 async function main(): Promise<void> {
   try { loadEnvFile(); } catch (error) {
@@ -25,7 +27,7 @@ async function main(): Promise<void> {
   if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
-  const { worldDir, ...textures } = await loadTextures();
+  const { worldDir, quests, ...textures } = await loadTextures();
   setBuildings(textures.buildings);
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
     textures.objects.map(object => object.type));
@@ -37,6 +39,11 @@ async function main(): Promise<void> {
   if (values.seed !== undefined && world.seed !== seed) {
     console.warn(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
+  const towns = initializeTowns(world, quests);
+  if (towns.length) {
+    await world.save(filename);
+    for (const town of towns) console.log(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
+  }
   const database = await openDatabase();
   let service;
   try {
@@ -46,6 +53,7 @@ async function main(): Promise<void> {
     await database.pool.end();
     throw error;
   }
+  const autosave = startWorldAutosave(world, filename);
   console.log(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
   const help = 'Commands: adduser <username>, settime <HH:MM|dawn|noon|dusk|midnight>, status, quit';
   console.log(help);
@@ -100,12 +108,14 @@ async function main(): Promise<void> {
   const stop = async () => {
     if (stopping) return;
     stopping = true;
+    const autosaveStopped = autosave.stop();
     questions.abort();
     terminal.close();
     process.stdin.destroy();
     try {
       await commandTask;
       await service.close();
+      await autosaveStopped;
       await world.save(filename);
       await clock.save();
       console.log(`Saved ${world.size} regions to ${filename}`);

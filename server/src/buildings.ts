@@ -125,9 +125,13 @@ export function nearBuilding(x: number, z: number, seed: number, ground: Ground)
 export function buildingBlock(x: number, y: number, z: number, seed: number, ground: Ground): number | undefined {
   const site = siteAround(x, z, seed, ground, 0);
   if (!site) return undefined;
+  return siteBlock(site, x, y, z);
+}
+
+export function siteBlock(site: Site, x: number, y: number, z: number): number | undefined {
   const { def } = site;
   const lx = x - site.x, lz = z - site.z, dy = y - site.level;
-  if (dy < 0) return undefined;
+  if (lx < 0 || lx >= def.width || lz < 0 || lz >= def.length || dy < 0) return undefined;
   if (dy === 0) return def.floor;
   const edge = lx === 0 || lx === def.width - 1;
   const side = edge || lz === 0 || lz === def.length - 1;

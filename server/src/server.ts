@@ -6,6 +6,7 @@ import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState,
 import type { User } from './database.js';
 import type { WorldStore } from './world.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
+import { dropPosition } from './drop.js';
 
 const REACH = 7;
 const HIT_MEMORY_MS = 5000;
@@ -122,8 +123,7 @@ export async function startServer(options: Options): Promise<{
                 }
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
-                  objects.ensureTool(user.id, 'hammer');
-                  objects.ensureTool(user.id, 'door');
+                  objects.ensureStarterItems(user.id, objectDefs);
                   send(Opcode.ObjectDefs, 1, objectDefBody);
                   let lastWorld = '', lastInventory = '', lastHeld = -1;
                   objectSenders.set(socket, () => {
@@ -169,6 +169,16 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             if (player) options.objects?.setHeld(player.userId, decodeHold(message.body));
             objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Drop) {
+            const item = decodeHold(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            if (!player?.state || !objects?.inventory(player.userId).some(object => object.id === item)) continue;
+            let at: Position | undefined;
+            try {
+              at = dropPosition(player.state, p => options.world.getBlock(p), type => type !== EMPTY && !nonSolid.has(type));
+            } catch { /* Leave the item carried if nearby terrain is unavailable. */ }
+            if (at && objects.drop(player.userId, item, at)) objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.Hit) {
             const hit = decodeHit(message.body);
             const player = players.get(socket);

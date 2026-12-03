@@ -72,16 +72,37 @@ for example `settime 18:30`; new worlds start at 08:00.
 
 SIGINT/Ctrl+C and SIGTERM use the same shutdown path. On Windows, forced process
 termination or the debugger's Stop button may not deliver a graceful signal:
-use `quit` in the integrated terminal to guarantee a save. Server startup fails
+use `quit` in the integrated terminal to guarantee a save. The world is also saved
+every minute while the server is running; failed automatic saves are logged and
+retried at the next interval. Server startup fails
 rather than overwriting a corrupt or unsupported save. The save records the seed,
 generation/format versions, and all generated regions; a temporary file is renamed
 over the old save only after a complete write. Power loss, OS crashes, forced
 termination, and disk-write failure cannot guarantee a final save.
 
+The optional `quests` array in `adv.json` names JSON files relative to the manifest.
+Their `init` arrays run in order at startup. A `town` entry has a `name`, a
+`buildings` array of `{id, name}` entries referring to manifest building IDs, and a
+nonempty `road` (or `roads`) array naming solid blocks. The first road material is
+used for the three-block-wide main road; remaining materials are used for narrower
+connections to the buildings. A town has at most 16 buildings.
+
+Towns are levelled on unexplored region columns away from spawn and existing
+procedural buildings; startup fails if no suitable site or capacity is available.
+Their coordinates are printed after creation and the world is saved before clients
+can connect. Completed initialization is stored in the same world snapshot as the
+town, so restarts do not regenerate it or erase player edits. Entries are identified
+by their quest path and array index: moving a quest file or reordering its `init`
+entries makes them new entries, and can create additional towns.
+
 The client also defaults to port 3847. Override `ADV_PORT` in the environment of
 both processes if needed. No server address is accepted from renderer input.
 The client finds a ground-supported spawn near `(0.5, 0.5)` horizontally on each
 login. Positions refer to player feet, not user profile fields or saved positions.
+
+For testing, each login tops up the player's inventory with one of each configured
+object except doors. Existing items, including doors, are retained; missing objects
+are replenished on later logins, subject to the inventory capacity.
 
 ## User-table contract for the external web application
 
@@ -130,9 +151,12 @@ trusted CA PEM file; verified TLS is mandatory. Set it for local MySQL too when
 protection against local key substitution is required.
 
 The terrain generator deterministically produces grass (type 0), dirt (type 1),
-and stone (type 2) from the seed and region coordinates. Rendering definitions are
+stone (type 2), and sand (type 28) from the seed and region coordinates. Broad
+desert areas have sand surfaces and subsurface layers; sand is mined with a shovel.
+Saved regions are preserved unchanged, so deserts appear in newly generated regions
+and may meet older terrain at region boundaries. Rendering definitions are
 loaded at server startup from `resources\adv.json`, then transferred to the client
-after login. Grass, dirt, and stone must have IDs 0, 1, and 2 respectively.
+after login. Grass, dirt, stone, and sand must have IDs 0, 1, 2, and 28 respectively.
 Each image must be a valid 192x32 PNG in the manifest directory, containing six
 32x32 faces in order: top, bottom, +X, -X, +Z, -Z. Restart the server after
 changing the manifest or images. The `entities` section requires a `player` of

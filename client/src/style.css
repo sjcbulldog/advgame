@@ -82,14 +82,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 #inventory li { cursor: pointer; border-radius: 4px; }
 #inventory li:hover { background: rgba(156, 139, 255, 0.25); }
 #inventory li.held { outline: 1px solid #9c8bff; background: rgba(156, 139, 255, 0.4); }
-#hand { position: absolute; right: 48px; bottom: 32px; width: 96px; height: 96px; pointer-events: none; }
-#hand[hidden] { display: none; }
 #inventory .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 #inventory .tabs button { flex: 1; padding: 4px 8px; background: transparent; color: white; border: 1px solid #9c8bff; border-radius: 4px; cursor: pointer; }
 #inventory .tabs button.active { background: rgba(156, 139, 255, 0.5); }
-#hand.swing canvas { animation: swing 0.35s ease-out; }
-@keyframes swing { 0% { transform: rotate(-15deg); } 40% { transform: rotate(-70deg) translateY(-12px); } 100% { transform: rotate(-15deg); } }
-#hand canvas { width: 100%; height: 100%; image-rendering: pixelated; transform: rotate(-15deg); filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.6)); }
 footer { padding-top: 16px; }
 .dot { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #9c8bff; }
 

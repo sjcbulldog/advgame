@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
 
 test('house generation picks between the configured house types', () => {
@@ -118,6 +118,40 @@ test('generation is deterministic, seeded and handles negative coordinates', () 
   assert.ok(generateRegion({ x: 0, y: 10, z: 0 }, 42).blocks.every(t => t === EMPTY));
   assert.ok(generateRegion({ x: 0, y: -10, z: 0 }, 42).blocks.every(t => t === 2));
   assert.equal(a.getRegion(p), a.getRegion(p));
+});
+
+test('deserts form broad deterministic sand surfaces with sand beneath and no trees', () => {
+  for (const [seed, rx, rz] of [[42, -3, 3], [12345, 2, 5]]) {
+    const world = new WorldStore(seed);
+    const region = world.getRegion({ x: rx, y: 0, z: rz });
+    assert.deepEqual(region, generateRegion({ x: rx, y: 0, z: rz }, seed));
+    let columns = 0;
+    for (let x = rx * 16; x < (rx + 1) * 16; x++) for (let z = rz * 16; z < (rz + 1) * 16; z++) {
+      const top = terrainHeight(x, z, seed);
+      if (world.getBlock({ x, y: top, z }) !== SAND) continue;
+      columns++;
+      for (let depth = 1; depth <= 3; depth++) assert.equal(world.getBlock({ x, y: top - depth, z }), SAND);
+      assert.equal(world.getBlock({ x, y: top - 4, z }), 2);
+      assert.equal(isTrunk(x, z, seed), false);
+      assert.notEqual(bushBlocks(x, z, seed).get(top + 1), BUSH_STEM);
+    }
+    assert.ok(columns > 100, 'a desert should cover a broad contiguous area');
+    assert.equal(world.getBlock({ x: 0, y: terrainHeight(0, 0, seed), z: 0 }), 0, 'spawn remains grass');
+  }
+  assert.notDeepEqual(generateRegion({ x: -3, y: 0, z: 3 }, 42), generateRegion({ x: -3, y: 0, z: 3 }, 12345));
+});
+
+test('saved regions retain their blocks while unexplored regions generate sand', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-desert-save-'));
+  const filename = path.join(directory, 'world.gz');
+  t.after(async () => { await unlink(filename).catch(() => {}); await rmdir(directory); });
+  const world = new WorldStore(42);
+  const saved = world.getRegion({ x: -3, y: 0, z: 3 });
+  saved.blocks.fill(1);
+  await world.save(filename);
+  const restored = await WorldStore.load(filename, 99);
+  assert.deepEqual(restored.getRegion({ x: -3, y: 0, z: 3 }).blocks, saved.blocks);
+  assert.ok(restored.getRegion({ x: -2, y: 0, z: 3 }).blocks.some(type => type === SAND));
 });
 
 test('saves and restores all generated regions; corrupt files are not overwritten', async t => {

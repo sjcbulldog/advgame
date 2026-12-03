@@ -11,7 +11,7 @@ export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
-export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10;
+export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10, SAND = 28;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
 
@@ -56,6 +56,13 @@ function baseHeight(x: number, z: number, seed: number): number {
   return Math.floor(land + (-LAKE_DEPTH - land) * lake);
 }
 
+// Broad, seed-dependent arid zones avoid the starting area and do not alter terrain height.
+function desertZone(x: number, z: number, seed: number): boolean {
+  const field = (Math.sin((x + seed % 1543) / 72) + Math.cos((z - seed % 1549) / 68) +
+    Math.sin((x + z + seed % 617) / 93)) / 3;
+  return awayFromSpawn(x, z, 32, 64) * field > 0.35;
+}
+
 // Forests and open fields are broad zones; elsewhere trees are scattered.
 function treeSpacing(x: number, z: number, seed: number): number {
   const zone = (Math.sin((x + seed % 389) / 33) + Math.cos((z - seed % 439) / 29) + Math.sin((x + z) / 53)) / 3;
@@ -78,7 +85,7 @@ function treeHeight(x: number, z: number, seed: number): number | undefined {
   if (spacing === 0) return undefined;
   // No trees in lakes, at their edge, or on high mountain slopes.
   const ground = terrainHeight(x, z, seed);
-  if (ground <= WATER_LEVEL || ground > MAX_TREE_GROUND) return undefined;
+  if (ground <= WATER_LEVEL || ground > MAX_TREE_GROUND || desertZone(x, z, seed)) return undefined;
   const value = treeHash(x, z, seed);
   return value % spacing === 0 ? 4 + (value >>> 8) % 3 : undefined;
 }
@@ -125,6 +132,7 @@ const BUSH_MAX_GROUND = 22;
 
 function bushBase(x: number, z: number, seed: number): number | undefined {
   if (nearBuilding(x, z, seed, baseHeight)) return undefined;
+  if (desertZone(x, z, seed)) return undefined;
   const ground = terrainHeight(x, z, seed);
   if (ground <= MAX_TREE_GROUND || ground > BUSH_MAX_GROUND) return undefined;
   return treeHash(x, z, seed ^ 0x5bd1e995) % BUSH_SPACING === 0 ? ground + 1 : undefined;
@@ -155,6 +163,7 @@ export function generateRegion(p: Position, seed: number): Region {
     for (let x = 0; x < REGION_SIZE; x++) {
       const wx = p.x * REGION_SIZE + x, wz = p.z * REGION_SIZE + z;
       const top = terrainHeight(wx, wz, seed);
+      const desert = top > WATER_LEVEL && top <= MAX_TREE_GROUND && desertZone(wx, wz, seed);
       const trees = treeBlocks(wx, wz, seed);
       const bushes = bushBlocks(wx, wz, seed);
       for (let y = 0; y < REGION_SIZE; y++) {
@@ -162,8 +171,8 @@ export function generateRegion(p: Position, seed: number): Region {
         const index = x + REGION_SIZE * (y + REGION_SIZE * z);
         if (altitude <= top) {
           // Lake beds are dirt and high peaks are bare stone rather than grass.
-          if (altitude === top) blocks[index] = buildingBlock(wx, altitude, wz, seed, baseHeight) ?? (top < WATER_LEVEL ? DIRT : top > SNOWLESS_PEAK ? STONE : GRASS);
-          else blocks[index] = altitude > top - 4 && top <= SNOWLESS_PEAK ? DIRT : STONE;
+          if (altitude === top) blocks[index] = buildingBlock(wx, altitude, wz, seed, baseHeight) ?? (desert ? SAND : top < WATER_LEVEL ? DIRT : top > SNOWLESS_PEAK ? STONE : GRASS);
+          else blocks[index] = altitude > top - 4 && top <= SNOWLESS_PEAK ? (desert ? SAND : DIRT) : STONE;
         } else if (altitude <= WATER_LEVEL) {
           blocks[index] = WATER;
         } else {
@@ -179,12 +188,30 @@ export function generateRegion(p: Position, seed: number): Region {
 
 export class WorldStore {
   private readonly regions = new Map<string, Region>();
+  private readonly completedQuestInits = new Set<string>();
 
   constructor(readonly seed: number) {
     if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) throw new Error('Invalid world seed');
   }
 
   get size(): number { return this.regions.size; }
+
+  hasQuestInit(key: string): boolean { return this.completedQuestInits.has(key); }
+  completeQuestInit(key: string): void {
+    if (!key || key.length > 1024 || (!this.completedQuestInits.has(key) && this.completedQuestInits.size >= 1024)) {
+      throw new Error('World quest initialization limit reached');
+    }
+    this.completedQuestInits.add(key);
+  }
+
+  hasGeneratedColumns(minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+    const minRX = Math.floor(minX / REGION_SIZE), maxRX = Math.floor(maxX / REGION_SIZE);
+    const minRZ = Math.floor(minZ / REGION_SIZE), maxRZ = Math.floor(maxZ / REGION_SIZE);
+    for (const region of this.regions.values()) {
+      if (region.x >= minRX && region.x <= maxRX && region.z >= minRZ && region.z <= maxRZ) return true;
+    }
+    return false;
+  }
 
   getRegion(p: Position): Region {
     validatePosition(p);
@@ -218,6 +245,7 @@ export class WorldStore {
   async save(filename: string): Promise<void> {
     const snapshot = gzipSync(JSON.stringify({
       version: 1, generator: 1, seed: this.seed,
+      questInits: [...this.completedQuestInits],
       regions: [...this.regions.values()].map(r => encodeRegion(r).toString('base64'))
     }));
     await mkdir(path.dirname(filename), { recursive: true });
@@ -243,6 +271,12 @@ export class WorldStore {
     if (!parsed || parsed.version !== 1 || parsed.generator !== 1 ||
         !Array.isArray(parsed.regions) || parsed.regions.length > MAX_REGIONS) throw new Error('Unsupported world file');
     const world = new WorldStore(parsed.seed);
+    if (parsed.questInits !== undefined) {
+      if (!Array.isArray(parsed.questInits) || parsed.questInits.length > 1024 ||
+          parsed.questInits.some((key: unknown) => typeof key !== 'string' || key.length < 1 || key.length > 1024) ||
+          new Set(parsed.questInits).size !== parsed.questInits.length) throw new Error('Invalid saved quest initialization');
+      for (const key of parsed.questInits) world.completedQuestInits.add(key);
+    }
     for (const encoded of parsed.regions) {
       if (typeof encoded !== 'string' || encoded.length > 12000 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(encoded)) {
         throw new Error('Invalid saved region');

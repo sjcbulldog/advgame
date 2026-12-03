@@ -2,13 +2,13 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
   type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG, WINDOW } from './world.js';
+import { GRASS, DIRT, STONE, LOG, WINDOW, SAND } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
 export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'],
+export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'],
   ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer'])]);
 
 const FILE = 'objects.json';
@@ -73,21 +73,35 @@ export class ObjectStore {
     this.change();
   }
 
-  // Gives the user one tool of the given type if they carry none; returns whether one was added.
-  ensureTool(userId: string, type: string): boolean {
-    const index = this.types.indexOf(type);
-    if (index < 0) return false;
-    let carried = 0;
-    for (const object of this.objects.values()) {
-      if (object.userId !== userId) continue;
-      if (object.block === undefined && this.names.indexOf(object.name) === index) return false;
-      carried++;
-    }
-    if (carried >= MAX_INVENTORY) return false;
-    this.objects.set(this.nextId, { id: this.nextId, name: this.names[index], userId });
-    this.nextId++;
+  drop(userId: string, itemId: number, at: Position): boolean {
+    const object = this.objects.get(itemId);
+    if (object?.userId !== userId) return false;
+    delete object.userId;
+    object.x = at.x; object.y = at.y; object.z = at.z;
+    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.attracted.delete(itemId);
     this.change();
     return true;
+  }
+
+  // Temporary test inventory: top up missing configured objects without granting doors.
+  ensureStarterItems(userId: string, definitions: { name: string; type: string }[]): void {
+    let carried = 0;
+    const existing = new Set<string>();
+    for (const object of this.objects.values()) {
+      if (object.userId !== userId) continue;
+      carried++;
+      if (object.block === undefined) existing.add(object.name);
+    }
+    for (const { name, type } of definitions) {
+      if (carried >= MAX_INVENTORY) break;
+      if (type === 'door' || !this.names.includes(name) || existing.has(name)) continue;
+      this.objects.set(this.nextId, { id: this.nextId, name, userId });
+      this.nextId++;
+      carried++;
+      existing.add(name);
+      this.change();
+    }
   }
 
   // The tool type of an inventory item, if the user carries it and it is a tool.
