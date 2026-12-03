@@ -12,6 +12,32 @@ function controller(height, maxY = 16) {
   return player;
 }
 
+test('walking through water halves horizontal speed and restores it on dry ground', () => {
+  const makePlayer = water => {
+    const position = { x: 0.5, y: 1, z: 0.5 };
+    const player = new GroundedPlayer(position, (x, y, z) => y <= 0 ? 0 : y === 1 && water(x, z) ? 5 : EMPTY, type => type !== 5);
+    assert.equal(player.spawn(-1, 4), true);
+    return player;
+  };
+  const dry = makePlayer(() => false);
+  const wet = makePlayer(() => true);
+  dry.update(2, 1, 1);
+  wet.update(2, 1, 1);
+  assert.ok(Math.abs(dry.position.x - 2.5) < 1e-6);
+  assert.ok(Math.abs(wet.position.x - 1.5) < 1e-6);
+  assert.ok(Math.abs(wet.position.z - 1) < 1e-6);
+  const entering = makePlayer(x => x >= 1);
+  entering.update(2, 0, 1);
+  assert.ok(Math.abs(entering.position.x - 1.75) < 0.06);
+  const leaving = makePlayer(x => x < 1);
+  leaving.update(2, 0, 1);
+  assert.ok(Math.abs(leaving.position.x - 2) < 0.06);
+  const flying = makePlayer(() => true);
+  flying.toggleFlying();
+  flying.update(2, 0, 1);
+  assert.ok(Math.abs(flying.position.x - 2.5) < 1e-6);
+});
+
 test('flying holds altitude, rises on request, and toggling off lets the player fall to the ground', () => {
   const player = controller(() => 0);
   const ground = player.position.y;

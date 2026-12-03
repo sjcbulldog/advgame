@@ -4,14 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
-import { loadQuests, type TownInit } from './quests.js';
+import { loadQuests, type TownInit, type QuestDefinition } from './quests.js';
 import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
 
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; buildings: BuildingDef[]; quests: TownInit[]; worldDir: string
+  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; buildings: BuildingDef[]; quests: TownInit[]; questDefinitions: QuestDefinition[]; worldDir: string
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -90,6 +90,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
     .map((block: { name: string; id: number }) => [block.name, block.id]));
-  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name));
-  return { blocks: textures, entities, objects, buildings, quests, worldDir };
+  const questDefinitions: QuestDefinition[] = [];
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions);
+  return { blocks: textures, entities, objects, buildings, quests, questDefinitions, worldDir };
 }

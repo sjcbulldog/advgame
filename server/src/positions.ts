@@ -30,6 +30,8 @@ export class PlayerPositions {
     return this.states.get(userId) ?? null;
   }
 
+  get(userId: string): PlayerState | undefined { return this.states.get(userId); }
+
   save(userId: string, state: PlayerState): Promise<void> {
     this.states.set(userId, { ...state, walking: false });
     const snapshot = JSON.stringify(Object.fromEntries(this.states));

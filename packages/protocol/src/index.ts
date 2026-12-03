@@ -6,8 +6,8 @@ export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats }
+export const VERSION = 8;
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -58,7 +58,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Stats);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Bears);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -70,6 +70,86 @@ export class Decoder {
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+export interface QuestStatus {
+  id: number; name: string; active: boolean; completed: boolean; step: string; progress: number;
+  target?: { x: number; z: number };
+  recentSteps?: string[];
+}
+export function encodeQuests(quests: QuestStatus[]): Buffer {
+  requireValid(Array.isArray(quests) && quests.length <= 64 && quests.filter(q => q.active).length <= 1 &&
+    new Set(quests.map(q => q.id)).size === quests.length);
+  const entries = quests.map(q => {
+    requireValid(Number.isInteger(q.id) && q.id >= 0 && q.id < 64 && typeof q.name === 'string' &&
+      q.name.length > 0 && Array.from(q.name).length <= 128 && typeof q.step === 'string' &&
+      Array.from(q.step).length <= 256 && typeof q.active === 'boolean' && typeof q.completed === 'boolean' &&
+      !(q.active && q.completed) && Number.isInteger(q.progress) && q.progress >= 0 && q.progress <= 256 &&
+      (q.target === undefined || (q.active && [q.target.x, q.target.z].every(v => Number.isFinite(v) && Math.abs(v) <= 0x7fffffff))) &&
+      (q.recentSteps === undefined || (Array.isArray(q.recentSteps) && q.recentSteps.length <= q.progress &&
+        q.recentSteps.every(text => typeof text === 'string' && Array.from(text).length > 0 && Array.from(text).length <= 256))));
+    const name = Buffer.from(q.name), step = Buffer.from(q.step);
+    const header = Buffer.alloc(10);
+    header.writeUInt8(q.id, 0); header.writeUInt8(Number(q.active) | (Number(q.completed) << 1) | (q.target ? 4 : 0), 1);
+    header.writeUInt16BE(name.length, 2); header.writeUInt16BE(step.length, 4);
+    header.writeUInt16BE(q.progress, 6);
+    header.writeUInt16BE(q.recentSteps?.length ?? 0, 8);
+    const target = q.target ? Buffer.alloc(16) : Buffer.alloc(0);
+    if (q.target) { target.writeDoubleBE(q.target.x, 0); target.writeDoubleBE(q.target.z, 8); }
+    const recent = (q.recentSteps ?? []).map(text => {
+      const bytes = Buffer.from(text), length = Buffer.alloc(2);
+      length.writeUInt16BE(bytes.length);
+      return Buffer.concat([length, bytes]);
+    });
+    return Buffer.concat([header, name, step, target, ...recent]);
+  });
+  return Buffer.concat([Buffer.from([quests.length]), ...entries]);
+}
+
+export function decodeQuests(body: Buffer): QuestStatus[] {
+  requireValid(body.length >= 1 && body[0] <= 64);
+  let offset = 1;
+  const quests: QuestStatus[] = [];
+  for (let i = 0; i < body[0]; i++) {
+    requireValid(offset + 10 <= body.length);
+    const id = body[offset], flags = body[offset + 1], a = body.readUInt16BE(offset + 2), b = body.readUInt16BE(offset + 4);
+    const progress = body.readUInt16BE(offset + 6), hasTarget = (flags & 4) !== 0;
+    const recentCount = body.readUInt16BE(offset + 8);
+    requireValid(id < 64 && [0, 1, 2, 5].includes(flags) && progress <= 256 &&
+      recentCount <= progress && a > 0 && a <= 512 && b <= 1024 && offset + 10 + a + b + (hasTarget ? 16 : 0) <= body.length);
+    const name = utf8.decode(body.subarray(offset + 10, offset + 10 + a));
+    const step = utf8.decode(body.subarray(offset + 10 + a, offset + 10 + a + b));
+    requireValid(Array.from(name).length <= 128 && Array.from(step).length <= 256);
+    offset += 10 + a + b;
+    let target: QuestStatus['target'];
+    if (hasTarget) {
+      target = { x: body.readDoubleBE(offset), z: body.readDoubleBE(offset + 8) };
+      requireValid([target.x, target.z].every(v => Number.isFinite(v) && Math.abs(v) <= 0x7fffffff));
+      offset += 16;
+    }
+    const recentSteps: string[] = [];
+    for (let j = 0; j < recentCount; j++) {
+      requireValid(offset + 2 <= body.length);
+      const length = body.readUInt16BE(offset); offset += 2;
+      requireValid(length > 0 && length <= 1024 && offset + length <= body.length);
+      const text = utf8.decode(body.subarray(offset, offset + length)); offset += length;
+      requireValid(Array.from(text).length <= 256);
+      recentSteps.push(text);
+    }
+    quests.push({ id, name, active: (flags & 1) !== 0, completed: (flags & 2) !== 0, step, progress,
+      ...(target ? { target } : {}), ...(recentSteps.length ? { recentSteps } : {}) });
+  }
+  requireValid(offset === body.length && quests.filter(q => q.active).length <= 1 && new Set(quests.map(q => q.id)).size === quests.length);
+  return quests;
+}
+
+export function encodeSelectQuest(id: number): Buffer {
+  requireValid(Number.isInteger(id) && id >= 0 && id < 64);
+  return Buffer.from([id]);
+}
+export function decodeSelectQuest(body: Buffer): number {
+  requireValid(body.length === 1 && body[0] < 64);
+  return body[0];
+}
 
 export function encodeLogin(login: string, password: string): Buffer {
   requireValid(typeof login === 'string' && typeof password === 'string');
@@ -659,6 +739,65 @@ export function decodeObjectLabels(body: Buffer): ObjectLabel[] {
 }
 
 // An NPC's reply to being spoken to; `offer` means it is offering the player an item the player may accept.
+export const MAX_NPC_ITEMS = 64;
+export interface NpcItem { id: number; def: number; cost: number; name: string }
+export interface NpcInventory { npc: number; items: NpcItem[] }
+
+export function encodeNpcInventory(inventory: NpcInventory): Buffer {
+  requireValid(Number.isInteger(inventory.npc) && inventory.npc > 0 && inventory.npc <= 0xffffffff &&
+    Array.isArray(inventory.items) && inventory.items.length <= MAX_NPC_ITEMS);
+  const chunks = inventory.items.map(item => {
+    requireValid(Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffff &&
+      isValidDef(item.def) &&
+      Number.isInteger(item.cost) && item.cost >= 0 && item.cost <= 0xffffffff && validObjectLabel(item.name));
+    const name = Buffer.from(item.name);
+    const body = Buffer.alloc(10 + name.length);
+    body.writeUInt16BE(item.id, 0); body.writeUInt16BE(item.def, 2); body.writeUInt32BE(item.cost, 4);
+    body.writeUInt16BE(name.length, 8); name.copy(body, 10);
+    return body;
+  });
+  requireValid(new Set(inventory.items.map(item => item.id)).size === inventory.items.length);
+  const header = Buffer.alloc(5);
+  header.writeUInt32BE(inventory.npc); header.writeUInt8(chunks.length, 4);
+  return Buffer.concat([header, ...chunks]);
+}
+
+export function decodeNpcInventory(body: Buffer): NpcInventory {
+  requireValid(body.length >= 5 && body.readUInt32BE() > 0 && body[4] <= MAX_NPC_ITEMS);
+  const npc = body.readUInt32BE(), items: NpcItem[] = [];
+  let offset = 5;
+  for (let i = 0; i < body[4]; i++) {
+    requireValid(offset + 10 <= body.length);
+    const id = body.readUInt16BE(offset), def = body.readUInt16BE(offset + 2), cost = body.readUInt32BE(offset + 4);
+    const length = body.readUInt16BE(offset + 8);
+    requireValid(offset + 10 + length <= body.length);
+    const name = utf8.decode(body.subarray(offset + 10, offset + 10 + length));
+    requireValid(id > 0 && isValidDef(def) && validObjectLabel(name));
+    items.push({ id, def, cost, name }); offset += 10 + length;
+  }
+  requireValid(offset === body.length && new Set(items.map(item => item.id)).size === items.length);
+  return { npc, items };
+}
+
+export function encodeNpcPurchase(npc: number, item: number): Buffer {
+  requireValid(Number.isInteger(npc) && npc > 0 && npc <= 0xffffffff && Number.isInteger(item) && item > 0 && item <= 0xffff);
+  const body = Buffer.alloc(6); body.writeUInt32BE(npc); body.writeUInt16BE(item, 4); return body;
+}
+
+export function decodeNpcPurchase(body: Buffer): { npc: number; item: number } {
+  requireValid(body.length === 6 && body.readUInt32BE() > 0 && body.readUInt16BE(4) > 0);
+  return { npc: body.readUInt32BE(), item: body.readUInt16BE(4) };
+}
+
+export function encodeNpcGive(npc: number, item: number): Buffer {
+  requireValid(Number.isInteger(npc) && npc > 0 && npc <= 0xffffffff && Number.isInteger(item) && item > 0 && item <= 0xffffffff);
+  const body = Buffer.alloc(8); body.writeUInt32BE(npc); body.writeUInt32BE(item, 4); return body;
+}
+export function decodeNpcGive(body: Buffer): { npc: number; item: number } {
+  requireValid(body.length === 8 && body.readUInt32BE() > 0 && body.readUInt32BE(4) > 0);
+  return { npc: body.readUInt32BE(), item: body.readUInt32BE(4) };
+}
+
 export const MAX_NPC_SPEECH = 512;
 export function encodeNpcSay(say: { npc: number; offer: boolean; text: string }): Buffer {
   requireValid(Number.isInteger(say.npc) && say.npc > 0 && say.npc <= 0xffffffff && say.text.length > 0 && Array.from(say.text).length <= MAX_NPC_SPEECH);

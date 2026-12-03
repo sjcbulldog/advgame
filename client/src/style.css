@@ -23,7 +23,7 @@ main {
   background: radial-gradient(ellipse at 50% 52%, #202b49 0%, #10182b 43%, #0b1020 78%);
 }
 
-header { position: absolute; top: 12px; left: 12px; z-index: 2; }
+
 
 .eyebrow, footer {
   color: #8190ac;
@@ -81,7 +81,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 #inventory .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 #inventory .tabs button { flex: 1; padding: 4px 8px; background: transparent; color: white; border: 1px solid #9c8bff; border-radius: 4px; cursor: pointer; }
 #inventory .tabs button.active { background: rgba(156, 139, 255, 0.5); }
-footer { padding: 8px 12px; }
+footer { display: flex; align-items: center; min-height: 34px; padding: 4px 12px; }
+#disconnect { margin-left: auto; padding: 4px 10px; font-size: 11px; letter-spacing: normal; }
 .dot { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #9c8bff; }
 
 @media (max-width: 600px) {
@@ -94,18 +95,44 @@ footer { padding: 8px 12px; }
 #sign-form label { display: grid; gap: 4px; font-size: 13px; }
 #sign-form textarea { resize: vertical; font: inherit; }
 #sign-form .buttons { display: flex; gap: 8px; }
-#npc-dialog { position: absolute; bottom: 8%; left: 50%; transform: translateX(-50%); width: 420px; padding: 14px 16px; background: rgba(16, 24, 43, 0.95); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
+#npc-dialog { position: absolute; top: 16px; right: 16px; min-width: 200px; max-width: 320px; max-height: calc(100% - 32px); overflow-y: auto; padding: 12px 16px; background: rgba(16, 24, 43, 0.95); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
 #npc-dialog[hidden] { display: none; }
 #npc-dialog p { margin: 0 0 10px; }
-#npc-dialog .buttons { display: flex; gap: 8px; }
+#npc-items { list-style: none; margin: 0 0 8px; padding: 0; }
+#npc-items button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px; }
+#npc-items canvas { width: 32px; height: 32px; image-rendering: pixelated; }
+#npc-items button:disabled { color: #999; opacity: 0.5; }
+#npc-dialog .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+#npc-dialog .tabs button { flex: 1; padding: 4px 8px; border-color: #9c8bff; }
+#npc-dialog .tabs button.active { background: rgba(156, 139, 255, 0.5); }
+#npc-give-items { list-style: none; margin: 0 0 8px; padding: 0; }
+#npc-give-items button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px; }
+#npc-give-items canvas { width: 32px; height: 32px; image-rendering: pixelated; }
 #sign-error { margin: 0; min-height: 1.2em; color: #ff9a9a; font-size: 13px; }
 
 #scene:not(.online) { background: #0b1020 url('background.png') center / cover no-repeat; }
 #scene:not(.online) canvas { visibility: hidden; }
 #stats { position: absolute; right: 10px; bottom: 8px; z-index: 2; color: #f5d76e; font-size: 12px; text-shadow: 0 0 3px black; pointer-events: none; }
+#quest-hud { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 48%; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+#quest-step { text-align: center; color: #f3f5ff; font-size: 17px; font-weight: 600; text-shadow: 0 0 3px black; }
+#quest-direction { display: flex; align-items: center; gap: 7px; color: #f5d76e; font-size: 14px; text-shadow: 0 0 4px black; }
+#quest-arrow { display: inline-block; width: 24px; height: 28px; }
+#quest-arrow svg { display: block; width: 100%; height: 100%; fill: #f5d76e; stroke: #10182b; stroke-width: 1.5; stroke-linejoin: round; }
+#quest-celebration { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); z-index: 3; padding: 14px 28px; border: 1px solid #f5d76e; border-radius: 8px; background: rgba(16, 24, 43, 0.9); color: #f5d76e; font-size: 22px; font-weight: bold; text-align: center; text-shadow: 0 0 8px #dca928; box-shadow: 0 0 24px rgba(245, 215, 110, 0.5); pointer-events: none; }
+#quest-celebration-steps { margin-top: 6px; color: #f3f5ff; font-size: 16px; font-weight: normal; white-space: pre-wrap; overflow-wrap: anywhere; }
+#quest-celebration { max-width: 80%; max-height: 60%; overflow-y: auto; }
+#quest-celebration.celebrating { animation: quest-celebrate 0.5s ease-out; }
+@keyframes quest-celebrate { from { opacity: 0; transform: translateX(-50%) scale(0.7); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { #quest-celebration.celebrating { animation: none; } }
+#quests { position: absolute; top: 16px; right: 16px; min-width: 200px; max-width: 320px; max-height: calc(100% - 32px); overflow-y: auto; padding: 12px 16px; background: rgba(16, 24, 43, 0.88); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
+#quests h2 { margin: 0 0 8px; font-size: 16px; }
+#quests ul { list-style: none; padding: 0; margin: 0 0 8px; }
+#quests li button { width: 100%; text-align: left; padding: 5px 8px; }
+#quests li button.active { outline: 1px solid #9c8bff; }
+#quests p { margin: 0; font-size: 13px; opacity: 0.7; }
 #stats[hidden], #death[hidden] { display: none; }
 #death { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(80, 0, 0, 0.7); color: #fff; text-shadow: 0 0 6px black; }
-#character { position: absolute; top: 16px; left: 16px; min-width: 200px; padding: 12px 16px; background: rgba(16, 24, 43, 0.88); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
+#character { position: absolute; top: 16px; right: 16px; min-width: 200px; padding: 12px 16px; background: rgba(16, 24, 43, 0.88); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
 #character[hidden] { display: none; }
 #character h2 { margin: 0 0 8px; font-size: 16px; }
 #character dl { display: grid; grid-template-columns: auto auto; gap: 2px 16px; margin: 0 0 8px; }

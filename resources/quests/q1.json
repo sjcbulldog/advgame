@@ -1,4 +1,5 @@
 {
+    "Name" : "Transport Sword Quest",
     "init" : [
         {
             "type" : "town",
@@ -16,7 +17,8 @@
                     "contains" : {
                         "object" : 0,
                         "name" : "Sir Lancelot Sword",
-                        "qindex" : 1
+                        "qindex" : 1,
+                        "cost" : 5
                     }
                 },
                 {
@@ -25,11 +27,7 @@
                 },
                 {
                     "id" : 1,
-                    "name" : "Bill's House",
-                    "contains" : {
-                        "object" : 0,
-                        "name" : "Sir Roddick Sword"
-                    }                    
+                    "name" : "Bill's House"
                 },
                 {
                     "id" : 1,
@@ -40,14 +38,63 @@
                     "name" : "Bill's House" 
                 }                
             ]
-        }
+        },
+        {
+            "type" : "town",
+            "name" : "Herbsville",
+            "qindex" : 3,
+            "road" : ["stone", "dirt"],
+            "buildings" : [
+                {
+                    "id" : 1,
+                    "name" : "John's House"
+                },
+                {
+                    "id" : 2,
+                    "name" : "Weapons Shop"
+                },
+                {
+                    "id" : 2,
+                    "name" : "Blacksmith",
+                    "qindex" : 4
+                },
+                {
+                    "id" : 1,
+                    "name" : "Bill's House"
+                },
+                {
+                    "id" : 1,
+                    "name" : "Tom's House" 
+                },
+                {
+                    "id" : 1,
+                    "name" : "Bill's House" 
+                }                
+            ]
+        }        
     ],
     "steps" : [
         {
-            "find-town" : 0
+            "type" : "find-town",
+            "town" : 0,
+            
+            "text" : "Find the town XeroVille"
         },
         {
-            "get-object" : 1
+            "type" : "get-object",
+            "object" : 1,
+            "text" : "Get the Sir Lancelot Sword from the Weapons Shop"
+        },
+        {
+            "type" : "find-town",
+            "town" : 3,
+            "text" : "Find the town Herbsville"
+        },        
+        {
+            "type" : "give-object",
+            "building" : 4,
+            "object" : 1,
+            "text" : "Give the Sir Lancelot Sword to the Blacksmith"
         }
     ]
 }

@@ -6,8 +6,9 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EMPTY } from '@adv/protocol';
 import { loadTextures } from '../dist/resources.js';
-import { initializeTowns, loadQuests } from '../dist/quests.js';
+import { initializeTowns, loadQuests, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
 import { setBuildings, WorldStore } from '../dist/world.js';
+import { ObjectStore } from '../dist/objects.js';
 
 test('real quest creates every building and connected roads on a common level, once', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-world-'));
@@ -122,6 +123,30 @@ test('a building that contains an object gives it to its NPC, or floats it when 
   await assert.rejects(() => loadQuests(directory, ['a.json'], [shop, hut], blocks, ['Sword']), /Unknown object .* contained in building "Hut" in town "T"/);
 });
 
+test('priced NPC stock accepts multiple items and restores unambiguous prices in old saves', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-prices-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const def = { id: 2, type: 'house', name: 'Shop', width: 7, length: 7, height: 3, sides: 6, floor: 6, roof: 6, npc: 'shopkeeper' };
+  const write = contains => writeFile(path.join(directory, 'shop.json'), JSON.stringify({ init: [{ type: 'town', name: 'T',
+    road: ['stone'], buildings: [{ id: 2, contains }] }] }));
+  await write([{ object: 0, name: 'Gift' }, { object: 0, name: 'Sword', cost: 5 }]);
+  const quests = await loadQuests(directory, ['shop.json'], [def], new Map([['stone', 2]]), ['Sword']);
+  const world = new WorldStore(42);
+  setBuildings([]);
+  initializeTowns(world, quests);
+  assert.deepEqual(world.npcHomes[0].stock.map(item => [item.id, item.cost ?? 0]), [[1, 0], [2, 5]]);
+  const old = new WorldStore(42);
+  old.addNpcHome({ entity: 'shopkeeper', y: 1, minX: 0, maxX: 2, minZ: 0, maxZ: 2, spawnX: 1, spawnZ: 1,
+    gives: { object: 0, label: 'Sword' } });
+  assert.equal(restoreNpcPrices(old, quests), true);
+  assert.equal(old.npcHomes[0].gives.cost, 5);
+  assert.equal(restoreNpcPrices(old, quests), false);
+  await write({ object: 0, cost: -1 });
+  await assert.rejects(() => loadQuests(directory, ['shop.json'], [def], new Map([['stone', 2]]), ['Sword']), /cost/);
+  await write([null]);
+  await assert.rejects(() => loadQuests(directory, ['shop.json'], [def], new Map([['stone', 2]]), ['Sword']), /contains/);
+});
+
 test('towns with more than 8 buildings are laid out as a square grid', () => {
   const def = { id: 1, type: 'house', name: 'House', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
   const town = count => ({ key: `grid${count}`, name: 'Grid', roads: [2, 1],
@@ -147,4 +172,73 @@ test('legacy saves without quest metadata remain readable', async t => {
   const filename = path.join(directory, 'world.gz');
   await writeFile(filename, gzipSync(JSON.stringify({ version: 1, generator: 1, seed: 42, regions: [] })));
   assert.equal((await WorldStore.load(filename, 0)).size, 0);
+});
+
+test('quest steps resolve qindices and reject unknown or duplicate targets', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-steps-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const def = { id: 2, type: 'house', name: 'Shop', width: 7, length: 7, height: 3, sides: 6, floor: 6, roof: 6, npc: 'shopkeeper' };
+  const entry = { type: 'town', name: 'Town', qindex: 0, road: ['stone'], buildings: [
+    { id: 2, qindex: 2, contains: { object: 0, name: 'Special sword', qindex: 1 } }
+  ] };
+  const write = (init, steps) => writeFile(path.join(directory, 'a.json'), JSON.stringify({ Name: 'Quest', init, steps }));
+  const load = async () => {
+    const definitions = [];
+    const towns = await loadQuests(directory, ['a.json'], [def], new Map([['stone', 2]]), ['Sword'], definitions);
+    return { towns, definitions };
+  };
+  await write([entry], [{ type: 'find-town', town: 0, text: 'Find it' }, { type: 'get-object', object: 1, text: 'Take it' },
+    { type: 'give-object', building: 2, object: 1 }]);
+  const { towns, definitions } = await load();
+  assert.equal(definitions[0].name, 'Quest');
+  assert.equal(definitions[0].steps[0].target, towns[0].key);
+  assert.equal(definitions[0].steps[1].target, towns[0].buildings[0].contains.questRef);
+  assert.equal(definitions[0].steps[2].target, towns[0].buildings[0].questRef);
+  assert.equal(definitions[0].steps[2].object, towns[0].buildings[0].contains.questRef);
+  await write([entry], [{ type: 'get-object', object: 0 }]);
+  await assert.rejects(load, /Unknown get-object target/);
+  await write([entry], [{ type: 'give-object', building: 2, object: 0 }]);
+  await assert.rejects(load, /Unknown give-object object/);
+  await write([entry], [{ type: 'give-object', building: 0, object: 1 }]);
+  await assert.rejects(load, /Unknown give-object target/);
+  await write([entry], [{ type: 'find-town', qindex: 0 }]);
+  await assert.rejects(load, /Quest steps must use/);
+  const noNpc = { ...def, npc: undefined };
+  await write([entry], [{ type: 'give-object', building: 2, object: 1 }]);
+  await assert.rejects(() => loadQuests(directory, ['a.json'], [noNpc], new Map([['stone', 2]]), ['Sword']), /has no NPC/);
+  await write([{ ...entry, qindex: 1 }], []);
+  await assert.rejects(load, /Duplicate qindex/);
+  await write([entry], [{ type: 'unknown', qindex: 1 }]);
+  await assert.rejects(load, /Unknown quest step type/);
+});
+
+test('older towns and named NPC quest items migrate without regenerating the world', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-migrate-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const def = { id: 2, type: 'house', name: 'Shop', width: 7, length: 7, height: 3, sides: 6, floor: 6, roof: 6, npc: 'shopkeeper' };
+  await writeFile(path.join(directory, 'a.json'), JSON.stringify({ Name: 'Quest', init: [{
+    type: 'town', name: 'Town', qindex: 0, road: ['stone'], buildings: [
+      { id: 2, name: 'Shop', contains: { object: 0, name: 'Quest sword', qindex: 1 } }, { id: 2, name: 'Other shop', qindex: 2 }
+    ]
+  }], steps: [{ type: 'find-town', town: 0 }, { type: 'get-object', object: 1 }, { type: 'give-object', building: 2, object: 1 }] }));
+  const towns = await loadQuests(directory, ['a.json'], [def], new Map([['stone', 2]]), ['Sword']);
+  const objects = await ObjectStore.open(directory, ['Sword']);
+  const world = new WorldStore(42);
+  setBuildings([]);
+  initializeTowns(world, towns, objects);
+  const filename = path.join(directory, 'world.gz');
+  await world.save(filename);
+  const raw = JSON.parse((await import('node:zlib')).gunzipSync(await readFile(filename)));
+  delete raw.towns;
+  delete raw.npcs[0].gives.questRef;
+  delete raw.npcs[1].questRef;
+  await writeFile(filename, gzipSync(JSON.stringify(raw)));
+  const old = await WorldStore.load(filename, 0);
+  const before = old.size;
+  const restored = restoreQuestWorld(old, towns, objects);
+  assert.equal(restored.worldChanged, true);
+  assert.equal(old.getTown(towns[0].key).x, world.getTown(towns[0].key).x);
+  assert.equal(old.npcHomes[0].gives.questRef, towns[0].buildings[0].contains.questRef);
+  assert.equal(old.npcHomes[1].questRef, towns[0].buildings[1].questRef);
+  assert.equal(old.size, before);
 });

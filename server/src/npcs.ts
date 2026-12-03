@@ -42,6 +42,21 @@ export class Npcs {
     return this.npcs.find(npc => npc.id === id);
   }
 
+  questItemLocation(questRef: string): { x: number; z: number } | undefined {
+    const npc = this.npcs.find(n => (n.home.gives ? [n.home.gives] : n.home.stock ?? []).some(item => item.questRef === questRef));
+    return npc ? { x: npc.x, z: npc.z } : undefined;
+  }
+
+  questBuildingLocation(questRef: string): { x: number; z: number } | undefined {
+    const npc = this.npcs.find(n => n.home.questRef === questRef);
+    return npc ? { x: npc.x, z: npc.z } : undefined;
+  }
+
+  homeLocation(home: number): { x: number; z: number } | undefined {
+    const npc = this.npcs.find(n => this.world.npcHomes.indexOf(n.home) + 1 === home);
+    return npc ? { x: npc.x, z: npc.z } : undefined;
+  }
+
   // An NPC being talked to stands still until every player talking to it is done.
   setTalking(id: number, talking: boolean): void {
     const npc = this.npcs.find(n => n.id === id);

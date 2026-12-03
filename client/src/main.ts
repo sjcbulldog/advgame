@@ -73,6 +73,23 @@ function createWindow(): void {
       send(npc as number);
     });
   }
+  ipcMain.handle('adv:buynpcitem', (event, npc: unknown, item: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(npc) || (npc as number) <= 0 || (npc as number) > 0xffffffff ||
+        !Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffff) throw new Error('Invalid NPC purchase');
+    connection.buyNpcItem(npc as number, item as number);
+  });
+  ipcMain.handle('adv:givenpcitem', (event, npc: unknown, item: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(npc) || (npc as number) <= 0 || (npc as number) > 0xffffffff ||
+        !Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffffffff) throw new Error('Invalid NPC gift');
+    connection.giveNpcItem(npc as number, item as number);
+  });
+  ipcMain.handle('adv:selectquest', (event, id: unknown) => {
+    trusted(event);
+    if (!Number.isInteger(id) || (id as number) < 0 || (id as number) >= 64) throw new Error('Invalid quest');
+    connection.selectQuest(id as number);
+  });
   ipcMain.handle('adv:hold', (event, item: unknown) => {
     trusted(event);
     if (!Number.isInteger(item)) throw new Error('Invalid item');
@@ -90,6 +107,9 @@ function createWindow(): void {
   connection.on('actors', actors => {
     if (!window.isDestroyed()) window.webContents.send('adv:actors', actors);
   });
+  connection.on('bears', actors => {
+    if (!window.isDestroyed()) window.webContents.send('adv:bears', actors);
+  });
   connection.on('players', players => {
     if (!window.isDestroyed()) window.webContents.send('adv:players', players);
   });
@@ -104,6 +124,12 @@ function createWindow(): void {
   });
   connection.on('npcsay', say => {
     if (!window.isDestroyed()) window.webContents.send('adv:npcsay', say);
+  });
+  connection.on('npcinventory', inventory => {
+    if (!window.isDestroyed()) window.webContents.send('adv:npcinventory', inventory);
+  });
+  connection.on('quests', quests => {
+    if (!window.isDestroyed()) window.webContents.send('adv:quests', quests);
   });
   connection.on('worldobjects', objects => {
     if (!window.isDestroyed()) window.webContents.send('adv:worldobjects', objects);
@@ -125,7 +151,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

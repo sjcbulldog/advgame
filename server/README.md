@@ -102,10 +102,30 @@ with the world, so only towns created after this feature get NPCs.
 
 A building entry in a town may have `"contains": { "object": 0, "name": "Sir Lancelot Sword" }`,
 where `object` is an object definition index (or name) and the optional `name` is a custom display
-name. If the building has an NPC, the NPC carries the object: right-clicking the NPC makes it say
-hello and ask whether the player wants it, and answering yes puts it in the inventory (once). Without
-an NPC the object floats inside the building. Every floating object shows its name above it in a
-small font. Existing worlds only get this in newly created towns; start with `--clear` to regenerate.
+name. Optional `cost` is a nonnegative integer gold price; omitted prices are zero. `contains` may
+also be an array of up to 64 objects. NPCs carry these as limited stock: clicking an NPC opens its
+inventory and the server checks distance, stock, inventory capacity and gold on each purchase.
+Without an NPC the objects float inside the building. Existing NPC gifts keep their stock; missing
+prices are restored from matching quest definitions when unambiguous. Changes to quest stock do not
+repopulate existing towns. World, objects and player stats are saved separately, so a crash between
+their writes can leave a purchase inconsistently saved.
+
+Quest files may define `Name` and ordered `steps`. Each step has a `type` and optional display
+`text`. `find-town` uses `town` to reference a town's `qindex`; `get-object` uses `object` to
+reference a contained object's `qindex`; `give-object` uses `building` to reference an NPC
+building's `qindex` and `object` to reference the specific object's `qindex`. Indices are unique
+within each quest file. Steps advance in order when the player enters the town, carries the
+specific object, or gives that object to the specified NPC while the step is active.
+NPCs accept gifts through their Give tab and offer them back for free. Gifts, including blocks,
+remain in `objects.json`; NPC inventory is limited to 64 items.
+Selection and progress are saved per user in `quests.json`; switching quests preserves progress.
+Quest file paths and step positions identify saved progress, so renaming files or reordering
+steps changes its meaning.
+
+Existing worlds are migrated without regenerating towns when their locations and named quest
+items and NPC buildings can be identified unambiguously from saved signs and NPCs. If a location or old item
+cannot be identified, the server logs a warning for the town and does not guess; its corresponding
+step cannot complete until the missing identity is restored. `--clear` also deletes quest progress.
 
 Every town building gets a 1x1 sign with its name on the front wall above the door. The name
 comes from the building's entry in the quest's `town` section, falling back to the building

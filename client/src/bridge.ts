@@ -14,6 +14,8 @@ export interface NpcData extends ActorData { entity: number }
 export interface SignData extends WorldPosition { id: number; face: number; width: number; height: number; text: string }
 export interface ObjectLabelData { id: number; text: string }
 export interface NpcSayData { npc: number; offer: boolean; text: string }
+export interface NpcInventoryData { npc: number; items: { id: number; def: number; cost: number; name: string }[] }
+export interface QuestData { id: number; name: string; active: boolean; completed: boolean; step: string; progress: number; target?: { x: number; z: number }; recentSteps?: string[] }
 export interface LoginResult {
   displayName: string;
   position?: WorldPosition & { heading: number };
@@ -37,16 +39,22 @@ export interface AdvBridge {
   hold(item: number): Promise<void>;
   talkNpc(npc: number): Promise<void>;
   takeNpcItem(npc: number): Promise<void>;
+  buyNpcItem(npc: number, item: number): Promise<void>;
+  giveNpcItem(npc: number, item: number): Promise<void>;
+  selectQuest(id: number): Promise<void>;
   endTalk(npc: number): Promise<void>;
   drop(item: number): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;
   onActors(callback: (actors: ActorData[]) => void): () => void;
+  onBears(callback: (actors: ActorData[]) => void): () => void;
   onPlayers(callback: (players: ActorData[]) => void): () => void;
   onNpcs(callback: (npcs: NpcData[]) => void): () => void;
   onSigns(callback: (signs: SignData[]) => void): () => void;
   onObjectLabels(callback: (labels: ObjectLabelData[]) => void): () => void;
   onNpcSay(callback: (say: NpcSayData) => void): () => void;
+  onNpcInventory(callback: (inventory: NpcInventoryData) => void): () => void;
+  onQuests(callback: (quests: QuestData[]) => void): () => void;
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;
   onHeld(callback: (item: number) => void): () => void;

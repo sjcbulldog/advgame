@@ -8,6 +8,7 @@ const TERMINAL_SPEED = 32;
 const STEP_SPEED = 8;
 const JUMP_HEIGHT = 1.5;
 const FLY_SPEED = 10;
+const WATER = 5;
 
 interface Step {
   targetY: number;
@@ -153,8 +154,9 @@ export class GroundedPlayer {
     for (let i = 0; i < steps; i++) {
       if (this.step) { this.advanceStep(elapsed); continue; }
       this.grounded = this.velocityY <= 0 && this.supported(this.position.x, this.position.y, this.position.z);
-      this.horizontal('x', dx / steps);
-      this.horizontal('z', dz / steps);
+      const speed = this.blockAt(Math.floor(this.position.x), Math.floor(this.position.y + EPSILON), Math.floor(this.position.z)) === WATER ? 0.5 : 1;
+      this.horizontal('x', dx / steps * speed);
+      this.horizontal('z', dz / steps * speed);
       if (this.step) { this.advanceStep(elapsed); continue; }
       const { x, y, z } = this.position;
       if (this.grounded && !this.supported(x, y, z) &&

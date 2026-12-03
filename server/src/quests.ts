@@ -11,11 +11,21 @@ export interface TownInit {
   key: string;
   name: string;
   roads: number[];
-  buildings: { name: string; def: BuildingDef; contains?: { object: number; label?: string } }[];
+  buildings: { name: string; def: BuildingDef; questRef?: string; contains?: QuestItem | QuestItem[] }[];
+}
+export interface QuestItem { object: number; label?: string; cost?: number; questRef?: string }
+export interface QuestDefinition {
+  key: string; name: string;
+  steps: { type: 'find-town' | 'get-object' | 'give-object'; target: string; object?: string; text: string }[];
+}
+
+function questRef(key: string, index: unknown): string {
+  if (!Number.isInteger(index) || (index as number) < 0 || (index as number) > 0xffffffff) throw new Error('Invalid quest qindex');
+  return JSON.stringify([key, index]);
 }
 
 export async function loadQuests(directory: string, raw: unknown, buildings: BuildingDef[],
-  blocks: ReadonlyMap<string, number>, objectNames: readonly string[] = []): Promise<TownInit[]> {
+  blocks: ReadonlyMap<string, number>, objectNames: readonly string[] = [], definitionsOut: QuestDefinition[] = []): Promise<TownInit[]> {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid quests list');
   const result: TownInit[] = [];
@@ -34,6 +44,16 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
     if (!quest || !Array.isArray(quest.init) || result.length + quest.init.length > 1024) {
       throw new Error(`Invalid init in quest "${filename}"`);
     }
+    const questKey = relative.replaceAll('\\', '/');
+    const questName = quest.Name ?? quest.name ?? path.basename(filename, path.extname(filename));
+    if (typeof questName !== 'string' || !questName.trim() || Array.from(questName).length > 128) throw new Error(`Invalid name in quest "${filename}"`);
+    const targets = new Map<string, { type: 'find-town' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }>();
+    const addTarget = (index: unknown, target: { type: 'find-town' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }) => {
+      if (index === undefined) return;
+      const ref = questRef(questKey, index);
+      if (targets.has(ref)) throw new Error(`Duplicate qindex in quest "${filename}"`);
+      targets.set(ref, target);
+    };
     for (const [index, entry] of quest.init.entries()) {
       if (!entry || entry.type !== 'town') throw new Error(`Unsupported quest init type in "${filename}" at ${index}`);
       if (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 128) {
@@ -51,32 +71,66 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         throw new Error(`Invalid buildings for town "${entry.name}": expected a list of 1 to ${MAX_TOWN_BUILDINGS} buildings, ` +
           `found ${Array.isArray(entry.buildings) ? entry.buildings.length : typeof entry.buildings}`);
       }
-      const townBuildings = entry.buildings.map((building: { id?: number; name?: string; contains?: unknown }) => {
+      const townBuildings = entry.buildings.map((building: { id?: number; name?: string; qindex?: unknown; contains?: unknown }) => {
         const def = building && definitions.get(building.id as number);
         if (!def) throw new Error(`Unknown building id ${JSON.stringify(building?.id)} in town "${entry.name}"`);
         if (building.name !== undefined && (typeof building.name !== 'string' || !building.name.trim() || building.name.length > 128)) {
           throw new Error(`Invalid building name in town "${entry.name}"`);
         }
-        return { name: building.name ?? def.name, def, ...parseContains(building.contains, building.name ?? def.name, entry.name, objectNames) };
+        const buildingRef = building.qindex === undefined ? undefined : questRef(questKey, building.qindex);
+        if (buildingRef) {
+          addTarget(building.qindex, { type: 'give-object', target: buildingRef, name: building.name ?? def.name, npc: !!def.npc });
+        }
+        const parsed = parseContains(building.contains, building.name ?? def.name, entry.name, objectNames, questKey);
+        for (const item of parsed.contains ? Array.isArray(parsed.contains) ? parsed.contains : [parsed.contains] : []) {
+          if (item.questRef) {
+            if (targets.has(item.questRef)) throw new Error(`Duplicate qindex in quest "${filename}"`);
+            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
+          }
+        }
+        return { name: building.name ?? def.name, def, ...(buildingRef ? { questRef: buildingRef } : {}), ...parsed };
       });
-      result.push({ key: JSON.stringify([relative.replaceAll('\\', '/'), index]), name: entry.name, roads: materials, buildings: townBuildings });
+      const townKey = JSON.stringify([questKey, index]);
+      addTarget(entry.qindex, { type: 'find-town', target: townKey, name: entry.name });
+      result.push({ key: townKey, name: entry.name, roads: materials, buildings: townBuildings });
     }
+    const steps = quest.steps ?? [];
+    if (!Array.isArray(steps) || steps.length > 256) throw new Error(`Invalid steps in quest "${filename}"`);
+    definitionsOut.push({ key: questKey, name: questName, steps: steps.map((step: { type?: unknown; town?: unknown; object?: unknown; building?: unknown; qindex?: unknown; text?: unknown }) => {
+      if (!step || (step.type !== 'find-town' && step.type !== 'get-object' && step.type !== 'give-object')) throw new Error(`Unknown quest step type in "${filename}"`);
+      if (step.qindex !== undefined) throw new Error(`Quest steps must use town, object or building references in "${filename}"`);
+      const target = targets.get(questRef(questKey, step.type === 'find-town' ? step.town : step.type === 'get-object' ? step.object : step.building));
+      if (!target || target.type !== step.type) throw new Error(`Unknown ${step.type} target in quest "${filename}"`);
+      if (step.type === 'give-object' && !target.npc) throw new Error(`give-object building has no NPC in quest "${filename}"`);
+      const object = step.type === 'give-object' ? targets.get(questRef(questKey, step.object)) : undefined;
+      if (step.type === 'give-object' && object?.type !== 'get-object') throw new Error(`Unknown give-object object in quest "${filename}"`);
+      const text = step.text ?? (step.type === 'give-object' ? `Give ${object!.name} to ${target.name}` : `${step.type === 'find-town' ? 'Find' : 'Get'} ${target.name}`);
+      if (typeof text !== 'string' || !text.trim() || Array.from(text).length > 256) throw new Error(`Invalid quest step text in "${filename}"`);
+      return { type: target.type, target: target.target, ...(object ? { object: object.target } : {}), text };
+    }) });
   }
   return result;
 }
 
 // A building's "contains" field names the object (by definition id or name) it holds and optionally a custom name for it.
-function parseContains(raw: unknown, building: string, town: string, objectNames: readonly string[]): { contains?: { object: number; label?: string } } {
+function parseContains(raw: unknown, building: string, town: string, objectNames: readonly string[], questKey: string): { contains?: TownInit['buildings'][number]['contains'] } {
   if (raw === undefined) return {};
+  if (Array.isArray(raw)) {
+    if (!raw.length || raw.length > 64 || raw.some(item => item === undefined || Array.isArray(item))) throw new Error(`Invalid contains for building "${building}" in town "${town}"`);
+    return { contains: raw.map(item => parseContains(item, building, town, objectNames, questKey).contains as QuestItem) };
+  }
   const where = `building "${building}" in town "${town}"`;
-  const contains = raw as { object?: unknown; name?: unknown };
+  const contains = raw as { object?: unknown; name?: unknown; cost?: unknown; qindex?: unknown };
   if (!contains || typeof contains !== 'object') throw new Error(`Invalid contains for ${where}`);
   const object = typeof contains.object === 'string' ? objectNames.indexOf(contains.object) : contains.object;
   if (typeof object !== 'number' || !Number.isInteger(object) || object < 0 || object >= objectNames.length) {
     throw new Error(`Unknown object ${JSON.stringify(contains.object)} contained in ${where}`);
   }
   if (contains.name !== undefined && !validObjectLabel(contains.name)) throw new Error(`Invalid object name contained in ${where}`);
-  return { contains: { object, ...(contains.name === undefined ? {} : { label: contains.name as string }) } };
+  if (contains.cost !== undefined && (!Number.isInteger(contains.cost) || (contains.cost as number) < 0 || (contains.cost as number) > 0xffffffff)) throw new Error(`Invalid object cost contained in ${where}`);
+  return { contains: { object, ...(contains.name === undefined ? {} : { label: contains.name as string }),
+    ...(contains.cost === undefined ? {} : { cost: contains.cost as number }),
+    ...(contains.qindex === undefined ? {} : { questRef: questRef(questKey, contains.qindex) }) } };
 }
 
 const MAX_LINE_BUILDINGS = 8;
@@ -196,15 +250,18 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite, objec
     const room = interiorOf(site);
     const { contains } = building;
     if (building.def.npc) {
-      world.addNpcHome({ entity: building.def.npc, y: level + 1,
+      world.addNpcHome({ entity: building.def.npc, y: level + 1, ...(building.questRef ? { questRef: building.questRef } : {}),
         minX: bx + room.minX, maxX: bx + room.maxX, minZ: site.z + room.minZ, maxZ: site.z + room.maxZ,
-        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, abilities: rollAbilities(), ...(contains ? { gives: contains } : {}) });
-      log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"${contains ? ` carrying object ${contains.object}` : ''}`);
+        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, abilities: rollAbilities(),
+        ...(contains ? Array.isArray(contains) ? { stock: contains.map((item, i) => ({ id: i + 1, ...item })) } : { gives: contains } : {}) });
+      log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"`);
     } else if (contains) {
       // Without an NPC the object floats inside the building.
       const at = { x: bx + room.spawnX, y: level + 1, z: site.z + room.spawnZ };
-      if (objects?.createItem(contains.object, { at }, contains.label)) log.info(`Placed object ${contains.object} in "${building.name}" in town "${town.name}"`);
-      else log.warning(`Could not place object ${contains.object} in "${building.name}" in town "${town.name}"`);
+      for (const item of Array.isArray(contains) ? contains : [contains]) {
+        if (objects?.createItem(item.object, { at }, item.label, item.questRef)) log.info(`Placed object ${item.object} in "${building.name}" in town "${town.name}"`);
+        else log.warning(`Could not place object ${item.object} in "${building.name}" in town "${town.name}"`);
+      }
     }
   }
 }
@@ -216,8 +273,105 @@ export function initializeTowns(world: WorldStore, quests: TownInit[], objects?:
     log.info(`Generating town "${town.name}"`);
     const site = findTownSite(world, town);
     createTown(world, town, site, objects);
+    const layout = layoutTown(town);
+    world.addTown({ key: town.key, x: site.x, z: site.z, level: site.level, width: layout.width, length: layout.length,
+      height: Math.max(...town.buildings.map(b => b.def.height + Math.ceil(b.def.length / 2) + 2)) });
     world.completeQuestInit(town.key);
     created.push(site);
   }
   return created;
+}
+
+// Older snapshots have no town locations or quest item identities. Migrate only unambiguous matches.
+export function restoreQuestWorld(world: WorldStore, quests: TownInit[], objects: ObjectStore): { worldChanged: boolean; objectsChanged: boolean } {
+    let worldChanged = false, objectsChanged = false;
+    const refs = new Map<string, Set<string>>();
+    for (const town of quests) for (const building of town.buildings) {
+      for (const item of building.contains ? Array.isArray(building.contains) ? building.contains : [building.contains] : []) {
+        if (!item.questRef) continue;
+        const key = JSON.stringify([item.object, item.label ?? null]);
+        const set = refs.get(key) ?? new Set<string>();
+        set.add(item.questRef); refs.set(key, set);
+      }
+    }
+    const npcRefs = new Set<string>();
+    for (const home of world.npcHomes) for (const item of home.gives ? [home.gives] : home.stock ?? []) {
+      const matches = refs.get(JSON.stringify([item.object, item.label ?? null]));
+      if (!item.questRef && item.label && matches?.size === 1) { item.questRef = [...matches][0]; worldChanged = true; }
+      if (item.questRef) npcRefs.add(item.questRef);
+    }
+    for (const [key, matches] of refs) {
+      if (matches.size !== 1 || npcRefs.has([...matches][0])) continue;
+      const [def, label] = JSON.parse(key) as [number, string | null];
+      const ref = [...matches][0];
+      if (label && objects.restoreQuestItem(ref, def, label)) objectsChanged = true;
+      if (!objects.hasQuestRef(ref)) log.warning(`Cannot locate quest item ${ref} in existing world`);
+    }
+    for (const town of quests) {
+      if (!world.hasQuestInit(town.key) || world.getTown(town.key)) continue;
+      const layout = layoutTown(town);
+      const candidates = new Map<string, { x: number; z: number; level: number; matches: number }>();
+      for (const place of layout.placements) for (const sign of world.signs) {
+        if (sign.text !== place.building.name || sign.face !== 2) continue;
+        const above = place.building.def.height >= 3;
+        const x = sign.x - place.dx - (place.building.def.width >> 1) - (sign.width === 3 || !above ? 1 : 0);
+        const z = sign.z - place.dz + 1, level = sign.y - (above ? 3 : 2);
+        const key = `${x},${z},${level}`;
+        const candidate = candidates.get(key) ?? { x, z, level, matches: 0 };
+        candidate.matches++;
+        candidates.set(key, candidate);
+      }
+      let found = [...candidates.values()].filter(c => c.matches >= Math.min(2, town.buildings.length) &&
+        !quests.some(other => { const used = world.getTown(other.key); return used && used.x === c.x && used.z === c.z; }));
+      const desired = town.buildings.flatMap(b => b.contains ? Array.isArray(b.contains) ? b.contains : [b.contains] : [])
+        .flatMap(item => item.questRef ? [item.questRef] : []);
+      const withItems = found.filter(c => world.npcHomes.some(home => home.spawnX >= c.x && home.spawnX < c.x + layout.width &&
+        home.spawnZ >= c.z && home.spawnZ < c.z + layout.length &&
+        (home.gives ? [home.gives] : home.stock ?? []).some(item => item.questRef && desired.includes(item.questRef))));
+      if (withItems.length) found = withItems;
+      if (found.length !== 1) { log.warning(`Cannot uniquely locate existing town "${town.name}" for quests`); continue; }
+      const site = found[0];
+      world.addTown({ key: town.key, x: site.x, z: site.z, level: site.level, width: layout.width, length: layout.length,
+        height: Math.max(...town.buildings.map(b => b.def.height + Math.ceil(b.def.length / 2) + 2)) });
+      worldChanged = true;
+    }
+    for (const town of quests) {
+      const site = world.getTown(town.key);
+      if (!site) continue;
+      for (const place of layoutTown(town).placements) {
+        const { building } = place;
+        if (!building.questRef || !building.def.npc || world.npcHomes.some(home => home.questRef === building.questRef)) continue;
+        const buildingSite: Site = { def: building.def, x: site.x + place.dx, z: site.z + place.dz, level: site.level, windowSide: place.index % 3 };
+        const room = interiorOf(buildingSite);
+        const matches = world.npcHomes.filter(home => home.entity === building.def.npc && home.y === site.level + 1 &&
+          home.spawnX === buildingSite.x + room.spawnX && home.spawnZ === buildingSite.z + room.spawnZ && !home.questRef);
+        if (matches.length === 1) { matches[0].questRef = building.questRef; worldChanged = true; }
+        else log.warning(`Cannot uniquely locate NPC in "${building.name}" for quests`);
+      }
+    }
+    return { worldChanged, objectsChanged };
+}
+
+// Older world snapshots did not retain quest prices. Restore only unambiguous matches.
+export function restoreNpcPrices(world: WorldStore, quests: TownInit[]): boolean {
+    const prices = new Map<string, Set<number>>();
+    for (const town of quests) for (const building of town.buildings) {
+      if (!building.def.npc || !building.contains) continue;
+      for (const item of Array.isArray(building.contains) ? building.contains : [building.contains]) {
+        const key = JSON.stringify([building.def.npc, item.object, item.label ?? null]);
+        const values = prices.get(key) ?? new Set<number>();
+        values.add(item.cost ?? 0);
+        prices.set(key, values);
+      }
+    }
+    let changed = false;
+    for (const home of world.npcHomes) {
+      for (const item of home.gives ? [home.gives] : home.stock ?? []) {
+        if (item.cost !== undefined) continue;
+        const values = prices.get(JSON.stringify([home.entity, item.object, item.label ?? null]));
+        if (values && values.size > 1) throw new Error('Cannot determine price for an existing NPC item; quest prices conflict');
+        if (values?.size === 1) { item.cost = [...values][0]; changed = true; }
+      }
+    }
+    return changed;
 }

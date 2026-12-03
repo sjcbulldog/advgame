@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -69,6 +69,7 @@ export class WorldConnection extends EventEmitter {
       let earlyHeld: number | undefined;
       let earlyTime: number | undefined;
       let earlyStats: ReturnType<typeof decodeStats> | undefined;
+      const earlyQuests: ReturnType<typeof decodeQuests>[] = [];
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
         socket.write(frame(Opcode.Login, 1, body), () => body.fill(0));
@@ -78,6 +79,10 @@ export class WorldConnection extends EventEmitter {
           for (const message of decoder.push(data)) {
             if (message.opcode === Opcode.Players) {
               if (authenticated) this.emit('players', decodeActors(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.Bears) {
+              if (authenticated) this.emit('bears', decodeActors(message.body));
               continue;
             }
             if (message.opcode === Opcode.Npcs) {
@@ -94,6 +99,16 @@ export class WorldConnection extends EventEmitter {
             }
             if (message.opcode === Opcode.NpcSay) {
               if (authenticated) this.emit('npcsay', decodeNpcSay(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.NpcInventory) {
+              if (authenticated) this.emit('npcinventory', decodeNpcInventory(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.Quests) {
+              const quests = decodeQuests(message.body);
+              if (authenticated) this.emit('quests', quests);
+              else { if (earlyQuests.length >= 256) throw new Error('Too many quest updates'); earlyQuests.push(quests); }
               continue;
             }
             if (message.opcode === Opcode.ObjectDefs) {
@@ -159,6 +174,7 @@ export class WorldConnection extends EventEmitter {
                   if (earlyHeld !== undefined) this.emit('held', earlyHeld);
                   if (earlyTime !== undefined) this.emit('time', earlyTime);
                   if (earlyStats) this.emit('stats', earlyStats);
+                  for (const quests of earlyQuests) this.emit('quests', quests);
                 }
               }
             } else {
@@ -285,6 +301,21 @@ export class WorldConnection extends EventEmitter {
   takeNpcItem(npc: number): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.TakeNpcItem, 4, encodeHold(npc)));
+  }
+
+  buyNpcItem(npc: number, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.BuyNpcItem, 4, encodeNpcPurchase(npc, item)));
+  }
+
+  giveNpcItem(npc: number, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.GiveNpcItem, 4, encodeNpcGive(npc, item)));
+  }
+
+  selectQuest(id: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.SelectQuest, 4, encodeSelectQuest(id)));
   }
 
   hitSign(id: number, item: number): void {

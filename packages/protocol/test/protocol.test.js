@@ -3,7 +3,39 @@ import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
-  encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+  encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+
+test('quest list and selection round-trip and reject invalid state', () => {
+  const quests = [{ id: 0, name: 'A', active: true, completed: false, step: 'Find town', progress: 1, target: { x: -2.5, z: 42.25 }, recentSteps: ['First step'] },
+    { id: 1, name: 'B', active: false, completed: true, step: '', progress: 256 }];
+  const encoded = encodeQuests(quests);
+  assert.deepEqual(decodeQuests(encoded), quests);
+  assert.equal(new Decoder().push(frame(Opcode.Quests, 1, encoded))[0].opcode, Opcode.Quests);
+  assert.equal(decodeSelectQuest(encodeSelectQuest(0)), 0);
+  assert.throws(() => decodeQuests(encoded.subarray(0, -1)));
+  assert.throws(() => encodeQuests([...quests, quests[0]]));
+  assert.throws(() => encodeQuests([{ ...quests[0], target: { x: NaN, z: 0 } }]));
+  assert.throws(() => encodeQuests([{ ...quests[0], active: false }]));
+  assert.throws(() => encodeQuests([{ ...quests[0], recentSteps: ['One', 'Two'] }]));
+  const invalid = Buffer.from(encoded);
+  invalid.writeDoubleBE(Infinity, 1 + 10 + Buffer.byteLength('AFind town'));
+  assert.throws(() => decodeQuests(invalid));
+  assert.throws(() => encodeSelectQuest(64));
+});
+
+test('NPC inventory and selected purchase round-trip and reject malformed input', () => {
+  const inventory = { npc: 7, items: [{ id: 1, def: 2, cost: 0, name: 'Gift' }, { id: 5, def: 3, cost: 12, name: 'Sword' }, { id: 6, def: 0x8002, cost: 0, name: 'Stone' }] };
+  const encoded = encodeNpcInventory(inventory);
+  assert.deepEqual(decodeNpcInventory(encoded), inventory);
+  assert.equal(new Decoder().push(frame(Opcode.NpcInventory, 1, encoded))[0].opcode, Opcode.NpcInventory);
+  assert.deepEqual(decodeNpcPurchase(encodeNpcPurchase(7, 5)), { npc: 7, item: 5 });
+  assert.deepEqual(decodeNpcGive(encodeNpcGive(7, 65536)), { npc: 7, item: 65536 });
+  assert.throws(() => decodeNpcGive(Buffer.alloc(7)));
+  assert.throws(() => encodeNpcGive(7, 0));
+  assert.throws(() => decodeNpcInventory(encoded.subarray(0, -1)));
+  assert.throws(() => encodeNpcInventory({ npc: 7, items: [inventory.items[0], inventory.items[0]] }));
+  assert.throws(() => encodeNpcPurchase(7, 0));
+});
 
 test('object labels and NPC speech round-trip and reject oversized text', () => {
   const labels = [{ id: 4, text: 'Sir Lancelot Sword' }, { id: 9, text: 'Über 🙂' }];

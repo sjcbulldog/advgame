@@ -74,6 +74,12 @@ function treeSpacing(x: number, z: number, seed: number): number {
   return 70;
 }
 
+export function isForest(x: number, z: number, seed: number): boolean {
+  const ground = terrainHeight(x, z, seed);
+  return treeSpacing(x, z, seed) === 12 && ground > WATER_LEVEL && ground <= MAX_TREE_GROUND &&
+    !desertZone(x, z, seed) && !nearBuilding(x, z, seed, baseHeight);
+}
+
 function treeHash(x: number, z: number, seed: number): number {
   let n = (Math.imul(x, 668265263) ^ Math.imul(z, 374761393) ^ Math.imul(seed, 1274126177)) >>> 0;
   n = Math.imul(n ^ (n >>> 13), 1103515245) >>> 0;
@@ -192,13 +198,17 @@ export function generateRegion(p: Position, seed: number): Region {
 
 // A shopkeeper-style NPC that lives inside a building: it starts at (spawnX, spawnZ) and never leaves the
 // inclusive interior cell ranges. `y` is the feet level (the block above the floor).
+export interface NpcStock { id: number; object: number; label?: string; cost?: number; questRef?: string }
+export interface TownBounds { key: string; x: number; z: number; level: number; width: number; length: number; height: number }
 export interface NpcHome {
   entity: string;
+  questRef?: string;
   y: number;
   minX: number; maxX: number; minZ: number; maxZ: number;
   spawnX: number; spawnZ: number;
   // An object (by definition index, with an optional custom name) the NPC carries until a player accepts it.
-  gives?: { object: number; label?: string };
+  gives?: { object: number; label?: string; cost?: number; questRef?: string };
+  stock?: NpcStock[];
   abilities?: Abilities;
 }
 
@@ -212,16 +222,24 @@ function validSign(sign: unknown): sign is Sign {
 
 function validNpcHome(home: unknown): home is NpcHome {
   const h = home as NpcHome;
+  const validItem = (item: NpcHome['gives']) => !!item && Number.isInteger(item.object) && item.object >= 0 && item.object < 256 &&
+    (item.label === undefined || validObjectLabel(item.label)) &&
+    (item.questRef === undefined || (typeof item.questRef === 'string' && item.questRef.length > 0 && item.questRef.length <= 1024)) &&
+    (item.cost === undefined || (Number.isInteger(item.cost) && item.cost >= 0 && item.cost <= 0xffffffff));
   return !!h && typeof h.entity === 'string' && h.entity.length > 0 && h.entity.length <= 64 &&
+    (h.questRef === undefined || (typeof h.questRef === 'string' && h.questRef.length > 0 && h.questRef.length <= 1024)) &&
     [h.y, h.minX, h.maxX, h.minZ, h.maxZ, h.spawnX, h.spawnZ].every(v => Number.isInteger(v) && Math.abs(v) <= 1_000_000) &&
     h.minX <= h.spawnX && h.spawnX <= h.maxX && h.minZ <= h.spawnZ && h.spawnZ <= h.maxZ &&
     (h.abilities === undefined || validAbilities(h.abilities)) &&
-    (h.gives === undefined || (Number.isInteger(h.gives.object) && h.gives.object >= 0 && h.gives.object < 256 &&
-      (h.gives.label === undefined || validObjectLabel(h.gives.label))));
+    (h.gives === undefined || validItem(h.gives)) &&
+    (h.stock === undefined || (h.gives === undefined && Array.isArray(h.stock) && h.stock.length <= 64 &&
+      h.stock.every(item => validItem(item) && Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffff) &&
+      new Set(h.stock.map(item => item.id)).size === h.stock.length));
 }
 
 export class WorldStore {
   private readonly npcHomeList: NpcHome[] = [];
+  private readonly towns = new Map<string, TownBounds>();
   private readonly signList = new Map<number, Sign>();
   private nextSignId = 1;
   private readonly regions = new Map<string, Region>();
@@ -234,6 +252,15 @@ export class WorldStore {
   get size(): number { return this.regions.size; }
 
   get npcHomes(): readonly NpcHome[] { return this.npcHomeList; }
+  getTown(key: string): TownBounds | undefined { return this.towns.get(key); }
+  addTown(town: TownBounds): void {
+    if (!town || typeof town.key !== 'string' || !town.key.length || town.key.length > 1024 ||
+        ![town.x, town.z, town.level, town.width, town.length, town.height].every(Number.isInteger) ||
+        Math.abs(town.x) > 1000000 || Math.abs(town.z) > 1000000 || Math.abs(town.level) > 1000000 ||
+        town.width < 1 || town.width > 2048 || town.length < 1 || town.length > 2048 || town.height < 1 || town.height > 64 ||
+        this.towns.has(town.key) || this.towns.size >= 1024) throw new Error('Invalid town bounds');
+    this.towns.set(town.key, { ...town });
+  }
   addNpcHome(home: NpcHome): void {
     if (!validNpcHome(home) || this.npcHomeList.length >= MAX_NPC_HOMES) throw new Error('Invalid or too many NPC homes');
     this.npcHomeList.push(home);
@@ -317,6 +344,11 @@ export class WorldStore {
     return region.blocks[this.index(p)];
   }
 
+  getLoadedBlock(p: Position): number | undefined {
+    const region = this.regions.get(positionKey({ x: Math.floor(p.x / REGION_SIZE), y: Math.floor(p.y / REGION_SIZE), z: Math.floor(p.z / REGION_SIZE) }));
+    return region?.blocks[this.index(p)];
+  }
+
   // Returns the changed region so callers can announce the new block.
   setBlock(p: Position, type: number): Region {
     const region = this.getRegion({ x: Math.floor(p.x / REGION_SIZE), y: Math.floor(p.y / REGION_SIZE), z: Math.floor(p.z / REGION_SIZE) });
@@ -333,6 +365,7 @@ export class WorldStore {
     const snapshot = gzipSync(JSON.stringify({
       version: 1, generator: 1, seed: this.seed,
       questInits: [...this.completedQuestInits],
+      towns: [...this.towns.values()],
       npcs: this.npcHomeList,
       signs: [...this.signList.values()],
       regions: [...this.regions.values()].map(r => encodeRegion(r).toString('base64'))
@@ -369,6 +402,10 @@ export class WorldStore {
     if (parsed.npcs !== undefined) {
       if (!Array.isArray(parsed.npcs) || parsed.npcs.length > MAX_NPC_HOMES || !parsed.npcs.every(validNpcHome)) {
         throw new Error('Invalid saved NPCs');
+      }
+      if (parsed.towns !== undefined) {
+        if (!Array.isArray(parsed.towns) || parsed.towns.length > 1024) throw new Error('Invalid saved towns');
+        for (const town of parsed.towns) world.addTown(town);
       }
       world.npcHomeList.push(...parsed.npcs);
     }

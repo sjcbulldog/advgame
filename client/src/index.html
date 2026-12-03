@@ -9,9 +9,6 @@
   </head>
   <body>
     <main>
-      <header>
-        <button id="disconnect" type="button" hidden>Disconnect</button>
-      </header>
       <form id="login-form">
         <label>Login <input id="login" autocomplete="username" maxlength="64" required></label>
         <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="256" required></label>
@@ -21,6 +18,11 @@
       <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
         <div id="underwater" aria-hidden="true" hidden></div>
         <div id="stats" aria-live="off" hidden></div>
+        <div id="quest-hud">
+          <div id="quest-direction" aria-live="off" hidden><span id="quest-arrow" aria-hidden="true"><svg viewBox="0 0 24 28"><path d="M12 1 23 12 16 12 16 27 8 27 8 12 1 12Z"/></svg></span><span id="quest-distance"></span></div>
+          <div id="quest-step" aria-live="polite" hidden></div>
+        </div>
+        <div id="quest-celebration" role="status" hidden><div id="quest-celebration-title"></div><div id="quest-celebration-steps"></div></div>
         <div id="death" role="alert" hidden><h2>You have died</h2><p>Game over. Disconnect and reconnect to see your final state.</p></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
         <form id="sign-form" aria-label="New sign" hidden>
@@ -33,12 +35,23 @@
         </form>
         <aside id="npc-dialog" aria-label="Conversation" hidden>
           <p id="npc-text"></p>
-          <div class="buttons"><button id="npc-yes" type="button">Yes, please</button><button id="npc-no" type="button">No, thanks</button></div>
+          <div class="tabs" role="tablist">
+            <button id="npc-tab-buy" type="button" role="tab" class="active" aria-selected="true">Get / Buy</button>
+            <button id="npc-tab-give" type="button" role="tab" aria-selected="false">Give</button>
+          </div>
+          <ul id="npc-items"></ul>
+          <ul id="npc-give-items" hidden></ul>
+          <button id="npc-close" type="button">Close</button>
         </aside>
         <aside id="character" aria-label="Character" hidden>
           <h2>Character</h2>
           <dl id="character-stats"></dl>
           <p>Press H to close.</p>
+        </aside>
+        <aside id="quests" aria-label="Quests" hidden>
+          <h2>Quests</h2>
+          <ul id="quest-list"></ul>
+          <p>Press Q to close.</p>
         </aside>
         <aside id="inventory" aria-label="Inventory" hidden>
           <h2>Inventory</h2>
@@ -50,7 +63,7 @@
           <p id="inventory-empty">Nothing carried. Press I to close.</p>
         </aside>
       </div>
-      <footer><span class="dot"></span> <span id="coordinates"></span></footer>
+      <footer><span class="dot"></span> <span id="coordinates"></span><button id="disconnect" type="button" hidden>Disconnect</button></footer>
     </main>
     <script type="importmap">
       {

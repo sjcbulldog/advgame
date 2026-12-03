@@ -6,7 +6,10 @@
       "type": "npm",
       "script": "build",
       "path": "server",
-      "problemMatcher": ["$tsc"],
+      "problemMatcher": {
+        "base": "$tsc",
+        "fileLocation": ["relative", "${workspaceFolder}/server"]
+      },
       "group": "build"
     },
     {
@@ -14,9 +17,10 @@
       "type": "npm",
       "script": "build",
       "path": "client",
-      "problemMatcher": [
-        "$tsc"
-      ],
+      "problemMatcher": {
+        "base": "$tsc",
+        "fileLocation": ["relative", "${workspaceFolder}/client"]
+      },
       "group": "build"
     }
   ]

@@ -1,14 +1,16 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, MAX_INVENTORY,
+  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
 import { SNOW, type WorldStore } from './world.js';
 import type { Npcs } from './npcs.js';
 import type { PlayerStatsStore } from './stats.js';
+import type { QuestProgress } from './quest-progress.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
+import { forestBears } from './bears.js';
 
 const REACH = 7;
 const HIT_MEMORY_MS = 5000;
@@ -19,10 +21,12 @@ interface Options {
   positions?: {
     load(userId: string): Promise<PlayerState | null>;
     save(userId: string, state: PlayerState): Promise<void>;
+    get?(userId: string): PlayerState | undefined;
   };
   objects?: ObjectStore;
   npcs?: Npcs;
   stats?: PlayerStatsStore;
+  questProgress?: QuestProgress;
   clock?: { now(): number };
   port?: number;
   textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
@@ -47,8 +51,10 @@ export async function startServer(options: Options): Promise<{
   const timeSenders = new Map<Socket, () => void>();
   const signSenders = new Map<Socket, () => void>();
   const statsSenders = new Map<Socket, () => void>();
+  const shopSenders = new Map<Socket, (npc: number) => void>();
+  const questSenders = new Map<Socket, () => void>();
   // A dead player (health zero) can no longer act: the game is over for them.
-  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem]);
+  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
@@ -111,6 +117,20 @@ export async function startServer(options: Options): Promise<{
       // Do not allow a peer that stops reading to keep this connection alive.
       timer.refresh();
     };
+    const sendShop = (npcId: number) => {
+      if (talkingTo !== npcId) return;
+      const npc = options.npcs?.find(npcId);
+      if (!npc) return;
+      const stock = npc.home.gives ? [{ id: 1, ...npc.home.gives }] : npc.home.stock ?? [];
+      const home = options.world.npcHomes.indexOf(npc.home) + 1;
+      const gifts = options.objects?.npcInventory(home) ?? [];
+      send(Opcode.NpcInventory, 1, encodeNpcInventory({ npc: npcId, items: [...stock.map(item => ({
+        id: item.id, def: item.object, cost: item.cost ?? 0,
+        name: item.label ?? objectDefs[item.object]?.name ?? 'Unknown object'
+      })), ...gifts.map(item => ({ id: item.id, def: item.def, cost: 0,
+        name: item.label ?? ((item.def & BLOCK_DEF) ? `Block ${item.def & ~BLOCK_DEF}` : objectDefs[item.def]?.name ?? 'Unknown object') }))] }));
+    };
+    shopSenders.set(socket, sendShop);
     socket.on('data', data => {
       try {
         const messages = decoder.push(data);
@@ -166,6 +186,50 @@ export async function startServer(options: Options): Promise<{
                 signsChanged = true;
                 playersChanged = true;
                 send(Opcode.Welcome, message.id, encodeWelcome(user.displayName, saved ?? undefined));
+                if (options.questProgress) {
+                  let lastQuests = '';
+                  let previousProgress: number[] | undefined;
+                  const sendQuests = () => {
+                    const player = players.get(socket);
+                    if (!player) return;
+                    options.questProgress!.update(player.userId, player.state, undefined, options.world, options.objects);
+                    const quests = options.questProgress!.snapshot(player.userId, step => {
+                      if (step.type === 'find-town') {
+                        const town = options.world.getTown(step.target);
+                        return town ? { x: town.x + town.width / 2, z: town.z + town.length / 2 } : undefined;
+                      }
+                      if (step.type === 'give-object') {
+                        const npc = options.npcs?.questBuildingLocation(step.target);
+                        return npc ? { x: Math.round(npc.x * 10) / 10, z: Math.round(npc.z * 10) / 10 } : undefined;
+                      }
+                      const location = options.objects?.questItemLocation(step.target);
+                      if (location && 'userId' in location) {
+                        const owner = [...players.values()].find(p => p.userId === location.userId && p.state);
+                        const pos = owner?.state ?? options.positions?.get?.(location.userId);
+                        return pos ? { x: Math.round(pos.x * 10) / 10, z: Math.round(pos.z * 10) / 10 } : undefined;
+                      }
+                      if (location && 'npcHome' in location) return options.npcs?.homeLocation(location.npcHome);
+                      const pos = location ?? options.npcs?.questItemLocation(step.target);
+                      return pos ? { x: Math.round(pos.x * 10) / 10, z: Math.round(pos.z * 10) / 10 } : undefined;
+                    });
+                    const body = encodeQuests(quests);
+                    const key = body.toString('base64');
+                    if (key !== lastQuests) {
+                      lastQuests = key;
+                      const changes = previousProgress ? quests.filter(q => q.progress > previousProgress![q.id]) : [];
+                      if (changes.length) {
+                        for (const change of changes) {
+                          const recentSteps = options.questProgress!.definitions[change.id].steps
+                            .slice(previousProgress![change.id], change.progress).map(step => step.text);
+                          send(Opcode.Quests, 1, encodeQuests(quests.map(q => q.id === change.id ? { ...q, recentSteps } : q)));
+                        }
+                      } else send(Opcode.Quests, 1, body);
+                    }
+                    previousProgress = quests.map(q => q.progress);
+                  };
+                  questSenders.set(socket, sendQuests);
+                  sendQuests();
+                }
                 if (options.clock) {
                   const clock = options.clock;
                   const sendTime = () => send(Opcode.Time, 1, encodeTime(clock.now()));
@@ -222,8 +286,9 @@ export async function startServer(options: Options): Promise<{
           } else if (state === 'ready' && message.opcode === Opcode.GetEntities && message.body.length === 0) {
             send(Opcode.Entities, message.id, entityBody);
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
-            decodePosition(message.body);
+            const center = decodePosition(message.body);
             send(Opcode.Actors, message.id, encodeActors([]));
+            send(Opcode.Bears, 1, encodeActors(forestBears(options.world, center)));
           } else if (state === 'ready' && message.opcode === Opcode.Move) {
             const player = players.get(socket);
             if (!player) throw new Error('Missing player');
@@ -232,7 +297,16 @@ export async function startServer(options: Options): Promise<{
             player.unsaved = true;
             playersChanged = true;
             options.objects?.pickup(player.userId, player.state, previous);
+            options.questProgress?.update(player.userId, player.state, previous, options.world, options.objects);
+            questSenders.get(socket)?.();
             objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.SelectQuest) {
+            const id = decodeSelectQuest(message.body);
+            const player = players.get(socket);
+            if (player && options.questProgress) {
+              options.questProgress.select(player.userId, id);
+              questSenders.get(socket)?.();
+            }
           } else if (state === 'ready' && message.opcode === Opcode.Hold) {
             const player = players.get(socket);
             if (player) options.objects?.setHeld(player.userId, decodeHold(message.body));
@@ -352,30 +426,75 @@ export async function startServer(options: Options): Promise<{
             objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.EndTalk) {
             if (talkingTo === decodeHold(message.body)) endTalk();
-          } else if (state === 'ready' && (message.opcode === Opcode.TalkNpc || message.opcode === Opcode.TakeNpcItem)) {
-            const npcId = decodeHold(message.body);
+          } else if (state === 'ready' && (message.opcode === Opcode.TalkNpc || message.opcode === Opcode.TakeNpcItem || message.opcode === Opcode.BuyNpcItem || message.opcode === Opcode.GiveNpcItem)) {
+            const purchase = message.opcode === Opcode.BuyNpcItem ? decodeNpcPurchase(message.body) : undefined;
+            const gift = message.opcode === Opcode.GiveNpcItem ? decodeNpcGive(message.body) : undefined;
+            const npcId = purchase?.npc ?? gift?.npc ?? decodeHold(message.body);
             const player = players.get(socket);
             const npc = options.npcs?.find(npcId);
-            if (!player?.state || !npc || Math.hypot(npc.x - player.state.x, npc.home.y + 1 - player.state.y, npc.z - player.state.z) > REACH) continue;
-            const gives = npc.home.gives;
-            const what = gives ? (gives.label ?? objectDefs[gives.object]?.name ?? 'object') : '';
+            if (!player?.state || !npc) continue;
+            if (Math.hypot(npc.x - player.state.x, npc.home.y + 1 - player.state.y, npc.z - player.state.z) > REACH) {
+              if (talkingTo === npcId) send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'You are too far away.' }));
+              continue;
+            }
+            const stock = npc.home.gives ? [{ id: 1, ...npc.home.gives }] : npc.home.stock ?? [];
+            const home = options.world.npcHomes.indexOf(npc.home) + 1;
+            const gifts = options.objects?.npcInventory(home) ?? [];
             if (message.opcode === Opcode.TalkNpc) {
-              const text = gives ? `Hello, traveller! Would you like the ${what}?` : 'Hello, traveller!';
+              const text = stock.length ? `Hello, traveller! Would you like the ${stock[0].label ?? objectDefs[stock[0].object]?.name ?? 'object'}?` : 'Hello, traveller!';
               if (talkingTo !== npcId) endTalk();
-              if (gives && talkingTo !== npcId) { talkingTo = npcId; options.npcs!.setTalking(npcId, true); }
-              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: !!gives, text }));
+              if (talkingTo !== npcId) { talkingTo = npcId; options.npcs!.setTalking(npcId, true); }
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: !!(stock.length || gifts.length), text }));
+              sendShop(npcId);
               continue;
             }
-            if (talkingTo === npcId) endTalk();
+            if (talkingTo !== npcId) continue;
+            if (gift) {
+              const received = options.objects?.giveNpc(player.userId, gift.item, home, stock.map(item => item.id));
+              if (!received) {
+                send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'I cannot take that item.' }));
+                continue;
+              }
+              options.questProgress?.give(player.userId, npc.home.questRef, received.questRef);
+              questSenders.get(socket)?.();
+              objectRevision = -1;
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'Thank you!' }));
+              for (const update of shopSenders.values()) update(npcId);
+              continue;
+            }
+            const gives = stock.find(item => item.id === (purchase?.item ?? 1));
+            const returned = gifts.find(item => item.id === (purchase?.item ?? 1));
+            const what = gives?.label ?? objectDefs[gives?.object ?? -1]?.name ?? 'object';
             const objects = options.objects;
-            if (!gives || !objects || objects.inventory(player.userId).length >= MAX_INVENTORY) {
-              if (gives) send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: 'Your hands are full.' }));
+            if (!gives && !returned) { sendShop(npcId); continue; }
+            if (!objects || objects.inventory(player.userId).length >= MAX_INVENTORY) {
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'Your hands are full.' }));
               continue;
             }
-            if (!objects.createItem(gives.object, { userId: player.userId }, gives.label)) continue;
-            options.world.takeNpcGift(npc.home);
+            if (returned) {
+              if (!objects.takeNpc(player.userId, home, returned.id)) { sendShop(npcId); continue; }
+              objectRevision = -1;
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: 'Here you go!' }));
+              for (const update of shopSenders.values()) update(npcId);
+              continue;
+            }
+            if (!gives) continue;
+            const cost = gives.cost ?? 0;
+            if (cost && (!options.stats || options.stats.get(player.userId).gold < cost)) {
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'You do not have enough gold.' }));
+              continue;
+            }
+            if (!objects.createItem(gives.object, { userId: player.userId }, gives.label, gives.questRef)) {
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'That item is unavailable.' }));
+              continue;
+            }
+            if (cost) options.stats!.addGold(player.userId, -cost);
+            if (npc.home.gives) options.world.takeNpcGift(npc.home);
+            else npc.home.stock = npc.home.stock?.filter(item => item.id !== gives.id);
             objectRevision = -1;
             send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: `Here you go, the ${what} is yours!` }));
+            statsSenders.get(socket)?.();
+            for (const update of shopSenders.values()) update(npcId);
           } else if (state === 'ready' && message.opcode === Opcode.Use) {
             const use = decodePosition(message.body);
             const player = players.get(socket);
@@ -408,7 +527,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
+      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); shopSenders.delete(socket); questSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
       const player = players.get(socket);
       if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
     });
@@ -449,6 +568,7 @@ export async function startServer(options: Options): Promise<{
     }
     if (now - lastTime >= 10000) syncTime();
     for (const send of statsSenders.values()) { try { send(); } catch { /* Skip. */ } }
+    for (const send of questSenders.values()) { try { send(); } catch { /* Skip. */ } }
     if (playersChanged && now - lastBroadcast >= 100) {
       playersChanged = false;
       lastBroadcast = now;

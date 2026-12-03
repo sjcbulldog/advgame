@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, ObjectData, InventoryData, StatsData } from './bridge.js';
+import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, NpcInventoryData, QuestData, ObjectData, InventoryData, StatsData } from './bridge.js';
 
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
@@ -8,6 +8,9 @@ const bridge: AdvBridge = {
   drop: item => ipcRenderer.invoke('adv:drop', item),
   talkNpc: npc => ipcRenderer.invoke('adv:talknpc', npc),
   takeNpcItem: npc => ipcRenderer.invoke('adv:takenpcitem', npc),
+  buyNpcItem: (npc, item) => ipcRenderer.invoke('adv:buynpcitem', npc, item),
+  giveNpcItem: (npc, item) => ipcRenderer.invoke('adv:givenpcitem', npc, item),
+  selectQuest: id => ipcRenderer.invoke('adv:selectquest', id),
   endTalk: npc => ipcRenderer.invoke('adv:endtalk', npc),
   onObjectLabels(callback) {
     const handler = (_event: Electron.IpcRendererEvent, labels: ObjectLabelData[]) => callback(labels);
@@ -18,6 +21,16 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, say: NpcSayData) => callback(say);
     ipcRenderer.on('adv:npcsay', handler);
     return () => ipcRenderer.removeListener('adv:npcsay', handler);
+  },
+  onNpcInventory(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, inventory: NpcInventoryData) => callback(inventory);
+    ipcRenderer.on('adv:npcinventory', handler);
+    return () => ipcRenderer.removeListener('adv:npcinventory', handler);
+  },
+  onQuests(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, quests: QuestData[]) => callback(quests);
+    ipcRenderer.on('adv:quests', handler);
+    return () => ipcRenderer.removeListener('adv:quests', handler);
   },
   onHeld(callback) {
     const handler = (_event: Electron.IpcRendererEvent, item: number) => callback(item);
@@ -34,6 +47,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);
     ipcRenderer.on('adv:actors', handler);
     return () => ipcRenderer.removeListener('adv:actors', handler);
+  },
+  onBears(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);
+    ipcRenderer.on('adv:bears', handler);
+    return () => ipcRenderer.removeListener('adv:bears', handler);
   },
   onPlayers(callback) {
     const handler = (_event: Electron.IpcRendererEvent, players: ActorData[]) => callback(players);

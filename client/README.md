@@ -40,12 +40,31 @@ console command. There are no built-in accounts.
 
 `npm start` builds the TypeScript client and protocol before launching Electron.
 WASD walks at 12 blocks/second relative to the camera: W/S move forward/backward
-and A/D strafe left/right, including after camera rotation. Click the view to
-capture the mouse; moving it left/right turns the player and eye-level camera
+and A/D strafe left/right, including after camera rotation. Walking through water
+halves horizontal speed. Click the view to capture the mouse; moving it left/right turns the player and eye-level camera
 together. Escape releases it. A crosshair is centered in the rendered view.
 Left/Right arrows remain turn aliases at 90 degrees/second. Up/Down
 arrows and Q/E no longer move vertically. Press Space to jump up to 1.5 blocks;
 release and press again after landing to jump again.
+
+Click an NPC to see its available items and gold prices; unaffordable items are disabled.
+Use its Give tab to hand over an inventory item. Gifts remain with the NPC and can be
+taken back for free.
+Inventory (I), character stats (H), and NPC shopping share the top-right location and
+only one is shown at a time.
+
+Press Q to list quests and click one to make it current. Its next step appears at the
+bottom of the view, with an arrow relative to your facing direction and distance to the
+target. When its location is unknown, the HUD says so. Completing a step displays a
+celebration; completed quests are disabled in the list. Quest progress is
+per player and is retained when switching quests or reconnecting.
+
+Walking plays footsteps based on the surface under the player's feet, including
+grass, dirt, stone, wood, sand, snow, leaves, and glass; wading through water
+produces low sloshing splashes with small bubbles. A calm background score
+starts after login; press M to turn music on or off. All sounds and music are
+synthesized at runtime from original code, with no downloaded audio assets, so
+there are no third-party audio license restrictions.
 
 The first-person camera sits at eye height (1.6 blocks above the feet) and looks
 along the player's facing direction. The local avatar is hidden in first person

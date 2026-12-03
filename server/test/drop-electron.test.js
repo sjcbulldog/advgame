@@ -12,6 +12,9 @@ import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
 import { loadTextures } from '../dist/resources.js';
+import { Npcs } from '../dist/npcs.js';
+import { PlayerStatsStore } from '../dist/stats.js';
+import { QuestProgress } from '../dist/quest-progress.js';
 
 async function eventually(fn) {
   const end = Date.now() + 20000;
@@ -23,7 +26,7 @@ async function eventually(fn) {
   throw new Error('Timed out waiting for inventory drop');
 }
 
-test('held 3D items appear in Electron and disappear when dropped from inventory', {
+test('Electron inventory drops and NPC shopping dialogs', {
   skip: !process.env.ADV_ELECTRON_TEST, timeout: 60000
 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-drop-electron-'));
@@ -53,8 +56,21 @@ test('held 3D items appear in Electron and disappear when dropped from inventory
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
     for (let y = 39; y <= 44; y++) world.setBlock({ x, y, z }, y === 39 ? 2 : EMPTY);
   }
+  world.addNpcHome({ entity: 'shopkeeper', questRef: 'test-building', y: 40, minX: 0, maxX: 0, minZ: -3, maxZ: -3, spawnX: 0, spawnZ: -3,
+    stock: [{ id: 1, object: 0, label: 'Gift hammer', cost: 0, questRef: 'test-object' }, { id: 2, object: 0, label: 'Gold hammer', cost: 5 },
+      { id: 3, object: 0, label: 'Costly hammer', cost: 50 }] });
+  const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name));
+  const stats = await PlayerStatsStore.open(directory);
+  world.addTown({ key: 'test-town', x: 10, z: 10, level: 39, width: 5, length: 5, height: 8 });
+  const questProgress = await QuestProgress.open(directory, [
+    { key: 'test', name: 'Test Quest', steps: [{ type: 'find-town', target: 'test-town', text: 'Find Test Town' },
+      { type: 'get-object', target: 'test-object', text: 'Get Quest Hammer' },
+      { type: 'give-object', target: 'test-building', object: 'test-object', text: 'Give Quest Hammer' }] },
+    { key: 'other', name: 'Other Quest', steps: [{ type: 'get-object', target: 'other', text: 'Get Other Item' }] },
+    { key: 'instant', name: 'Instant Quest', steps: [{ type: 'get-object', target: 'instant-item', text: 'Get Instant Item' }] }
+  ]);
   service = await startServer({
-    world, objects, textures, port: 0,
+    world, objects, npcs, stats, questProgress, textures, port: 0,
     authenticate: async () => ({ id: '1', displayName: 'Drop test' }),
     positions: {
       load: async () => ({ x: 0.5, y: 40, z: 0.5, heading: 0, walking: false }),
@@ -131,6 +147,7 @@ test('held 3D items appear in Electron and disappear when dropped from inventory
       window.__heldMesh = !!mesh && mesh.isMesh && mesh.geometry.getAttribute('position').count > 0;
     };
     window.adv.onWorldObjects(items => window.__droppedObjects = items);
+    window.adv.onNpcs(items => window.__npcReady = items.length > 0);
     document.querySelector('#login').value = 'drop';
     document.querySelector('#password').value = 'test';
     document.querySelector('#login-form').requestSubmit(); return true; })()`);
@@ -154,5 +171,63 @@ test('held 3D items appear in Electron and disappear when dropped from inventory
   await new Promise(resolve => setTimeout(resolve, 500));
   assert.equal(await evaluate('window.__heldFrames'), heldFrames, 'held model must disappear after dropping it');
   assert.equal(objects.inventory('1').length, 1, 'drop must not be immediately collected');
+  await eventually(() => evaluate('window.__npcReady === true'));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' }));
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.querySelector('#scene > canvas') });
+    document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    true`);
+  await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden && document.querySelectorAll('#npc-items button').length === 3`));
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#npc-items button')).map(b => [b.textContent.trim(), b.disabled])`),
+    [['Gift hammer — 0 gold', false], ['Gold hammer — 5 gold', false], ['Costly hammer — 50 gold', true]]);
+  await evaluate(`document.querySelectorAll('#npc-items button')[1].click(); true`);
+  await eventually(() => evaluate(`document.querySelectorAll('#npc-items button').length === 2`));
+  assert.equal(stats.get('1').gold, 5);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
+  assert.equal(await evaluate(`document.querySelector('#npc-dialog').hidden && !document.querySelector('#character').hidden`), true);
+  assert.equal(await evaluate(`Math.abs(document.querySelector('#character').getBoundingClientRect().right - document.querySelector('#scene').getBoundingClientRect().right + 16) < 1`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
+  assert.equal(await evaluate(`document.querySelector('#character').hidden && !document.querySelector('#inventory').hidden`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); true`);
+  assert.equal(await evaluate(`document.querySelector('#inventory').hidden && !document.querySelector('#quests').hidden`), true);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#quest-list button')).map(b => b.textContent)`), ['Test Quest', 'Other Quest', 'Instant Quest']);
+  await evaluate(`document.querySelector('#quest-list button').click(); true`);
+  await eventually(() => evaluate(`!document.querySelector('#quest-step').hidden && document.querySelector('#quest-step').textContent === 'Find Test Town'`));
+  assert.equal(await evaluate(`document.querySelector('#quests').hidden`), true);
+  await eventually(() => evaluate(`!document.querySelector('#quest-direction').hidden && !document.querySelector('#quest-arrow').hidden`));
+  assert.equal(await evaluate(`document.querySelector('#quest-celebration').hidden`), true);
+  assert.ok(Math.abs(await evaluate(`parseFloat(document.querySelector('#quest-arrow').style.transform.slice(7))`) - 3 * Math.PI / 4) < 0.01);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#quest-step')).fontSize`), '17px');
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: 160 })); true`);
+  await eventually(() => evaluate(`Math.abs(parseFloat(document.querySelector('#quest-arrow').style.transform.slice(7)) - (3 * Math.PI / 4 - 0.4)) < 0.01`));
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: -160 })); true`);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); document.querySelectorAll('#quest-list button')[1].click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Get Other Item' && document.querySelector('#quest-distance').textContent === 'Location unavailable'`));
+  assert.equal(await evaluate(`document.querySelector('#quest-celebration').hidden`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); document.querySelector('#quest-list button').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Find Test Town'`));
+  assert.equal(await evaluate(`document.querySelector('#quest-celebration').hidden`), true);
+  questProgress.update('1', { x: 11, y: 40, z: 11, heading: 0, walking: false }, undefined, world, objects);
+  await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Get Quest Hammer'`));
+  await eventually(() => evaluate(`!document.querySelector('#quest-celebration').hidden && document.querySelector('#quest-celebration-title').textContent === 'Quest step completed!' && document.querySelector('#quest-celebration-steps').textContent === 'Find Test Town'`));
+  assert.equal(await evaluate(`document.querySelector('#quest-celebration-steps').getBoundingClientRect().top >= document.querySelector('#quest-celebration-title').getBoundingClientRect().bottom`), true);
+  await eventually(() => evaluate(`Math.abs(parseFloat(document.querySelector('#quest-arrow').style.transform.slice(7))) < 0.01`));
+  objects.createItem(0, { userId: '1' }, 'Quest hammer', 'test-object');
+  await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Give Quest Hammer'`));
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden && document.querySelectorAll('#npc-items button').length === 2`));
+  await evaluate(`document.querySelector('#npc-tab-give').click(); true`);
+  await eventually(() => evaluate(`Array.from(document.querySelectorAll('#npc-give-items button')).some(b => b.textContent === 'Quest hammer')`));
+  await evaluate(`Array.from(document.querySelectorAll('#npc-give-items button')).find(b => b.textContent === 'Quest hammer').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#quest-step').hidden`));
+  await eventually(() => evaluate(`document.querySelector('#quest-direction').hidden`));
+  await evaluate(`document.querySelector('#npc-tab-buy').click(); true`);
+  await eventually(() => evaluate(`Array.from(document.querySelectorAll('#npc-items button')).some(b => b.textContent.includes('Quest hammer') && b.textContent.includes('0 gold'))`));
+  await eventually(() => evaluate(`!document.querySelector('#quest-celebration').hidden && document.querySelector('#quest-celebration-title').textContent === 'Quest Completed' && document.querySelector('#quest-celebration-steps').textContent === 'Give Quest Hammer'`));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); true`);
+  assert.equal(await evaluate(`document.querySelector('#quest-list button').disabled && document.querySelector('#quest-list button').textContent.includes('completed')`), true);
+  objects.createItem(0, { userId: '1' }, 'Instant hammer', 'instant-item');
+  await evaluate(`document.querySelectorAll('#quest-list button')[2].click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#quest-celebration-title').textContent === 'Quest Completed' && document.querySelector('#quest-celebration-steps').textContent === 'Get Instant Item'`));
+  await questProgress.save();
   assert.deepEqual(exceptions, []);
 });

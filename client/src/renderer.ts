@@ -6,8 +6,9 @@ import { turnWithMouse, lookUpWithMouse, targetFace, updateFirstPersonCamera } f
 import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
+import { BearViews } from './bears.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, ObjectData, InventoryData, NpcData, EntityTextureData, StatsData } from './bridge.js';
+import type { WorldPosition, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
@@ -15,6 +16,7 @@ import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
 import { DoorViews } from './door-views.js';
 import { SignViews, pickSign } from './signs.js';
+import { FootstepCadence, GameAudio, footstepSurface } from './audio.js';
 
 const REACH = 5;
 const SWING_MS = 350;
@@ -33,6 +35,15 @@ const underwater = document.getElementById('underwater');
 const inventoryPanel = document.getElementById('inventory');
 const characterPanel = document.getElementById('character');
 const characterStats = document.getElementById('character-stats');
+const questPanel = document.getElementById('quests');
+const questList = document.getElementById('quest-list');
+const questStep = document.getElementById('quest-step');
+const questDirection = document.getElementById('quest-direction');
+const questArrow = document.getElementById('quest-arrow');
+const questDistance = document.getElementById('quest-distance');
+const questCelebration = document.getElementById('quest-celebration');
+const questCelebrationTitle = document.getElementById('quest-celebration-title');
+const questCelebrationSteps = document.getElementById('quest-celebration-steps');
 const inventoryList = document.getElementById('inventory-list');
 const inventoryEmpty = document.getElementById('inventory-empty');
 const signForm = document.querySelector<HTMLFormElement>('#sign-form');
@@ -42,9 +53,14 @@ const signText = document.querySelector<HTMLTextAreaElement>('#sign-text');
 const signError = document.getElementById('sign-error');
 const npcDialog = document.getElementById('npc-dialog');
 const npcText = document.getElementById('npc-text');
-const npcYes = document.getElementById('npc-yes');
-const npcNo = document.getElementById('npc-no');
-if (!npcDialog || !npcText || !npcYes || !npcNo) throw new Error('Missing NPC dialog elements');
+const npcItems = document.getElementById('npc-items');
+const npcGiveItems = document.getElementById('npc-give-items');
+const npcTabBuy = document.getElementById('npc-tab-buy');
+const npcTabGive = document.getElementById('npc-tab-give');
+const npcClose = document.getElementById('npc-close');
+if (!npcDialog || !npcText || !npcItems || !npcGiveItems || !npcTabBuy || !npcTabGive || !npcClose) throw new Error('Missing NPC dialog elements');
+if (!questPanel || !questList || !questStep || !questDirection || !questArrow || !questDistance || !questCelebration ||
+    !questCelebrationTitle || !questCelebrationSteps) throw new Error('Missing quest elements');
 const signCancel = document.getElementById('sign-cancel');
 if (!signForm || !signWidth || !signHeight || !signText || !signError || !signCancel) throw new Error('Missing sign dialog elements');
 if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater ||
@@ -70,6 +86,7 @@ let atlas: TextureAtlas | undefined;
 let playerMaterials: PlayerMaterials | undefined;
 let vampireMaterials: PlayerMaterials | undefined;
 let vampires: VampireViews | undefined;
+let bears: BearViews | undefined;
 let otherPlayers: VampireViews | undefined;
 // Server-controlled characters (shopkeepers and the like), one set of views per entity skin.
 const npcGroups = new Map<number, { materials: PlayerMaterials; views: VampireViews }>();
@@ -116,6 +133,32 @@ let objectLabels = new Map<number, string>();
 // The NPC being talked to and when its spoken line should disappear again.
 let talkingTo: number | undefined;
 let sayTimer: ReturnType<typeof setTimeout> | undefined;
+let shop: NpcInventoryData | undefined;
+let purchasePending = false;
+let npcTab: 'buy' | 'give' = 'buy';
+let questData: QuestData[] = [];
+let questSnapshotReceived = false;
+let celebrationTimer: ReturnType<typeof setTimeout> | undefined;
+const celebrations: { completed: boolean; steps: string[] }[] = [];
+
+function clearCelebrations(): void {
+  clearTimeout(celebrationTimer);
+  celebrationTimer = undefined;
+  celebrations.length = 0;
+  questCelebration!.hidden = true;
+}
+
+function showCelebration(): void {
+  const celebration = celebrations.shift();
+  if (!celebration) { celebrationTimer = undefined; questCelebration!.hidden = true; return; }
+  questCelebrationTitle!.textContent = celebration.completed ? 'Quest Completed' : 'Quest step completed!';
+  questCelebrationSteps!.textContent = celebration.steps.join('\n');
+  questCelebration!.hidden = false;
+  questCelebration!.classList.remove('celebrating');
+  void questCelebration!.offsetWidth;
+  questCelebration!.classList.add('celebrating');
+  celebrationTimer = setTimeout(showCelebration, 4000);
+}
 let worldObjects: ObjectData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
@@ -139,6 +182,8 @@ let lastSwing = 0;
 let inventoryTab: 'objects' | 'blocks' = 'objects';
 const cameraOffset = new THREE.Vector3(0, 0, 1);
 const playerView = createPlayerView();
+const audio = new GameAudio();
+const footsteps = new FootstepCadence();
 playerView.visible = false;
 scene.add(playerView);
 let terrain = new Terrain(regionSize);
@@ -185,6 +230,10 @@ const setCharacterOpen = (open: boolean): void => {
   characterPanel.hidden = !open;
   keys.clear();
   if (open) {
+    inventoryPanel.hidden = true;
+    questPanel.hidden = true;
+    closeNpcDialog();
+    closeSignForm();
     renderCharacter();
     document.exitPointerLock();
   } else if (connected && player.spawned && deathScreen?.hidden !== false) {
@@ -196,11 +245,51 @@ const setInventoryOpen = (open: boolean): void => {
   inventoryPanel.hidden = !open;
   keys.clear();
   if (open) {
+    if (characterPanel) characterPanel.hidden = true;
+    questPanel.hidden = true;
+    closeNpcDialog();
+    closeSignForm();
     document.exitPointerLock();
   } else if (connected && player.spawned) {
     void renderer.domElement.requestPointerLock().catch(() => undefined);
   }
 };
+
+function renderQuests(): void {
+  questList!.replaceChildren();
+  for (const quest of questData) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = quest.name + (quest.completed ? ' (completed)' : quest.active ? ' (current)' : '');
+    button.disabled = quest.completed;
+    button.classList.toggle('active', quest.active);
+    button.addEventListener('click', () => {
+      if (quest.completed) return;
+      void window.adv.selectQuest(quest.id).catch(error => { status!.textContent = (error as Error).message; });
+      setQuestOpen(false);
+    });
+    row.append(button);
+    questList!.append(row);
+  }
+  if (!questData.length) questList!.textContent = 'No quests available.';
+  const active = questData.find(quest => quest.active);
+  questStep!.textContent = active?.step ?? '';
+  questStep!.hidden = !connected || !active || deathScreen?.hidden === false;
+}
+
+function setQuestOpen(open: boolean): void {
+  questPanel!.hidden = !open;
+  keys.clear();
+  if (open) {
+    inventoryPanel!.hidden = true;
+    if (characterPanel) characterPanel.hidden = true;
+    closeNpcDialog();
+    closeSignForm();
+    renderQuests();
+    document.exitPointerLock();
+  } else recaptureMouse();
+}
 
 const renderInventory = (): void => {
   inventoryList.replaceChildren();
@@ -283,6 +372,7 @@ function updateStream(): Promise<void> {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  audio.start();
   const generation = ++connectionGeneration;
   submit.disabled = true;
   status.textContent = 'Connecting...';
@@ -348,9 +438,12 @@ form.addEventListener('submit', async event => {
     vampireMaterials = loadedVampire;
     entityTextures = result.entities;
     if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
+    bears = new BearViews(scene);
     otherPlayers = new VampireViews(scene, loadedPlayer, { name: 'player', vampire: false, smoothing: 0.25 });
     playerView.applyMaterials(loadedPlayer);
     connected = true;
+    applyNpcs();
+    renderQuests();
     regionSize = result.regionSize;
     radius = result.radius;
     position.x = result.position?.x ?? 0.5;
@@ -389,6 +482,7 @@ disconnect.addEventListener('click', () => void window.adv.disconnect());
 window.adv.onStats(stats => {
   if (!statsBox || !deathScreen) return;
   currentStats = stats;
+  renderShop();
   if (characterPanel?.hidden === false) renderCharacter();
   statsBox.hidden = false;
   statsBox.textContent = `HP ${stats.health}/${stats.maxHealth}  Gold ${stats.gold}`;
@@ -396,6 +490,14 @@ window.adv.onStats(stats => {
   if (stats.health === 0 && deathScreen.hidden) {
     deathScreen.hidden = false;
     keys.clear();
+    inventoryPanel.hidden = true;
+    if (characterPanel) characterPanel.hidden = true;
+    questPanel.hidden = true;
+    questStep.hidden = true;
+    questDirection.hidden = true;
+    clearCelebrations();
+    closeNpcDialog();
+    closeSignForm();
     document.exitPointerLock();
   }
 });
@@ -404,6 +506,7 @@ window.adv.onStatus(message => {
   if (message === 'Disconnected') {
     connectionGeneration++;
     connected = false;
+    audio.stop();
     submit.disabled = false;
     form.hidden = false;
     loginInput.focus();
@@ -415,6 +518,12 @@ window.adv.onStatus(message => {
     crosshair.hidden = true;
     if (statsBox) statsBox.hidden = true;
     if (characterPanel) characterPanel.hidden = true;
+    questPanel.hidden = true;
+    questStep.hidden = true;
+    questDirection.hidden = true;
+    clearCelebrations();
+    questData = [];
+    questSnapshotReceived = false;
     currentStats = undefined;
     if (deathScreen) deathScreen.hidden = true;
     document.exitPointerLock();
@@ -432,6 +541,8 @@ window.adv.onStatus(message => {
     if (playerMaterials) { disposePlayerMaterials(playerMaterials); playerMaterials = undefined; }
     vampires?.dispose();
     vampires = undefined;
+    bears?.dispose();
+    bears = undefined;
     otherPlayers?.dispose();
     otherPlayers = undefined;
     clearNpcs();
@@ -450,6 +561,22 @@ window.adv.onStatus(message => {
 window.adv.onActors(actors => {
   if (connected) vampires?.snapshot(actors);
 });
+window.adv.onBears(actors => {
+  if (connected) bears?.snapshot(actors);
+});
+window.adv.onQuests(quests => {
+  if (questSnapshotReceived) {
+    for (const quest of quests) {
+      if (quest.recentSteps?.length && deathScreen?.hidden !== false) {
+        celebrations.push({ completed: quest.completed, steps: quest.recentSteps });
+      }
+    }
+    if (celebrations.length && !celebrationTimer) showCelebration();
+  }
+  questSnapshotReceived = true;
+  questData = quests;
+  renderQuests();
+});
 window.adv.onWorldObjects(objects => {
   worldObjects = objects;
   objectViews?.setObjects(objects);
@@ -458,19 +585,28 @@ window.adv.onObjectLabels(labels => {
   objectLabels = new Map(labels.map(label => [label.id, label.text]));
   objectViews?.setLabels(labels);
   renderInventory();
+  renderShop();
 });
 window.adv.onNpcSay(say => {
   if (!connected || say.npc !== talkingTo) return;
   clearTimeout(sayTimer);
+  purchasePending = false;
+  renderShop();
   npcText.textContent = say.text;
+  inventoryPanel.hidden = true;
+  if (characterPanel) characterPanel.hidden = true;
+  questPanel.hidden = true;
+  closeSignForm();
+  keys.clear();
   npcDialog.hidden = false;
-  npcYes.hidden = npcNo.hidden = !say.offer;
-  if (say.offer) {
-    document.exitPointerLock();
-  } else {
-    // A plain remark fades on its own; the mouse stays captured.
-    sayTimer = setTimeout(closeNpcDialog, 4000);
-  }
+  npcClose.hidden = false;
+  document.exitPointerLock();
+});
+window.adv.onNpcInventory(data => {
+  if (!connected || data.npc !== talkingTo) return;
+  shop = data;
+  purchasePending = false;
+  renderShop();
 });
 window.adv.onHeld(item => {
   heldId = item || undefined;
@@ -479,14 +615,14 @@ window.adv.onHeld(item => {
 window.adv.onInventory(items => {
   inventory = items;
   renderInventory();
+  renderShop();
 });
 window.adv.onSigns(signs => {
   if (connected) signViews?.setSigns(signs);
 });
 window.adv.onNpcs(npcs => {
-  if (!connected) return;
   latestNpcs = npcs;
-  applyNpcs();
+  if (connected) applyNpcs();
 });
 window.adv.onPlayers(players => {
   if (connected) otherPlayers?.snapshot(players);
@@ -508,7 +644,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcYes.hidden)) return;
+  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -538,14 +674,15 @@ renderer.domElement.addEventListener('mousedown', event => {
   };
   const held = inventory.find(item => item.id === heldId);
   const isPlaceableHeld = held !== undefined && placeableDefs.has(held.def);
+  const npcFace = targetFace(position, heading, pitch, REACH, aim, EMPTY);
+  const npc = pickNpc(position, heading, pitch, REACH, latestNpcs);
+  if (npc && (!npcFace || npc.distance <= npcFace.distance)) {
+    talkingTo = npc.id;
+    void window.adv.talkNpc(npc.id).catch(() => undefined);
+    return;
+  }
   if (event.button === 2) {
-    const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
-    const npc = pickNpc(position, heading, pitch, REACH, latestNpcs);
-    if (npc && (!face || npc.distance <= face.distance)) {
-      talkingTo = npc.id;
-      void window.adv.talkNpc(npc.id).catch(() => undefined);
-      return;
-    }
+    const face = npcFace;
     if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
     return;
   }
@@ -585,7 +722,15 @@ window.addEventListener('keydown', event => {
     if (!event.repeat) setCharacterOpen(!!characterPanel?.hidden);
     return;
   }
-  if (!inventoryPanel.hidden || characterPanel?.hidden === false) return;
+  if (event.code === 'KeyQ') {
+    if (!event.repeat) setQuestOpen(questPanel.hidden);
+    return;
+  }
+  if (!inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
+  if (event.code === 'KeyM') {
+    if (!event.repeat) status.textContent = `Music ${audio.toggleMusic() ? 'on' : 'off'}`;
+    return;
+  }
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft'].includes(event.code)) {
     event.preventDefault();
     if (event.code === 'Space' && !event.repeat && !keys.has('Space')) {
@@ -600,26 +745,83 @@ window.addEventListener('blur', () => keys.clear());
 
 function closeNpcDialog(): void {
   clearTimeout(sayTimer);
+  if (talkingTo !== undefined && connected) void window.adv.endTalk(talkingTo).catch(() => undefined);
   npcDialog!.hidden = true;
+  npcItems!.replaceChildren();
+  npcGiveItems!.replaceChildren();
+  shop = undefined;
+  purchasePending = false;
+  npcTab = 'buy';
   talkingTo = undefined;
 }
 
-// Answering is a click, which lets the view take the mouse back that the offer released.
 function recaptureMouse(): void {
-  if (connected && player.spawned) void renderer.domElement.requestPointerLock().catch(() => undefined);
+  if (connected && player.spawned && inventoryPanel!.hidden && questPanel!.hidden && characterPanel?.hidden !== false && signForm!.hidden && deathScreen?.hidden !== false)
+    void renderer.domElement.requestPointerLock().catch(() => undefined);
 }
 
-npcYes.addEventListener('click', () => {
-  const npc = talkingTo;
-  npcYes.hidden = npcNo.hidden = true;
-  recaptureMouse();
-  if (npc !== undefined) void window.adv.takeNpcItem(npc).catch(() => undefined);
-});
-npcNo.addEventListener('click', () => {
-  if (talkingTo !== undefined) void window.adv.endTalk(talkingTo).catch(() => undefined);
+npcClose.addEventListener('click', () => {
   closeNpcDialog();
   recaptureMouse();
 });
+npcTabBuy.addEventListener('click', () => { npcTab = 'buy'; renderShop(); });
+npcTabGive.addEventListener('click', () => { npcTab = 'give'; renderShop(); });
+
+function renderShop(): void {
+  npcItems!.replaceChildren();
+  npcGiveItems!.replaceChildren();
+  npcItems!.hidden = npcTab !== 'buy';
+  npcGiveItems!.hidden = npcTab !== 'give';
+  npcTabBuy!.classList.toggle('active', npcTab === 'buy');
+  npcTabGive!.classList.toggle('active', npcTab === 'give');
+  npcTabBuy!.setAttribute('aria-selected', String(npcTab === 'buy'));
+  npcTabGive!.setAttribute('aria-selected', String(npcTab === 'give'));
+  for (const item of inventory) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    const icon = objectIcons.get(item.def);
+    button.type = 'button';
+    button.disabled = purchasePending || talkingTo === undefined;
+    if (icon) button.append(drawIcon(icon));
+    button.append(document.createTextNode(objectLabels.get(item.id) ?? icon?.name ?? 'Unknown object'));
+    button.addEventListener('click', () => {
+      if (talkingTo === undefined || button.disabled) return;
+      purchasePending = true;
+      renderShop();
+      void window.adv.giveNpcItem(talkingTo, item.id).catch(error => {
+        purchasePending = false;
+        status!.textContent = (error as Error).message;
+        renderShop();
+      });
+    });
+    row.append(button);
+    npcGiveItems!.append(row);
+  }
+  if (!inventory.length) npcGiveItems!.textContent = 'Nothing to give.';
+  if (!shop) return;
+  for (const item of shop.items) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.disabled = purchasePending || (item.cost > 0 && (currentStats === undefined || item.cost > currentStats.gold));
+    const icon = objectIcons.get(item.def);
+    if (icon) button.append(drawIcon(icon));
+    button.append(document.createTextNode(`${item.name} — ${item.cost} gold`));
+    button.addEventListener('click', () => {
+      if (!shop || button.disabled) return;
+      purchasePending = true;
+      renderShop();
+      void window.adv.buyNpcItem(shop.npc, item.id).catch(error => {
+        purchasePending = false;
+        status!.textContent = (error as Error).message;
+        renderShop();
+      });
+    });
+    row.append(button);
+    npcItems!.append(row);
+  }
+  if (!shop.items.length) npcItems!.textContent = 'No items available.';
+}
 
 function closeSignForm(): void {
   pendingSign = undefined;
@@ -632,6 +834,10 @@ function openSignForm(item: number, block: WorldPosition, before: WorldPosition)
   const normal = { x: before.x - block.x, y: before.y - block.y, z: before.z - block.z };
   const face = normal.y === 0 ? [[0, 1], [1, 0], [0, -1], [-1, 0]].findIndex(([x, z]) => x === normal.x && z === normal.z) : -1;
   if (face < 0) { status!.textContent = 'A sign must be attached to the side of a wall.'; return; }
+  inventoryPanel!.hidden = true;
+  questPanel!.hidden = true;
+  if (characterPanel) characterPanel.hidden = true;
+  closeNpcDialog();
   pendingSign = { item, x: before.x, y: before.y, z: before.z, face };
   signWidth!.value = '1';
   signHeight!.value = '1';
@@ -673,6 +879,7 @@ renderer.setAnimationLoop((time) => {
   previousTime = time;
   if (connected) {
     vampires?.update(dt);
+    bears?.update(dt);
     otherPlayers?.update(dt);
     for (const group of npcGroups.values()) group.views.update(dt);
     doorViews?.update(dt);
@@ -689,12 +896,29 @@ renderer.setAnimationLoop((time) => {
     const oldX = position.x;
     const oldZ = position.z;
     player.update(dx, dz, dt, Number(keys.has('Space')) - Number(keys.has('ShiftLeft')));
-    walking = Math.hypot(position.x - oldX, position.z - oldZ) > 1e-4;
-    playerView.updateWalking(Math.hypot(position.x - oldX, position.z - oldZ), dt, player.grounded);
+    const moved = Math.hypot(position.x - oldX, position.z - oldZ);
+    walking = moved > 1e-4;
+    playerView.updateWalking(moved, dt, player.grounded);
+    if (footsteps.update(moved, player.grounded && !player.flying)) {
+      const surface = footstepSurface(position, (x, y, z) => terrain.getBlock(x, y, z));
+      if (surface) audio.footstep(surface);
+    }
     // Hide the local avatar so the eye-level camera cannot see inside its head.
     playerView.visible = false;
     playerView.position.set(position.x, position.y, position.z);
     playerView.rotation.y = heading;
+    const activeQuest = questData.find(quest => quest.active);
+    const target = activeQuest?.target;
+    questDirection.hidden = !activeQuest || deathScreen?.hidden === false;
+    if (activeQuest && target) {
+      const dx = target.x - position.x, dz = target.z - position.z;
+      questArrow.hidden = false;
+      questArrow.style.transform = `rotate(${Math.atan2(dx, -dz) + heading}rad)`;
+      questDistance.textContent = `${Math.round(Math.hypot(dx, dz))} blocks`;
+    } else {
+      questArrow.hidden = true;
+      questDistance.textContent = activeQuest ? 'Location unavailable' : '';
+    }
     if (time - lastMove > 200 && !movePending) {
       lastMove = time;
       movePending = true;
@@ -715,7 +939,7 @@ renderer.setAnimationLoop((time) => {
   }
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
-  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires`;
+  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires | ${bears?.size ?? 0} bears`;
   renderer.render(scene, camera);
   if (connected && player.spawned && heldView?.visible) {
     heldView.update(camera, dt);

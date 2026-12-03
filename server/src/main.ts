@@ -15,7 +15,8 @@ import { PlayerStatsStore } from './stats.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
 import { startWorldAutosave } from './world-autosave.js';
-import { initializeTowns } from './quests.js';
+import { initializeTowns, restoreNpcPrices, restoreQuestWorld } from './quests.js';
+import { QuestProgress } from './quest-progress.js';
 import { log, parseLogLevel } from './logger.js';
 import { Npcs } from './npcs.js';
 import { EMPTY } from '@adv/protocol';
@@ -34,10 +35,10 @@ async function main(): Promise<void> {
   if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
-  const { worldDir, quests, ...textures } = await loadTextures();
+  const { worldDir, quests, questDefinitions, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
-    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'time.json']) await rm(path.join(worldDir, file), { force: true });
+    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json']) await rm(path.join(worldDir, file), { force: true });
     log.info(`Cleared existing world data in ${worldDir}`);
   }
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
@@ -52,10 +53,14 @@ async function main(): Promise<void> {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
   const towns = initializeTowns(world, quests, objects);
-  if (towns.length) {
+  const pricesRestored = restoreNpcPrices(world, quests);
+  const restored = restoreQuestWorld(world, quests, objects);
+  if (restored.objectsChanged) await objects.save();
+  if (towns.length || pricesRestored || restored.worldChanged) {
     await world.save(filename);
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
   }
+  const questProgress = await QuestProgress.open(worldDir, questDefinitions);
   const passable = new Set(textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name),
     type => type !== EMPTY && !passable.has(type));
@@ -63,7 +68,7 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats,
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress,
       positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state) } });
   } catch (error) {
     await database.pool.end();
@@ -135,6 +140,7 @@ async function main(): Promise<void> {
       await world.save(filename);
       await clock.save();
       await stats.save();
+      await questProgress.save();
       log.info(`Saved ${world.size} regions to ${filename}`);
     } catch (error) {
       log.error('Shutdown/save failed:', (error as Error).message);

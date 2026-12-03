@@ -16,7 +16,7 @@ const FILE = 'objects.json';
 export const ATTRACT_RANGE = 2;
 export const ATTRACT_SPEED = 6;
 
-interface Stored { id: number; name: string; label?: string; block?: number; userId?: string; x?: number; y?: number; z?: number }
+interface Stored { id: number; name: string; label?: string; questRef?: string; block?: number; userId?: string; npcHome?: number; npcSlot?: number; x?: number; y?: number; z?: number }
 
 // Objects live either in the world (a free block above a solid block) or in a player's inventory.
 export class ObjectStore {
@@ -44,9 +44,13 @@ export class ObjectStore {
         const block = Number.isInteger(object.block) && object.block >= 0 && object.block < EMPTY ? object.block : undefined;
         if (!Number.isSafeInteger(object.id) || (block === undefined && !names.includes(object.name))) continue;
         const where = typeof object.userId === 'string' ? { userId: object.userId } :
+          Number.isInteger(object.npcHome) && object.npcHome > 0 && Number.isInteger(object.npcSlot) && object.npcSlot > 0 && object.npcSlot <= 0xffff &&
+            ![...store.objects.values()].some(item => item.npcHome === object.npcHome && item.npcSlot === object.npcSlot) ?
+            { npcHome: object.npcHome, npcSlot: object.npcSlot } :
           [object.x, object.y, object.z].every(Number.isInteger) ? { x: object.x, y: object.y, z: object.z } : undefined;
         if (where) store.objects.set(object.id, { id: object.id, name: block === undefined ? object.name : '', ...(block === undefined ? {} : { block }),
-          ...(block === undefined && validObjectLabel(object.label) ? { label: object.label } : {}), ...where });
+          ...(block === undefined && validObjectLabel(object.label) ? { label: object.label } : {}),
+          ...(block === undefined && typeof object.questRef === 'string' && object.questRef.length > 0 && object.questRef.length <= 1024 ? { questRef: object.questRef } : {}), ...where });
         store.nextId = Math.max(store.nextId, object.id + 1);
       }
     } catch (error) {
@@ -131,11 +135,67 @@ export class ObjectStore {
   }
 
   // A quest item: an object of the given definition index, optionally with its own name, lying in a cell or carried by a user.
-  createItem(def: number, where: { at: Position } | { userId: string }, label?: string): boolean {
-    if (!Number.isInteger(def) || def < 0 || def >= this.names.length || (label !== undefined && !validObjectLabel(label))) return false;
-    const base = { id: this.nextId, name: this.names[def], ...(label === undefined ? {} : { label }) };
+  createItem(def: number, where: { at: Position } | { userId: string }, label?: string, questRef?: string): boolean {
+    if (!Number.isInteger(def) || def < 0 || def >= this.names.length || (label !== undefined && !validObjectLabel(label)) ||
+        (questRef !== undefined && (!questRef.length || questRef.length > 1024))) return false;
+    const base = { id: this.nextId, name: this.names[def], ...(label === undefined ? {} : { label }), ...(questRef === undefined ? {} : { questRef }) };
     this.objects.set(this.nextId, 'at' in where ? { ...base, x: where.at.x, y: where.at.y, z: where.at.z } : { ...base, userId: where.userId });
     this.nextId++;
+    this.change();
+    return true;
+  }
+
+  hasQuestItem(userId: string, questRef: string): boolean {
+    return [...this.objects.values()].some(item => item.userId === userId && item.questRef === questRef);
+  }
+
+  hasQuestRef(questRef: string): boolean {
+    return [...this.objects.values()].some(item => item.questRef === questRef);
+  }
+
+  questItemLocation(questRef: string): { x: number; z: number } | { userId: string } | { npcHome: number } | undefined {
+    const item = [...this.objects.values()].find(object => object.questRef === questRef);
+    if (!item) return undefined;
+    if (item.userId !== undefined) return { userId: item.userId };
+    if (item.npcHome !== undefined) return { npcHome: item.npcHome };
+    if (item.x !== undefined && item.z !== undefined) return { x: item.x + 0.5, z: item.z + 0.5 };
+    return undefined;
+  }
+
+  npcInventory(home: number): { id: number; def: number; label?: string; questRef?: string }[] {
+    return [...this.objects.values()].flatMap(item => item.npcHome === home && item.npcSlot !== undefined ?
+      [{ id: item.npcSlot, def: this.def(item), ...(item.label ? { label: item.label } : {}), ...(item.questRef ? { questRef: item.questRef } : {}) }] : []);
+  }
+
+  giveNpc(userId: string, itemId: number, home: number, existingSlots: number[]): { questRef?: string } | undefined {
+    const item = this.objects.get(itemId);
+    if (!item || item.userId !== userId) return undefined;
+    const used = new Set([...existingSlots, ...this.npcInventory(home).map(entry => entry.id)]);
+    if (used.size >= 64) return undefined;
+    let slot = 1;
+    while (used.has(slot)) slot++;
+    delete item.userId;
+    item.npcHome = home;
+    item.npcSlot = slot;
+    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.change();
+    return { ...(item.questRef ? { questRef: item.questRef } : {}) };
+  }
+
+  takeNpc(userId: string, home: number, slot: number): boolean {
+    const item = [...this.objects.values()].find(object => object.npcHome === home && object.npcSlot === slot);
+    if (!item) return false;
+    delete item.npcHome; delete item.npcSlot;
+    item.userId = userId;
+    this.change();
+    return true;
+  }
+
+  restoreQuestItem(questRef: string, def: number, label?: string): boolean {
+    const matches = [...this.objects.values()].filter(item => item.block === undefined && item.name === this.names[def] &&
+      item.label === label && (item.questRef === undefined || item.questRef === questRef));
+    if (matches.length !== 1 || matches[0].questRef !== undefined) return false;
+    matches[0].questRef = questRef;
     this.change();
     return true;
   }

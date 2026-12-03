@@ -2,12 +2,13 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, decodeNpcSay, decodeObjectLabels, decodeStats, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, decodeObjectLabels, decodeStats, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
 import { Npcs } from '../dist/npcs.js';
 import { PlayerStatsStore } from '../dist/stats.js';
+import { QuestProgress } from '../dist/quest-progress.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -482,6 +483,7 @@ test('a quest NPC offers its object on talking and gives it, once, to a player w
     world, port: 0, objects, npcs, authenticate: auth,
     textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [{ name: 'axe', type: 'axe', png: Buffer.from([9]) }] }
   });
+
   t.after(() => service.close());
   const p = await peer(service.port);
   p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
@@ -506,6 +508,235 @@ test('a quest NPC offers its object on talking and gives it, once, to a player w
   p.socket.write(frame(Opcode.TalkNpc, 8, encodeHold(1)));
   assert.equal((await say()).offer, false);
 });
+test('NPC purchases validate conversation, stock and gold, then remove only the chosen item', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-shop-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
+  const stats = await PlayerStatsStore.open(dir);
+  const world = new WorldStore(7);
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 3, minZ: 0, maxZ: 3, spawnX: 1, spawnZ: 1,
+    stock: [{ id: 1, object: 0, label: 'Free axe', cost: 0 }, { id: 2, object: 0, label: 'Fine axe', cost: 5 }, { id: 3, object: 0, label: 'Expensive axe', cost: 20 }] });
+  const npcs = new Npcs(world, () => 0);
+  const service = await startServer({ world, port: 0, objects, npcs, stats,
+    authenticate: async (login, password) => login === 'bob' ? { id: '2', displayName: 'Bob' } : auth(login, password),
+    textures: { ...textures, objects: [{ name: 'axe', type: 'axe', png: Buffer.from([9]) }] } });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 1.5, y: 40, z: 4.5, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.BuyNpcItem, 5, encodeNpcPurchase(1, 2)));
+  p.socket.write(frame(Opcode.TalkNpc, 6, encodeHold(1)));
+  assert.equal(decodeNpcSay(await next(Opcode.NpcSay)).offer, true);
+  assert.deepEqual(decodeNpcInventory(await next(Opcode.NpcInventory)).items.map(item => item.cost), [0, 5, 20]);
+  const other = await peer(service.port);
+  const otherNext = async opcode => { for (;;) { const m = await other.next(); if (m.opcode === opcode) return m.body; } };
+  other.socket.write(frame(Opcode.Login, 1, encodeLogin('bob', 'correct')));
+  await otherNext(Opcode.Welcome);
+  other.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 1.5, y: 40, z: 4.5, heading: 0, walking: false })));
+  other.socket.write(frame(Opcode.TalkNpc, 6, encodeHold(1)));
+  await otherNext(Opcode.NpcSay);
+  assert.equal(decodeNpcInventory(await otherNext(Opcode.NpcInventory)).items.length, 3);
+  assert.equal(stats.get('1').gold, 10);
+  p.socket.write(frame(Opcode.BuyNpcItem, 7, encodeNpcPurchase(1, 3)));
+  assert.match(decodeNpcSay(await next(Opcode.NpcSay)).text, /enough gold/);
+  assert.equal(stats.get('1').gold, 10);
+  assert.equal(world.npcHomes[0].stock.length, 3);
+  p.socket.write(frame(Opcode.BuyNpcItem, 8, encodeNpcPurchase(1, 2)));
+  assert.deepEqual(decodeNpcInventory(await next(Opcode.NpcInventory)).items.map(item => item.id), [1, 3]);
+  assert.deepEqual(decodeNpcInventory(await otherNext(Opcode.NpcInventory)).items.map(item => item.id), [1, 3]);
+  assert.equal(stats.get('1').gold, 5);
+  assert.ok(objects.labels(objects.inventory('1').map(item => item.id)).some(label => label.text === 'Fine axe'));
+  p.socket.write(frame(Opcode.BuyNpcItem, 9, encodeNpcPurchase(1, 2)));
+  assert.deepEqual(decodeNpcInventory(await next(Opcode.NpcInventory)).items.map(item => item.id), [1, 3]);
+  assert.equal(stats.get('1').gold, 5);
+  p.socket.write(frame(Opcode.BuyNpcItem, 10, encodeNpcPurchase(1, 1)));
+  assert.deepEqual(decodeNpcInventory(await next(Opcode.NpcInventory)).items.map(item => item.id), [3]);
+  assert.equal(stats.get('1').gold, 5);
+  await world.save(path.join(dir, 'world.gz'));
+  assert.deepEqual((await WorldStore.load(path.join(dir, 'world.gz'), 0)).npcHomes[0].stock.map(item => item.id), [3]);
+});
+test('quest advances on reported town entry and purchase of the indexed NPC item', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-network-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const world = new WorldStore(7);
+  world.addTown({ key: 'town', x: 10, z: 0, level: 39, width: 4, length: 4, height: 8 });
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 11, maxX: 11, minZ: 1, maxZ: 1, spawnX: 11, spawnZ: 1,
+    gives: { object: 0, label: 'Quest axe', cost: 5, questRef: 'quest-axe' } });
+  const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
+  const stats = await PlayerStatsStore.open(dir);
+  const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'A quest', steps: [
+    { type: 'find-town', target: 'town', text: 'Find the town' },
+    { type: 'get-object', target: 'quest-axe', text: 'Get the axe' }
+  ] }]);
+  const service = await startServer({ world, objects, stats, questProgress, npcs: new Npcs(world, () => 0), port: 0, authenticate: auth,
+    textures: { ...textures, objects: [{ name: 'axe', type: 'axe', png: Buffer.from([9]) }] } });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome);
+  assert.equal(decodeQuests(await next(Opcode.Quests))[0].active, false);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0.5, y: 40, z: 1.5, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.SelectQuest, 4, encodeSelectQuest(0)));
+  const townQuest = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(townQuest.step, 'Find the town');
+  assert.deepEqual(townQuest.target, { x: 12, z: 2 });
+  assert.equal(townQuest.progress, 0);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 10.5, y: 40, z: 1.5, heading: 0, walking: true })));
+  const itemQuest = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(itemQuest.step, 'Get the axe');
+  assert.deepEqual(itemQuest.target, { x: 11.5, z: 1.5 });
+  assert.equal(itemQuest.progress, 1);
+  assert.deepEqual(itemQuest.recentSteps, ['Find the town']);
+  p.socket.write(frame(Opcode.TalkNpc, 4, encodeHold(1)));
+  await next(Opcode.NpcInventory);
+  p.socket.write(frame(Opcode.BuyNpcItem, 4, encodeNpcPurchase(1, 1)));
+  const completed = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(completed.completed, true);
+  assert.equal(completed.active, false);
+  assert.equal(completed.progress, 2);
+  assert.deepEqual(completed.recentSteps, ['Get the axe']);
+  assert.equal(stats.get('1').gold, 5);
+  await questProgress.save();
+});
+
+test('quest update reports every step completed in one movement', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-multiple-'));
+  const world = new WorldStore(7);
+  world.addTown({ key: 'town', x: 10, z: 0, level: 39, width: 4, length: 4, height: 8 });
+  const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'A quest', steps: [
+    { type: 'find-town', target: 'town', text: 'First step' },
+    { type: 'find-town', target: 'town', text: 'Last step' }
+  ] }]);
+  const service = await startServer({ world, questProgress, port: 0, authenticate: auth, textures });
+  t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome);
+  await next(Opcode.Quests);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 0, y: 40, z: 1, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.SelectQuest, 4, encodeSelectQuest(0)));
+  await next(Opcode.Quests);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 11, y: 40, z: 1, heading: 0, walking: true })));
+  const completed = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(completed.completed, true);
+  assert.deepEqual(completed.recentSteps, ['First step', 'Last step']);
+});
+
+test('quest target follows another player and a dropped item, or reports an unknown location', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-target-'));
+  const world = new WorldStore(7);
+  const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
+  objects.createItem(0, { userId: 'bob' }, 'Quest axe', 'quest-axe');
+  const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'A quest', steps: [
+    { type: 'get-object', target: 'quest-axe', text: 'Get the axe' }
+  ] }]);
+  const service = await startServer({ world, objects, questProgress, port: 0,
+    authenticate: async login => ({ id: login, displayName: login }), textures });
+  t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });
+  const alice = await peer(service.port);
+  const waitForTarget = async predicate => {
+    for (;;) {
+      const message = await alice.next();
+      if (message.opcode !== Opcode.Quests) continue;
+      const quest = decodeQuests(message.body)[0];
+      if (quest.active && predicate(quest.target)) return quest;
+    }
+  };
+  alice.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await alice.next()).opcode, Opcode.Welcome);
+  alice.socket.write(frame(Opcode.SelectQuest, 4, encodeSelectQuest(0)));
+  await waitForTarget(target => target === undefined);
+  const bob = await peer(service.port);
+  bob.socket.write(frame(Opcode.Login, 1, encodeLogin('bob', 'correct')));
+  await bob.next();
+  bob.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 8.5, y: 40, z: 2.5, heading: 0, walking: false })));
+  await waitForTarget(target => target?.x === 8.5 && target.z === 2.5);
+  bob.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 9.5, y: 40, z: 3.5, heading: 0, walking: false })));
+  await waitForTarget(target => target?.x === 9.5 && target.z === 3.5);
+  assert.equal(objects.drop('bob', objects.inventory('bob')[0].id, { x: 20, y: 40, z: -2 }), true);
+  await waitForTarget(target => target?.x === 20.5 && target.z === -1.5);
+});
+
+test('giving items to NPCs transfers ownership and only the specified handoff advances the quest', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-npc-give-'));
+  const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
+  objects.createItem(0, { userId: '1' }, 'Quest axe', 'quest-axe');
+  objects.createItem(0, { userId: '1' }, 'Ordinary axe');
+  objects.createItem(0, { userId: 'other' }, 'Other axe');
+  objects.addBlock(2, { x: 20, y: 40, z: 20 });
+  objects.pickup('1', { x: 20.5, y: 40, z: 20.5, heading: 0, walking: false });
+  const world = new WorldStore(7);
+  for (const [x, questRef] of [[0, 'target-npc'], [12, 'wrong-npc']]) world.addNpcHome({
+    entity: 'shopkeeper', questRef, y: 40, minX: x, maxX: x, minZ: 0, maxZ: 0, spawnX: x, spawnZ: 0
+  });
+  const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'Deliver', steps: [
+    { type: 'give-object', target: 'target-npc', object: 'quest-axe', text: 'Deliver the axe' }
+  ] }]);
+  const service = await startServer({ world, objects, questProgress, npcs: new Npcs(world, () => 0), port: 0, authenticate: auth,
+    textures: { ...textures, objects: [{ name: 'axe', type: 'axe', png: Buffer.from([9]) }] } });
+  t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  const talk = async (id, x) => {
+    p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x, y: 40, z: 0.5, heading: 0, walking: false })));
+    p.socket.write(frame(Opcode.TalkNpc, 4, encodeHold(id)));
+    await next(Opcode.NpcSay);
+    return decodeNpcInventory(await next(Opcode.NpcInventory));
+  };
+  const give = async (npc, item) => {
+    p.socket.write(frame(Opcode.GiveNpcItem, 4, encodeNpcGive(npc, item)));
+    return decodeNpcSay(await next(Opcode.NpcSay));
+  };
+  const take = async (npc, item) => {
+    p.socket.write(frame(Opcode.BuyNpcItem, 4, encodeNpcPurchase(npc, item)));
+    await next(Opcode.NpcSay);
+    await next(Opcode.NpcInventory);
+  };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome); await next(Opcode.Quests);
+  p.socket.write(frame(Opcode.SelectQuest, 4, encodeSelectQuest(0)));
+  const selected = decodeQuests(await next(Opcode.Quests))[0];
+  assert.deepEqual(selected.target, { x: 0.5, z: 0.5 });
+  const questId = objects.inventory('1').find(item => objects.labels([item.id])[0]?.text === 'Quest axe').id;
+  const ordinaryId = objects.inventory('1').find(item => objects.labels([item.id])[0]?.text === 'Ordinary axe').id;
+  const otherId = objects.inventory('other')[0].id;
+  const blockId = objects.inventory('1').find(item => item.def === (BLOCK_DEF | 2)).id;
+  objects.setHeld('1', questId);
+  assert.deepEqual((await talk(1, 0.5)).items, []);
+  assert.match((await give(1, otherId)).text, /cannot take/);
+  await give(1, ordinaryId);
+  let stock = decodeNpcInventory(await next(Opcode.NpcInventory));
+  assert.equal(questProgress.snapshot('1')[0].completed, false);
+  assert.equal(stock.items[0].cost, 0);
+  await take(1, stock.items[0].id);
+  await talk(2, 12.5);
+  await give(2, questId);
+  stock = decodeNpcInventory(await next(Opcode.NpcInventory));
+  assert.equal(questProgress.snapshot('1')[0].completed, false);
+  assert.equal(objects.heldBy('1'), 0);
+  await take(2, stock.items[0].id);
+  await talk(1, 0.5);
+  p.socket.write(frame(Opcode.GiveNpcItem, 4, encodeNpcGive(1, questId)));
+  assert.deepEqual(decodeQuests(await next(Opcode.Quests))[0].recentSteps, ['Deliver the axe']);
+  await next(Opcode.NpcSay);
+  stock = decodeNpcInventory(await next(Opcode.NpcInventory));
+  assert.equal(questProgress.snapshot('1')[0].completed, true);
+  assert.equal(stock.items[0].name, 'Quest axe');
+  await objects.save();
+  assert.equal((await ObjectStore.open(dir, ['axe'], ['axe'])).npcInventory(1)[0].questRef, 'quest-axe');
+  await take(1, stock.items[0].id);
+  assert.equal(objects.hasQuestItem('1', 'quest-axe'), true);
+  await give(1, blockId);
+  stock = decodeNpcInventory(await next(Opcode.NpcInventory));
+  assert.equal(stock.items[0].def, BLOCK_DEF | 2);
+  await take(1, stock.items[0].id);
+  assert.ok(objects.inventory('1').some(item => item.id === blockId));
+});
+
 test('the held item is stored with the objects and restored for the same user', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-held-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
