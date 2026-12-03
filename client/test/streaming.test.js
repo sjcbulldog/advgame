@@ -87,6 +87,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
           socket.write(frame(Opcode.Entities, message.id, encodeEntities([{ name: 'player', type: 'human', png: Buffer.from([4, 5]) }])));
         } else if (message.opcode === Opcode.GetActors) {
           socket.write(frame(Opcode.Actors, message.id, encodeActors([{ id: 1, x: 17, y: 5, z: 0, heading: 0, walking: true }])));
+          socket.write(frame(Opcode.Bears, 1, encodeActors([{ id: 2, x: 17, y: 5, z: 1, heading: 0, walking: false }])));
         } else {
           const p = decodePosition(message.body);
           requested.push(p);
@@ -111,6 +112,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
   assert.equal(login.entities[0].name, 'player');
   assert.equal(login.entities[0].type, 'human');
   assert.deepEqual([...login.entities[0].png], [4, 5]);
+  const bearsReceived = once(connection, 'bears');
   assert.throws(() => connection.move({ x: NaN, y: 0, z: 0 }));
   let count = 0;
   let loaded;
@@ -129,5 +131,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
   assert.ok(requested.slice(125).every(p => p.x === 3));
   const [actors] = await once(connection, 'actors');
   assert.equal(actors[0].id, 1);
+  const [bears] = await bearsReceived;
+  assert.equal(bears[0].id, 2);
   assert.equal(requested.length, 150);
 });

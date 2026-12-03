@@ -122,8 +122,30 @@ test('requires authentication and handles concurrent independent clients', { tim
     const response = await p.next();
     assert.equal(response.opcode, Opcode.Actors);
     assert.deepEqual(decodeActors(response.body), []);
+    const bears = await p.next();
+    assert.equal(bears.opcode, Opcode.Bears);
+    assert.deepEqual(decodeActors(bears.body), []);
   }
   assert.equal(world.size, 1);
+});
+
+test('bear snapshots require the configured bear entity', { timeout: 10000 }, async t => {
+  const world = new WorldStore(42);
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) world.getRegion({ x, y: 0, z });
+  const withBear = { ...textures, entities: [...textures.entities, { name: 'bear', type: 'bear', png: Buffer.from([8]) }] };
+  const without = await startServer({ world, authenticate: auth, port: 0, textures });
+  const withEntity = await startServer({ world, authenticate: auth, port: 0, textures: withBear });
+  t.after(async () => { await without.close(); await withEntity.close(); });
+  for (const [service, enabled] of [[without, false], [withEntity, true]]) {
+    const p = await peer(service.port);
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    assert.equal((await p.next()).opcode, Opcode.Welcome);
+    p.socket.write(frame(Opcode.GetActors, 5, encodePosition({ x: 0, y: 0, z: 0 })));
+    assert.equal((await p.next()).opcode, Opcode.Actors);
+    const snapshot = await p.next();
+    assert.equal(snapshot.opcode, Opcode.Bears);
+    assert.equal(decodeActors(snapshot.body).length > 0, enabled);
+  }
 });
 
 test('relays player positions to other clients and persists the last position', { timeout: 10000 }, async t => {

@@ -6,8 +6,8 @@ import { turnWithMouse, lookUpWithMouse, targetFace, updateFirstPersonCamera } f
 import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
-import { BearViews } from './bears.js';
-import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
+import { BearViews, type BearMaterials } from './bears.js';
+import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, createBearMaterials, disposeBearMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { pickNpc } from './npc-pick.js';
@@ -85,6 +85,7 @@ container.appendChild(renderer.domElement);
 let atlas: TextureAtlas | undefined;
 let playerMaterials: PlayerMaterials | undefined;
 let vampireMaterials: PlayerMaterials | undefined;
+let bearMaterials: BearMaterials | undefined;
 let vampires: VampireViews | undefined;
 let bears: BearViews | undefined;
 let otherPlayers: VampireViews | undefined;
@@ -382,6 +383,7 @@ form.addEventListener('submit', async event => {
     const loadedAtlas = await createTextureAtlas(result.textures);
     let loadedPlayer: PlayerMaterials;
     let loadedVampire: PlayerMaterials | undefined;
+    let loadedBear: BearMaterials | undefined;
     try {
       const entity = result.entities.find(item => item.name === 'player' && item.type === 'human');
       if (!entity) throw new Error('Missing human player texture');
@@ -389,8 +391,11 @@ form.addEventListener('submit', async event => {
       try {
         const vampire = result.entities.find(item => item.name === 'vampire' && item.type === 'human');
         if (vampire) loadedVampire = await createPlayerMaterials(vampire);
+        const bear = result.entities.find(item => item.name === 'bear' && item.type === 'bear');
+        if (bear) loadedBear = await createBearMaterials(bear);
       } catch (error) {
         disposePlayerMaterials(loadedPlayer);
+        if (loadedVampire) disposePlayerMaterials(loadedVampire);
         throw error;
       }
     } catch (error) {
@@ -401,6 +406,7 @@ form.addEventListener('submit', async event => {
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
+      if (loadedBear) disposeBearMaterials(loadedBear);
       return;
     }
     const loadedIcons = new Map<number, ObjectIcon>();
@@ -412,6 +418,7 @@ form.addEventListener('submit', async event => {
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
+      if (loadedBear) disposeBearMaterials(loadedBear);
       throw error;
     }
     if (generation !== connectionGeneration) {
@@ -419,6 +426,7 @@ form.addEventListener('submit', async event => {
       disposeTextureAtlas(loadedAtlas);
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
+      if (loadedBear) disposeBearMaterials(loadedBear);
       return;
     }
     atlas = loadedAtlas;
@@ -436,9 +444,10 @@ form.addEventListener('submit', async event => {
     signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
+    bearMaterials = loadedBear;
     entityTextures = result.entities;
     if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
-    bears = new BearViews(scene);
+    if (loadedBear) bears = new BearViews(scene, loadedBear);
     otherPlayers = new VampireViews(scene, loadedPlayer, { name: 'player', vampire: false, smoothing: 0.25 });
     playerView.applyMaterials(loadedPlayer);
     connected = true;
@@ -543,6 +552,7 @@ window.adv.onStatus(message => {
     vampires = undefined;
     bears?.dispose();
     bears = undefined;
+    if (bearMaterials) { disposeBearMaterials(bearMaterials); bearMaterials = undefined; }
     otherPlayers?.dispose();
     otherPlayers = undefined;
     clearNpcs();

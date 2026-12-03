@@ -3,8 +3,37 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion, terrainHeight, isTrunk, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, isForest, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
+import { forestBears } from '../dist/bears.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
+
+test('forest bears spawn deterministically on loaded, clear grass without generating terrain', () => {
+  const world = new WorldStore(42);
+  const center = { x: 0, y: 0, z: 0 };
+  assert.deepEqual(forestBears(world, center), []);
+  assert.equal(world.size, 0);
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) world.getRegion({ x, y: 0, z });
+  const before = world.size;
+  const bears = forestBears(world, center);
+  assert.ok(bears.length > 0);
+  assert.deepEqual(forestBears(world, center), bears);
+  assert.equal(new Set(bears.map(bear => bear.id)).size, bears.length);
+  assert.equal(world.size, before);
+  for (const bear of bears) {
+    const x = Math.floor(bear.x), z = Math.floor(bear.z);
+    assert.ok(isForest(x, z, world.seed));
+    assert.equal(bear.y, terrainHeight(x, z, world.seed) + 1);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      assert.equal(world.getLoadedBlock({ x: x + dx, y: bear.y - 1, z: z + dz }), 0);
+      assert.equal(world.getLoadedBlock({ x: x + dx, y: bear.y, z: z + dz }), EMPTY);
+      assert.equal(world.getLoadedBlock({ x: x + dx, y: bear.y + 1, z: z + dz }), EMPTY);
+    }
+  }
+  const bear = bears[0], x = Math.floor(bear.x), z = Math.floor(bear.z);
+  world.setBlock({ x, y: bear.y, z }, 2);
+  assert.ok(!forestBears(world, center).some(other => other.x === bear.x && other.z === bear.z));
+  assert.deepEqual(forestBears(world, { ...center, y: 10 }), []);
+});
 
 test('house generation picks between the configured house types', () => {
   const seed = 42;

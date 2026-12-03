@@ -1384,3 +1384,33 @@
 2026-12-03T22:01:32.501Z [INFO] Created town "Herbsville" at (128, 4, -64)
 2026-12-03T22:01:32.502Z [INFO] 4 NPCs active
 2026-12-03T22:01:32.529Z [INFO] advserve listening on 127.0.0.1:3847; seed 681671357; 32 regions restored
+2026-12-03T22:06:17.023Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:07:04.968Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:21:37.079Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:21:37.083Z [INFO] Cleared existing world data in C:\cygwin64\home\butch\src\advgame\world
+2026-12-03T22:21:37.084Z [INFO] Generating town "XeroVille"
+2026-12-03T22:21:37.168Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille"
+2026-12-03T22:21:37.169Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T22:21:37.170Z [INFO] Generating town "Herbsville"
+2026-12-03T22:21:37.227Z [INFO] Placed shopkeeper in "Weapons Shop" in town "Herbsville"
+2026-12-03T22:21:37.227Z [INFO] Placed shopkeeper in "Blacksmith" in town "Herbsville"
+2026-12-03T22:21:37.234Z [INFO] Created town "XeroVille" at (64, 4, -128)
+2026-12-03T22:21:37.234Z [INFO] Created town "Herbsville" at (-128, 5, -64)
+2026-12-03T22:21:37.235Z [INFO] 4 NPCs active
+2026-12-03T22:21:37.261Z [INFO] advserve listening on 127.0.0.1:3847; seed 602644046; 28 regions restored
+2026-12-03T22:29:15.861Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:29:15.904Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:29:15.976Z [INFO] Processing quest "quest.json"
+2026-12-03T22:29:16.002Z [INFO] Processing quest "missing.json"
+2026-12-03T22:31:18.647Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T22:31:18.651Z [INFO] Cleared existing world data in C:\cygwin64\home\butch\src\advgame\world
+2026-12-03T22:31:18.652Z [INFO] Generating town "XeroVille"
+2026-12-03T22:31:18.742Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille"
+2026-12-03T22:31:18.743Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T22:31:18.745Z [INFO] Generating town "Herbsville"
+2026-12-03T22:31:18.831Z [INFO] Placed shopkeeper in "Weapons Shop" in town "Herbsville"
+2026-12-03T22:31:18.831Z [INFO] Placed shopkeeper in "Blacksmith" in town "Herbsville"
+2026-12-03T22:31:18.839Z [INFO] Created town "XeroVille" at (128, 5, 128)
+2026-12-03T22:31:18.840Z [INFO] Created town "Herbsville" at (-192, 4, -64)
+2026-12-03T22:31:18.841Z [INFO] 4 NPCs active
+2026-12-03T22:31:18.868Z [INFO] advserve listening on 127.0.0.1:3847; seed 1552046459; 30 regions restored

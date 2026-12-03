@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { EMPTY } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
@@ -130,14 +131,30 @@ test('Electron inventory drops and NPC shopping dialogs', {
   await eventually(() => evaluate('!!window.adv && !!document.querySelector("#scene canvas")'));
   await evaluate(`(async () => { window.__droppedObjects = [];
     window.__sandTexture = undefined;
+    window.__bearTextures = [];
     const originalBitmap = window.createImageBitmap;
     window.createImageBitmap = async function(blob, ...args) {
       if (blob.size === ${textures.blocks.find(block => block.id === 28).png.length} && !window.__sandTexture) {
         window.__sandTexture = Array.from(new Uint8Array(await blob.arrayBuffer()));
       }
+      if (blob.size === ${textures.entities.find(entity => entity.name === 'bear').png.length}) {
+        window.__bearTextures.push(Array.from(new Uint8Array(await blob.arrayBuffer())));
+      }
       return originalBitmap.call(this, blob, ...args);
     };
     window.__heldFrames = 0;
+    const { BearViews } = await import('../dist/bears.js');
+    const originalBearSnapshot = BearViews.prototype.snapshot;
+    BearViews.prototype.snapshot = function(actors) {
+      originalBearSnapshot.call(this, actors);
+      const bear = actors.map(actor => this.scene.getObjectByName('bear-' + actor.id)).find(Boolean);
+      if (bear) {
+        const maps = ['head', 'body', 'leg', 'muzzle'].map(name => bear.getObjectByName(name)?.material.map);
+        window.__bearRendered = maps.every(map => map?.isCanvasTexture);
+        if (window.__bearRendered && !window.__bearPanels) window.__bearPanels = maps.map(map =>
+          Array.from(map.image.getContext('2d').getImageData(0, 0, 32, 32).data));
+      }
+    };
     const { HeldItemView } = await import('../dist/held-item.js');
     const originalUpdate = HeldItemView.prototype.update;
     HeldItemView.prototype.update = function(camera, dt) {
@@ -153,6 +170,15 @@ test('Electron inventory drops and NPC shopping dialogs', {
     document.querySelector('#login-form').requestSubmit(); return true; })()`);
   await eventually(() => evaluate(`document.querySelector('#coordinates').textContent.includes('Grounded') &&
     document.querySelector('#inventory-list').textContent.includes('x2')`));
+  await eventually(() => evaluate('window.__bearRendered === true'));
+  assert.ok((await evaluate('window.__bearTextures')).some(bytes =>
+    Buffer.from(bytes).equals(Buffer.from(textures.entities.find(entity => entity.name === 'bear').png))));
+  const bearPng = PNG.sync.read(Buffer.from(textures.entities.find(entity => entity.name === 'bear').png));
+  const panels = await evaluate('window.__bearPanels');
+  for (let panel = 0; panel < 4; panel++) for (let y = 0; y < 32; y++) {
+    assert.deepEqual(Buffer.from(panels[panel].slice(y * 128, (y + 1) * 128)),
+      bearPng.data.subarray((y * 128 + panel * 32) * 4, (y * 128 + (panel + 1) * 32) * 4));
+  }
   assert.deepEqual(Buffer.from(await evaluate('window.__sandTexture')), Buffer.from(textures.blocks.find(block => block.id === 28).png));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
   assert.equal(await evaluate('document.querySelector("#inventory").hidden'), false);

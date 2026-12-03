@@ -210,8 +210,9 @@ after login. Grass, dirt, stone, and sand must have IDs 0, 1, 2, and 28 respecti
 Each image must be a valid 192x32 PNG in the `textures` directory next to the manifest (referenced as `textures/NAME.png`), containing six
 32x32 faces in order: top, bottom, +X, -X, +Z, -Z. Restart the server after
 changing the manifest or images. The `entities` section requires a `player` of
-type `human`; each entity image is a 128x32 PNG with four 32x32 panels: head,
-arms, body, legs. Entity names are unique and both names and types use 1-64 ASCII
+type `human`; each entity image is a 128x32 PNG with four 32x32 panels. Human
+panels are head, arms, body, legs; the `bear` entity of type `bear` uses head,
+body, legs, muzzle. Entity names are unique and both names and types use 1-64 ASCII
 letters, digits, underscores, or hyphens. Invalid or missing resources fail startup.
 The `vampire` human skin uses the same four-panel layout as `player`.
 A block may set `"solid": false` to let players walk through it; blocks are solid
@@ -222,8 +223,9 @@ Objects no longer spawn on their own; they come from mined blocks, float one blo
 the ground bobbing a quarter block, and move into a player's inventory when the
 player enters their block. Objects and inventories persist in `objects.json` in
 `worlddir`. Press I in the client to show the inventory.
-The server does not spawn vampires or other NPCs; actor requests return an empty list.
-Terrain persistence is unchanged.
+When the bear entity is configured, stationary bears are generated deterministically in clear, loaded forest terrain. Players
+in the same area see the same bears; modified or obstructed ground can change their spawn
+locations. Bears do not require separate saved state. Vampire actor requests remain empty.
 Regions contain 16x16x16 cells. The shared `@adv/world` package defines
 the region representation; `@adv/protocol` defines framing and wire encoding.
 

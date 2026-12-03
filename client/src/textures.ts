@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BlockTextureData, EntityTextureData } from './bridge.js';
 import type { PlayerMaterials } from './player.js';
+import type { BearMaterials } from './bears.js';
 
 export interface TextureAtlas {
   material: THREE.MeshStandardMaterial;
@@ -48,11 +49,11 @@ export function disposeTextureAtlas(atlas: TextureAtlas): void {
   atlas.window?.dispose();
 }
 
-export async function createPlayerMaterials(entity: EntityTextureData): Promise<PlayerMaterials> {
+async function createEntityMaterials(entity: EntityTextureData): Promise<THREE.MeshStandardMaterial[]> {
   const bitmap = await createImageBitmap(new Blob([new Uint8Array(entity.png)], { type: 'image/png' }));
   const materials: THREE.MeshStandardMaterial[] = [];
   try {
-    if (bitmap.width !== 128 || bitmap.height !== 32) throw new Error('Invalid player texture dimensions');
+    if (bitmap.width !== 128 || bitmap.height !== 32) throw new Error('Invalid entity texture dimensions');
     for (let i = 0; i < 4; i++) {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 32;
@@ -66,11 +67,28 @@ export async function createPlayerMaterials(entity: EntityTextureData): Promise<
       map.generateMipmaps = false;
       materials.push(new THREE.MeshStandardMaterial({ map, roughness: 0.8 }));
     }
-    return { head: materials[0], arms: materials[1], body: materials[2], legs: materials[3] };
+    return materials;
   } catch (error) {
     for (const material of materials) { material.map?.dispose(); material.dispose(); }
     throw error;
   } finally { bitmap.close(); }
+}
+
+export async function createPlayerMaterials(entity: EntityTextureData): Promise<PlayerMaterials> {
+  const [head, arms, body, legs] = await createEntityMaterials(entity);
+  return { head, arms, body, legs };
+}
+
+export async function createBearMaterials(entity: EntityTextureData): Promise<BearMaterials> {
+  const [head, body, legs, muzzle] = await createEntityMaterials(entity);
+  return { head, body, legs, muzzle };
+}
+
+export function disposeBearMaterials(materials: BearMaterials): void {
+  for (const material of Object.values(materials)) {
+    material.map?.dispose();
+    material.dispose();
+  }
 }
 
 export function disposePlayerMaterials(materials: PlayerMaterials): void {

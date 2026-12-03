@@ -100,6 +100,12 @@
             "name" : "shopkeeper",
             "type" : "human",
             "image" : "textures/shopkeeper.png"
+        },
+        {
+            "name" : "bear",
+            "type" : "bear",
+            "image" : "textures/bear.png",
+            "mob" : true
         }
     ],
     "objects" : [

@@ -59,6 +59,9 @@ target. When its location is unknown, the HUD says so. Completing a step display
 celebration; completed quests are disabled in the list. Quest progress is
 per player and is retained when switching quests or reconnecting.
 
+Stationary bears use the server-provided bear entity texture and appear in clear forest areas. Their locations are shared by clients
+and are derived from the world seed.
+
 Walking plays footsteps based on the surface under the player's feet, including
 grass, dirt, stone, wood, sand, snow, leaves, and glass; wading through water
 produces low sloshing splashes with small bubbles. A calm background score

@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import type { ActorData } from './bridge.js';
 
+export interface BearMaterials {
+  head: THREE.MeshStandardMaterial;
+  body: THREE.MeshStandardMaterial;
+  legs: THREE.MeshStandardMaterial;
+  muzzle: THREE.MeshStandardMaterial;
+}
+
 interface BearView {
   model: THREE.Group;
-  materials: THREE.Material[];
+  detailMaterial: THREE.Material;
   legs: THREE.Group[];
   from: THREE.Vector3;
   fromHeading: number;
@@ -12,10 +19,10 @@ interface BearView {
   stride: number;
 }
 
-function createBear(): Pick<BearView, 'model' | 'materials' | 'legs'> {
+function createBear(materials: BearMaterials): Pick<BearView, 'model' | 'detailMaterial' | 'legs'> {
   const model = new THREE.Group();
-  const fur = new THREE.MeshStandardMaterial({ color: 0x68442d, roughness: 1 });
-  const muzzle = new THREE.MeshStandardMaterial({ color: 0x9b7252, roughness: 1 });
+  // Keep the entire model inside the server's 3-by-3 spawn clearance at any heading.
+  model.scale.setScalar(0.85);
   const dark = new THREE.MeshStandardMaterial({ color: 0x211710, roughness: 0.8 });
   const box = (name: string, size: [number, number, number], pos: [number, number, number], material: THREE.Material, parent: THREE.Object3D = model) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
@@ -23,12 +30,12 @@ function createBear(): Pick<BearView, 'model' | 'materials' | 'legs'> {
     mesh.position.set(...pos);
     parent.add(mesh);
   };
-  box('body', [1.15, 0.76, 1.55], [0, 0.96, 0.1], fur);
-  box('head', [0.85, 0.76, 0.75], [0, 1.12, -0.88], fur);
-  box('muzzle', [0.54, 0.38, 0.4], [0, 0.95, -1.42], muzzle);
+  box('body', [1.15, 0.76, 1.55], [0, 0.96, 0.1], materials.body);
+  box('head', [0.85, 0.76, 0.75], [0, 1.12, -0.88], materials.head);
+  box('muzzle', [0.54, 0.38, 0.4], [0, 0.95, -1.42], materials.muzzle);
   box('nose', [0.25, 0.15, 0.09], [0, 1.04, -1.665], dark);
   for (const side of [-1, 1]) {
-    box('ear', [0.22, 0.24, 0.2], [side * 0.31, 1.57, -0.82], fur);
+    box('ear', [0.22, 0.24, 0.2], [side * 0.31, 1.57, -0.82], materials.head);
     box('eye', [0.10, 0.10, 0.05], [side * 0.25, 1.23, -1.28], dark);
   }
   const legs: THREE.Group[] = [];
@@ -36,15 +43,15 @@ function createBear(): Pick<BearView, 'model' | 'materials' | 'legs'> {
     const leg = new THREE.Group();
     leg.position.set(x, 0.68, z);
     model.add(leg);
-    box('leg', [0.33, 0.68, 0.37], [0, -0.34, 0], fur, leg);
+    box('leg', [0.33, 0.68, 0.37], [0, -0.34, 0], materials.legs, leg);
     legs.push(leg);
   }
-  return { model, materials: [fur, muzzle, dark], legs };
+  return { model, detailMaterial: dark, legs };
 }
 
 export class BearViews {
   private readonly views = new Map<number, BearView>();
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(private readonly scene: THREE.Scene, private readonly materials: BearMaterials) {}
   get size(): number { return this.views.size; }
 
   snapshot(actors: ActorData[]): void {
@@ -52,13 +59,13 @@ export class BearViews {
     for (const [id, view] of this.views) if (!wanted.has(id)) {
       this.scene.remove(view.model);
       view.model.traverse(part => { if (part instanceof THREE.Mesh) part.geometry.dispose(); });
-      for (const material of view.materials) material.dispose();
+      view.detailMaterial.dispose();
       this.views.delete(id);
     }
     for (const actor of actors) {
       let view = this.views.get(actor.id);
       if (!view) {
-        const bear = createBear();
+        const bear = createBear(this.materials);
         bear.model.name = `bear-${actor.id}`;
         bear.model.position.set(actor.x, actor.y, actor.z);
         bear.model.rotation.y = actor.heading;

@@ -93,6 +93,7 @@ export async function startServer(options: Options): Promise<{
   };
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
+  const bearsEnabled = options.textures.entities.some(entity => entity.name === 'bear' && entity.type === 'bear');
   const server = createServer(socket => {
     if (sockets.size >= 64) { socket.destroy(); return; }
     sockets.add(socket);
@@ -288,7 +289,7 @@ export async function startServer(options: Options): Promise<{
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
             const center = decodePosition(message.body);
             send(Opcode.Actors, message.id, encodeActors([]));
-            send(Opcode.Bears, 1, encodeActors(forestBears(options.world, center)));
+            send(Opcode.Bears, 1, encodeActors(bearsEnabled ? forestBears(options.world, center) : []));
           } else if (state === 'ready' && message.opcode === Opcode.Move) {
             const player = players.get(socket);
             if (!player) throw new Error('Missing player');
