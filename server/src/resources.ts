@@ -30,11 +30,11 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   const textures: BlockTexture[] = [];
   const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand'], [30, 'snow']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
-    if (typeof image !== 'string' || path.basename(image) !== image || !/^[a-zA-Z0-9._-]+\.png$/i.test(image)) {
+    if (typeof image !== 'string' || !/^textures\/[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');
     }
     const imagePath = await realpath(path.join(directory, image));
-    if (path.dirname(imagePath) !== directory) throw new Error('Texture must be in the manifest directory');
+    if (path.dirname(imagePath) !== path.join(directory, 'textures')) throw new Error('Texture must be in the textures directory');
     if ((await stat(imagePath)).size > MAX_TEXTURE_BYTES) throw new Error('Texture is too large');
     const png = await readFile(imagePath);
     if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||

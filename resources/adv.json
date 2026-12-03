@@ -5,101 +5,101 @@
         {
             "id": 0,
             "name": "grass",
-            "image" : "grass.png"
+            "image" : "textures/grass.png"
         },
         {
             "id": 1,
             "name": "dirt",
-            "image" : "dirt.png"
+            "image" : "textures/dirt.png"
         },
         {
             "id": 2,
             "name": "stone",
-            "image" : "stone.png"
+            "image" : "textures/stone.png"
         },
         {
             "id": 3,
             "name": "log",
-            "image" : "log.png"
+            "image" : "textures/log.png"
         },
         {
             "id": 4,
             "name": "leaves",
-            "image" : "leaves.png"
+            "image" : "textures/leaves.png"
         },
         {
             "id": 5,
             "name": "water",
-            "image" : "water.png",
+            "image" : "textures/water.png",
             "solid" : false
         },
         {
             "id": 6,
             "name": "planks",
-            "image" : "planks.png"
+            "image" : "textures/planks.png"
         },
         {
             "id": 7,
             "name": "window",
-            "image" : "window.png"
+            "image" : "textures/window.png"
         },
         {
             "id": 8,
             "name": "bush_stem",
-            "image" : "bush_stem.png"
+            "image" : "textures/bush_stem.png"
         },
         {
             "id": 9,
             "name": "bush_leaves",
-            "image" : "bush_leaves.png",
+            "image" : "textures/bush_leaves.png",
             "solid" : false
         },
         {
             "id": 10,
             "name": "berries",
-            "image" : "berries.png",
+            "image" : "textures/berries.png",
             "solid" : false
         },
         {
             "id": 11,
             "name": "bricks",
-            "image" : "bricks.png"
+            "image" : "textures/bricks.png"
         },
-        { "id": 12, "name": "door_bottom_x_closed", "image": "door_bottom.png" },
-        { "id": 13, "name": "door_top_x_closed", "image": "door_top.png" },
-        { "id": 14, "name": "door_bottom_z_closed", "image": "door_bottom.png" },
-        { "id": 15, "name": "door_top_z_closed", "image": "door_top.png" },
-        { "id": 16, "name": "door_bottom_x_open", "image": "door_bottom.png", "solid": false },
-        { "id": 17, "name": "door_top_x_open", "image": "door_top.png", "solid": false },
-        { "id": 18, "name": "door_bottom_z_open", "image": "door_bottom.png", "solid": false },
-        { "id": 19, "name": "door_top_z_open", "image": "door_top.png", "solid": false },
-        { "id": 20, "name": "door_bottom_x_closed_high", "image": "door_bottom.png" },
-        { "id": 21, "name": "door_top_x_closed_high", "image": "door_top.png" },
-        { "id": 22, "name": "door_bottom_z_closed_high", "image": "door_bottom.png" },
-        { "id": 23, "name": "door_top_z_closed_high", "image": "door_top.png" },
-        { "id": 24, "name": "door_bottom_x_open_high", "image": "door_bottom.png", "solid": false },
-        { "id": 25, "name": "door_top_x_open_high", "image": "door_top.png", "solid": false },
-        { "id": 26, "name": "door_bottom_z_open_high", "image": "door_bottom.png", "solid": false },
-        { "id": 27, "name": "door_top_z_open_high", "image": "door_top.png", "solid": false },
-        { "id": 28, "name": "sand", "image": "sand.png" },
-        { "id": 29, "name": "smoothwood", "image": "smoothwood.png" },
-        { "id": 30, "name": "snow", "image": "snow.png", "solid": false }
+        { "id": 12, "name": "door_bottom_x_closed", "image": "textures/door_bottom.png" },
+        { "id": 13, "name": "door_top_x_closed", "image": "textures/door_top.png" },
+        { "id": 14, "name": "door_bottom_z_closed", "image": "textures/door_bottom.png" },
+        { "id": 15, "name": "door_top_z_closed", "image": "textures/door_top.png" },
+        { "id": 16, "name": "door_bottom_x_open", "image": "textures/door_bottom.png", "solid": false },
+        { "id": 17, "name": "door_top_x_open", "image": "textures/door_top.png", "solid": false },
+        { "id": 18, "name": "door_bottom_z_open", "image": "textures/door_bottom.png", "solid": false },
+        { "id": 19, "name": "door_top_z_open", "image": "textures/door_top.png", "solid": false },
+        { "id": 20, "name": "door_bottom_x_closed_high", "image": "textures/door_bottom.png" },
+        { "id": 21, "name": "door_top_x_closed_high", "image": "textures/door_top.png" },
+        { "id": 22, "name": "door_bottom_z_closed_high", "image": "textures/door_bottom.png" },
+        { "id": 23, "name": "door_top_z_closed_high", "image": "textures/door_top.png" },
+        { "id": 24, "name": "door_bottom_x_open_high", "image": "textures/door_bottom.png", "solid": false },
+        { "id": 25, "name": "door_top_x_open_high", "image": "textures/door_top.png", "solid": false },
+        { "id": 26, "name": "door_bottom_z_open_high", "image": "textures/door_bottom.png", "solid": false },
+        { "id": 27, "name": "door_top_z_open_high", "image": "textures/door_top.png", "solid": false },
+        { "id": 28, "name": "sand", "image": "textures/sand.png" },
+        { "id": 29, "name": "smoothwood", "image": "textures/smoothwood.png" },
+        { "id": 30, "name": "snow", "image": "textures/snow.png", "solid": false }
     ],
     "entities" : [
         {
             "name" : "player",
             "type" : "human",
-            "image" : "player.png"
+            "image" : "textures/player.png"
         },
         {
             "name" : "vampire",
             "type" : "human",
-            "image" : "vampire.png"
+            "image" : "textures/vampire.png"
         },
         {
             "name" : "shopkeeper",
             "type" : "human",
-            "image" : "shopkeeper.png"
+            "image" : "textures/shopkeeper.png"
         }
     ],
     "objects" : [
@@ -107,49 +107,49 @@
             "id" : 0,
             "name" : "Simple Sword",
             "type" : "sword",
-            "image" : "sword.png"
+            "image" : "textures/sword.png"
         },
         {
             "id" : 1,
             "name" : "Simple Axe",
             "type" : "axe",
-            "image" : "axe.png"
+            "image" : "textures/axe.png"
         },
         {
             "id" : 2,
             "name" : "Simple Shovel",
             "type" : "shovel",
-            "image" : "shovel.png"
+            "image" : "textures/shovel.png"
         },
         {
             "id" : 3,
             "name" : "Simple Pick Axe",
             "type" : "pickaxe",
-            "image" : "pickaxe.png"
+            "image" : "textures/pickaxe.png"
         },
         {
             "id" : 4,
             "name" : "Simple Hammer",
             "type" : "hammer",
-            "image" : "hammer.png"
+            "image" : "textures/hammer.png"
         },
         {
             "id" : 5,
             "name" : "Door",
             "type" : "door",
-            "image" : "door.png"
+            "image" : "textures/door.png"
         },
         {
             "id" : 6,
             "name" : "Sign",
             "type" : "sign",
-            "image" : "sign.png"
+            "image" : "textures/sign.png"
         },
         {
             "id" : 7,
             "name" : "Snowcap",
             "type" : "snowcap",
-            "image" : "snowcap.png"
+            "image" : "textures/snowcap.png"
         }
     ],
     "buildings" : [
@@ -205,6 +205,6 @@
         }
     ],
     "quests" : [
-        "q1.json"
+        "quests/q1.json"
     ]
 }

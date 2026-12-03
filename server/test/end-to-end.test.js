@@ -166,7 +166,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Grounded")'));
   const received = await evaluate('window.__receivedTextures');
   const expected = await Promise.all(['grass.png', 'dirt.png', 'stone.png', 'player.png', 'vampire.png'].map(name =>
-    readFile(new URL(`../../resources/${name}`, import.meta.url))));
+    readFile(new URL(`../../resources/textures/${name}`, import.meta.url))));
   const digest = bytes => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
   assert.deepEqual(received.map(digest), expected.map(digest));
   assert.equal(await evaluate('window.__atlasDraws'), 11);

@@ -550,14 +550,21 @@ function closeNpcDialog(): void {
   talkingTo = undefined;
 }
 
+// Answering is a click, which lets the view take the mouse back that the offer released.
+function recaptureMouse(): void {
+  if (connected && player.spawned) void renderer.domElement.requestPointerLock().catch(() => undefined);
+}
+
 npcYes.addEventListener('click', () => {
   const npc = talkingTo;
   npcYes.hidden = npcNo.hidden = true;
+  recaptureMouse();
   if (npc !== undefined) void window.adv.takeNpcItem(npc).catch(() => undefined);
 });
 npcNo.addEventListener('click', () => {
   if (talkingTo !== undefined) void window.adv.endTalk(talkingTo).catch(() => undefined);
   closeNpcDialog();
+  recaptureMouse();
 });
 
 function closeSignForm(): void {

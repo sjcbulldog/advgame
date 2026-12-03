@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { mkdtemp, writeFile, rm, copyFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { loadTextures } from '../dist/resources.js';
@@ -30,14 +30,14 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-textures-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const manifest = path.join(directory, 'adv.json');
-  const source = new URL('../../resources/grass.png', import.meta.url);
-  await copyFile(source, path.join(directory, 'grass.png'));
-  await copyFile(new URL('../../resources/player.png', import.meta.url), path.join(directory, 'player.png'));
-  const player = { name: 'player', type: 'human', image: 'player.png' };
+  await mkdir(path.join(directory, 'textures'));
+  await copyFile(new URL('../../resources/textures/grass.png', import.meta.url), path.join(directory, 'textures', 'grass.png'));
+  await copyFile(new URL('../../resources/textures/player.png', import.meta.url), path.join(directory, 'textures', 'player.png'));
+  const player = { name: 'player', type: 'human', image: 'textures/player.png' };
   const writeManifest = (blocks, entities = [player], extra = {}) =>
     writeFile(manifest, JSON.stringify({ version: '1.0', worlddir: 'world', blocks, entities, ...extra }));
-  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks', 'window', 'bush_stem', 'bush_leaves', 'berries', 'bricks'][id], image: 'grass.png' });
-  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 30, name: 'snow', image: 'grass.png' }, { id: 28, name: 'sand', image: 'grass.png' }];
+  const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks', 'window', 'bush_stem', 'bush_leaves', 'berries', 'bricks'][id], image: 'textures/grass.png' });
+  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 30, name: 'snow', image: 'textures/grass.png' }, { id: 28, name: 'sand', image: 'textures/grass.png' }];
   await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
   const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };
@@ -76,7 +76,7 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, image: '../player.png' }]);
   await assert.rejects(() => loadTextures(manifest));
-  await writeManifest(valid, [{ ...player, image: 'grass.png' }]);
+  await writeManifest(valid, [{ ...player, image: 'textures/grass.png' }]);
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, type: 'animal' }]);
   await assert.rejects(() => loadTextures(manifest));
@@ -86,9 +86,9 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   broken.write('IHDR', 12);
   broken.writeUInt32BE(193, 16);
   broken.writeUInt32BE(32, 20);
-  await writeFile(path.join(directory, 'grass.png'), broken);
+  await writeFile(path.join(directory, 'textures', 'grass.png'), broken);
   await assert.rejects(() => loadTextures(manifest));
   broken.writeUInt32BE(192, 16);
-  await writeFile(path.join(directory, 'grass.png'), broken);
+  await writeFile(path.join(directory, 'textures', 'grass.png'), broken);
   await assert.rejects(() => loadTextures(manifest));
 });

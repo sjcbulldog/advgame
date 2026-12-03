@@ -86,7 +86,7 @@ generation/format versions, and all generated regions; a temporary file is renam
 over the old save only after a complete write. Power loss, OS crashes, forced
 termination, and disk-write failure cannot guarantee a final save.
 
-The optional `quests` array in `adv.json` names JSON files relative to the manifest.
+The optional `quests` array in `adv.json` names JSON files relative to the manifest (the shipped quest is `quests/q1.json`).
 Their `init` arrays run in order at startup. A `town` entry has a `name`, a
 `buildings` array of `{id, name}` entries referring to manifest building IDs, and a
 nonempty `road` (or `roads`) array naming solid blocks. The first road material is
@@ -187,7 +187,7 @@ Saved regions are preserved unchanged, so deserts appear in newly generated regi
 and may meet older terrain at region boundaries. Rendering definitions are
 loaded at server startup from `resources\adv.json`, then transferred to the client
 after login. Grass, dirt, stone, and sand must have IDs 0, 1, 2, and 28 respectively.
-Each image must be a valid 192x32 PNG in the manifest directory, containing six
+Each image must be a valid 192x32 PNG in the `textures` directory next to the manifest (referenced as `textures/NAME.png`), containing six
 32x32 faces in order: top, bottom, +X, -X, +Z, -Z. Restart the server after
 changing the manifest or images. The `entities` section requires a `player` of
 type `human`; each entity image is a 128x32 PNG with four 32x32 panels: head,
