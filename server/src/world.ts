@@ -4,8 +4,7 @@ import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
-import { validObjectLabel } from '@adv/protocol';
-import { signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
+import { validObjectLabel, validAbilities, type Abilities, signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
 import { buildingBlock, levelAt, nearBuilding, siteInCell, type Site } from './buildings.js';
 export { setBuildings, parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
 
@@ -200,6 +199,7 @@ export interface NpcHome {
   spawnX: number; spawnZ: number;
   // An object (by definition index, with an optional custom name) the NPC carries until a player accepts it.
   gives?: { object: number; label?: string };
+  abilities?: Abilities;
 }
 
 const MAX_NPC_HOMES = 256;
@@ -215,6 +215,7 @@ function validNpcHome(home: unknown): home is NpcHome {
   return !!h && typeof h.entity === 'string' && h.entity.length > 0 && h.entity.length <= 64 &&
     [h.y, h.minX, h.maxX, h.minZ, h.maxZ, h.spawnX, h.spawnZ].every(v => Number.isInteger(v) && Math.abs(v) <= 1_000_000) &&
     h.minX <= h.spawnX && h.spawnX <= h.maxX && h.minZ <= h.spawnZ && h.spawnZ <= h.maxZ &&
+    (h.abilities === undefined || validAbilities(h.abilities)) &&
     (h.gives === undefined || (Number.isInteger(h.gives.object) && h.gives.object >= 0 && h.gives.object < 256 &&
       (h.gives.label === undefined || validObjectLabel(h.gives.label))));
 }

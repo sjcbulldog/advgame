@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -68,6 +68,7 @@ export class WorldConnection extends EventEmitter {
       let earlyInventory: InventoryItem[] | undefined;
       let earlyHeld: number | undefined;
       let earlyTime: number | undefined;
+      let earlyStats: ReturnType<typeof decodeStats> | undefined;
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
         socket.write(frame(Opcode.Login, 1, body), () => body.fill(0));
@@ -114,6 +115,11 @@ export class WorldConnection extends EventEmitter {
               if (authenticated) this.emit('time', seconds); else earlyTime = seconds;
               continue;
             }
+            if (message.opcode === Opcode.Stats) {
+              const stats = decodeStats(message.body);
+              if (authenticated) this.emit('stats', stats); else earlyStats = stats;
+              continue;
+            }
             if (message.opcode === Opcode.BlockChange) {
               if (authenticated) this.applyBlockChange(decodeBlockChange(message.body));
               continue;
@@ -152,6 +158,7 @@ export class WorldConnection extends EventEmitter {
                   if (earlyInventory) this.emit('inventory', earlyInventory);
                   if (earlyHeld !== undefined) this.emit('held', earlyHeld);
                   if (earlyTime !== undefined) this.emit('time', earlyTime);
+                  if (earlyStats) this.emit('stats', earlyStats);
                 }
               }
             } else {

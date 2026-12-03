@@ -11,6 +11,7 @@ import { startServer } from './server.js';
 import { WorldStore } from './world.js';
 import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
+import { PlayerStatsStore } from './stats.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
 import { startWorldAutosave } from './world-autosave.js';
@@ -36,7 +37,7 @@ async function main(): Promise<void> {
   const { worldDir, quests, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
-    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'time.json']) await rm(path.join(worldDir, file), { force: true });
+    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'time.json']) await rm(path.join(worldDir, file), { force: true });
     log.info(`Cleared existing world data in ${worldDir}`);
   }
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
   const positions = await PlayerPositions.open(worldDir);
+  const stats = await PlayerStatsStore.open(worldDir);
   const clock = await WorldClock.open(worldDir);
   const world = await WorldStore.load(filename, seed);
   if (values.seed !== undefined && world.seed !== seed) {
@@ -61,7 +63,7 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs,
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats,
       positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state) } });
   } catch (error) {
     await database.pool.end();
@@ -69,7 +71,7 @@ async function main(): Promise<void> {
   }
   const autosave = startWorldAutosave(world, filename);
   log.info(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
-  const help = 'Commands: adduser <username>, settime <HH:MM|dawn|noon|dusk|midnight>, status, quit';
+  const help = 'Commands: adduser <username>, settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
   console.log(help);
   let hidden = false;
   const output = new Writable({
@@ -132,6 +134,7 @@ async function main(): Promise<void> {
       await autosaveStopped;
       await world.save(filename);
       await clock.save();
+      await stats.save();
       log.info(`Saved ${world.size} regions to ${filename}`);
     } catch (error) {
       log.error('Shutdown/save failed:', (error as Error).message);
@@ -152,6 +155,12 @@ async function main(): Promise<void> {
       service.syncTime();
       void clock.save().catch(() => {});
       console.log(`Game time set to ${clock.format()}`);
+    }
+    else if (/^damage(?:\s|$)/u.test(line.trim())) {
+      const match = /^damage\s+(\S+)\s+(\d+)$/u.exec(line.trim());
+      if (!match) { console.log('Usage: damage <login> <amount>'); return; }
+      const health = service.damage(match[1], Number(match[2]));
+      console.log(health === undefined ? `${match[1]} is not online` : health === 0 ? `${match[1]} is dead` : `${match[1]} has ${health} health left`);
     }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {
       const match = /^adduser\s+(\S+)$/u.exec(line.trim());

@@ -135,3 +135,11 @@ test('texture solid flag, world objects and inventory round trip', () => {
   assert.deepEqual(decodeInventory(encodeInventory(items)), items);
   assert.throws(() => decodeInventory(Buffer.from([0, 1, 0])));
 });
+test('player stats round-trip and reject out-of-range values', async () => {
+  const { encodeStats, decodeStats } = await import('../dist/index.js');
+  const stats = { strength: 10, dexterity: 12, constitution: 14, intelligence: 8, wisdom: 9, charisma: 18, health: 7, maxHealth: 14, gold: 10 };
+  assert.deepEqual(decodeStats(encodeStats(stats)), stats);
+  assert.throws(() => decodeStats(encodeStats(stats).subarray(1)));
+  assert.throws(() => encodeStats({ ...stats, health: 15 }));
+  assert.throws(() => encodeStats({ ...stats, strength: 0 }));
+});

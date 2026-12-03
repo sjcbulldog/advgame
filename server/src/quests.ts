@@ -3,6 +3,7 @@ import path from 'node:path';
 import { EMPTY, REGION_SIZE, validObjectLabel } from '@adv/protocol';
 import type { ObjectStore } from './objects.js';
 import { CELL, interiorOf, siteBlock, type BuildingDef, type Site } from './buildings.js';
+import { rollAbilities } from './stats.js';
 import { log } from './logger.js';
 import { buildingSite, DIRT, GRASS, MAX_REGIONS, terrainHeight, WorldStore } from './world.js';
 
@@ -197,7 +198,7 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite, objec
     if (building.def.npc) {
       world.addNpcHome({ entity: building.def.npc, y: level + 1,
         minX: bx + room.minX, maxX: bx + room.maxX, minZ: site.z + room.minZ, maxZ: site.z + room.maxZ,
-        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, ...(contains ? { gives: contains } : {}) });
+        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, abilities: rollAbilities(), ...(contains ? { gives: contains } : {}) });
       log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"${contains ? ` carrying object ${contains.object}` : ''}`);
     } else if (contains) {
       // Without an NPC the object floats inside the building.

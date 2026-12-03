@@ -1,11 +1,12 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeObjectLabels, encodeNpcSay, MAX_INVENTORY,
+  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, MAX_INVENTORY,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
 import { SNOW, type WorldStore } from './world.js';
 import type { Npcs } from './npcs.js';
+import type { PlayerStatsStore } from './stats.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
 
@@ -21,17 +22,19 @@ interface Options {
   };
   objects?: ObjectStore;
   npcs?: Npcs;
+  stats?: PlayerStatsStore;
   clock?: { now(): number };
   port?: number;
   textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
 }
 
-interface Player { userId: string; state?: PlayerState; unsaved: boolean }
+interface Player { userId: string; login: string; state?: PlayerState; unsaved: boolean }
 
 export async function startServer(options: Options): Promise<{
   server: Server;
   port: number;
   syncTime(): void;
+  damage(login: string, amount: number): number | undefined;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -43,6 +46,9 @@ export async function startServer(options: Options): Promise<{
   const objectSenders = new Map<Socket, () => void>();
   const timeSenders = new Map<Socket, () => void>();
   const signSenders = new Map<Socket, () => void>();
+  const statsSenders = new Map<Socket, () => void>();
+  // A dead player (health zero) can no longer act: the game is over for them.
+  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
@@ -128,7 +134,7 @@ export async function startServer(options: Options): Promise<{
                 try { saved = await options.positions?.load(user.id) ?? null; } catch { /* Start at the default position. */ }
                 if (socket.destroyed || state !== 'authenticating') return;
                 state = 'ready';
-                players.set(socket, { userId: user.id, state: saved ?? undefined, unsaved: false });
+                players.set(socket, { userId: user.id, login: credentials.login, state: saved ?? undefined, unsaved: false });
                 let lastSent = '', lastSigns = '';
                 ready.set(socket, actors => {
                   const body = encodeActors(actors);
@@ -166,6 +172,17 @@ export async function startServer(options: Options): Promise<{
                   timeSenders.set(socket, sendTime);
                   sendTime();
                 }
+                if (options.stats) {
+                  const stats = options.stats;
+                  let lastStats = '';
+                  const sendStats = () => {
+                    const body = encodeStats(stats.get(user.id));
+                    const text = body.toString('base64');
+                    if (text !== lastStats) { lastStats = text; send(Opcode.Stats, 1, body); }
+                  };
+                  statsSenders.set(socket, sendStats);
+                  sendStats();
+                }
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
                   objects.ensureStarterItems(user.id, objectDefs);
@@ -198,6 +215,8 @@ export async function startServer(options: Options): Promise<{
             })();
             authentications.add(operation);
             void operation.finally(() => authentications.delete(operation));
+          } else if (state === 'ready' && ACTIONS.has(message.opcode) && options.stats?.isDead(players.get(socket)?.userId ?? '')) {
+            continue;
           } else if (state === 'ready' && message.opcode === Opcode.GetTextures && message.body.length === 0) {
             send(Opcode.Textures, message.id, textureBody);
           } else if (state === 'ready' && message.opcode === Opcode.GetEntities && message.body.length === 0) {
@@ -389,7 +408,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
+      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
       const player = players.get(socket);
       if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
     });
@@ -429,6 +448,7 @@ export async function startServer(options: Options): Promise<{
       for (const send of signSenders.values()) { try { send(); } catch { /* Skip. */ } }
     }
     if (now - lastTime >= 10000) syncTime();
+    for (const send of statsSenders.values()) { try { send(); } catch { /* Skip. */ } }
     if (playersChanged && now - lastBroadcast >= 100) {
       playersChanged = false;
       lastBroadcast = now;
@@ -460,6 +480,11 @@ export async function startServer(options: Options): Promise<{
     server,
     port: address.port,
     syncTime,
+    // Hurts an online player (by login); returns their remaining health, or undefined when not online.
+    damage(login: string, amount: number): number | undefined {
+      const player = [...players.values()].find(p => p.login === login);
+      return player && options.stats ? options.stats.damage(player.userId, amount) : undefined;
+    },
     async close() {
       clearInterval(simulation);
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

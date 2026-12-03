@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, ObjectData, InventoryData } from './bridge.js';
+import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, ObjectData, InventoryData, StatsData } from './bridge.js';
 
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
@@ -69,6 +69,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, seconds: number) => callback(seconds);
     ipcRenderer.on('adv:time', handler);
     return () => ipcRenderer.removeListener('adv:time', handler);
+  },
+  onStats(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, stats: StatsData) => callback(stats);
+    ipcRenderer.on('adv:stats', handler);
+    return () => ipcRenderer.removeListener('adv:stats', handler);
   },
   onStatus(callback) {
     const handler = (_event: Electron.IpcRendererEvent, message: string) => callback(message);

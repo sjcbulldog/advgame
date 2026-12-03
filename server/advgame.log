@@ -803,3 +803,87 @@
 2026-12-03T17:44:47.429Z [INFO] Created town "XeroVille" at (64, 5, -128)
 2026-12-03T17:44:47.430Z [INFO] 2 NPCs active
 2026-12-03T17:44:47.476Z [INFO] advserve listening on 127.0.0.1:3847; seed -1358813053; 14 regions restored
+2026-12-03T17:47:02.848Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:47:02.851Z [INFO] Cleared existing world data in C:\cygwin64\home\butch\src\advgame\world
+2026-12-03T17:47:02.854Z [INFO] Generating town "XeroVille"
+2026-12-03T17:47:02.993Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:47:02.994Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:47:02.995Z [INFO] Placed object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:47:03.029Z [INFO] Created town "XeroVille" at (-128, 6, -192)
+2026-12-03T17:47:03.031Z [INFO] 2 NPCs active
+2026-12-03T17:47:03.063Z [INFO] advserve listening on 127.0.0.1:3847; seed -248238221; 24 regions restored
+2026-12-03T17:53:51.444Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:53:51.446Z [INFO] Generating town "XeroVille"
+2026-12-03T17:53:51.444Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:53:51.523Z [INFO] Processing quest "quest.json"
+2026-12-03T17:53:51.542Z [INFO] Processing quest "missing.json"
+2026-12-03T17:53:51.599Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:53:51.600Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:53:51.615Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:53:51.707Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:53:51.708Z [INFO] Generating town "XeroVille"
+2026-12-03T17:53:51.846Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:53:51.847Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:53:51.861Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:53:51.889Z [INFO] Generating town "XeroVille"
+2026-12-03T17:53:51.971Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:53:51.972Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:53:51.973Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:53:51.992Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:51.993Z [INFO] Processing quest "b.json"
+2026-12-03T17:53:51.994Z [INFO] Generating town "first"
+2026-12-03T17:53:52.001Z [INFO] Generating town "second"
+2026-12-03T17:53:52.006Z [INFO] Generating town "third"
+2026-12-03T17:53:52.014Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.017Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.018Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.020Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.024Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.025Z [INFO] Generating town "T"
+2026-12-03T17:53:52.047Z [INFO] Placed shopkeeper in "Shop" in town "T" carrying object 0
+2026-12-03T17:53:52.048Z [INFO] Placed object 0 in "Hut" in town "T"
+2026-12-03T17:53:52.049Z [INFO] Processing quest "a.json"
+2026-12-03T17:53:52.052Z [INFO] Generating town "Grid"
+2026-12-03T17:53:52.088Z [INFO] Generating town "Grid"
+2026-12-03T17:54:05.869Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:54:05.869Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:54:05.871Z [INFO] Generating town "XeroVille"
+2026-12-03T17:54:05.951Z [INFO] Processing quest "quest.json"
+2026-12-03T17:54:05.968Z [INFO] Processing quest "missing.json"
+2026-12-03T17:54:06.014Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:54:06.015Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:54:06.032Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:54:06.128Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T17:54:06.130Z [INFO] Generating town "XeroVille"
+2026-12-03T17:54:06.275Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:54:06.276Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:54:06.291Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:54:06.319Z [INFO] Generating town "XeroVille"
+2026-12-03T17:54:06.405Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T17:54:06.406Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T17:54:06.407Z [WARNING] Could not place object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T17:54:06.425Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.426Z [INFO] Processing quest "b.json"
+2026-12-03T17:54:06.427Z [INFO] Generating town "first"
+2026-12-03T17:54:06.434Z [INFO] Generating town "second"
+2026-12-03T17:54:06.436Z [INFO] Generating town "third"
+2026-12-03T17:54:06.442Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.445Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.446Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.448Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.452Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.453Z [INFO] Generating town "T"
+2026-12-03T17:54:06.472Z [INFO] Placed shopkeeper in "Shop" in town "T" carrying object 0
+2026-12-03T17:54:06.473Z [INFO] Placed object 0 in "Hut" in town "T"
+2026-12-03T17:54:06.474Z [INFO] Processing quest "a.json"
+2026-12-03T17:54:06.478Z [INFO] Generating town "Grid"
+2026-12-03T17:54:06.515Z [INFO] Generating town "Grid"
+2026-12-03T19:01:34.932Z [INFO] Processing quest "quests/q1.json"
+2026-12-03T19:01:34.940Z [INFO] Cleared existing world data in C:\cygwin64\home\butch\src\advgame\world
+2026-12-03T19:01:34.943Z [INFO] Generating town "XeroVille"
+2026-12-03T19:01:35.059Z [INFO] Placed shopkeeper in "Weapons Shop" in town "XeroVille" carrying object 0
+2026-12-03T19:01:35.060Z [INFO] Placed shopkeeper in "Blacksmith" in town "XeroVille"
+2026-12-03T19:01:35.062Z [INFO] Placed object 0 in "Bill's House" in town "XeroVille"
+2026-12-03T19:01:35.071Z [INFO] Created town "XeroVille" at (-128, 4, 0)
+2026-12-03T19:01:35.072Z [INFO] 2 NPCs active
+2026-12-03T19:01:35.120Z [INFO] advserve listening on 127.0.0.1:3847; seed 1268220983; 15 regions restored

@@ -117,6 +117,9 @@ function createWindow(): void {
   connection.on('time', seconds => {
     if (!window.isDestroyed()) window.webContents.send('adv:time', seconds);
   });
+  connection.on('stats', stats => {
+    if (!window.isDestroyed()) window.webContents.send('adv:stats', stats);
+  });
   connection.on('status', message => {
     if (!window.isDestroyed()) window.webContents.send('adv:status', message);
   });

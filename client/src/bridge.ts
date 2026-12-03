@@ -1,3 +1,7 @@
+export interface StatsData {
+  strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number;
+  health: number; maxHealth: number; gold: number;
+}
 export interface WorldPosition { x: number; y: number; z: number }
 export interface RegionData extends WorldPosition { blocks: Uint16Array }
 export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean }
@@ -47,6 +51,7 @@ export interface AdvBridge {
   onInventory(callback: (items: InventoryData[]) => void): () => void;
   onHeld(callback: (item: number) => void): () => void;
   onTime(callback: (seconds: number) => void): () => void;
+  onStats(callback: (stats: StatsData) => void): () => void;
   onStatus(callback: (message: string) => void): () => void;
 }
 

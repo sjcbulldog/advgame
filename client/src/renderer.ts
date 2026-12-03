@@ -7,7 +7,7 @@ import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, ObjectData, InventoryData, NpcData, EntityTextureData } from './bridge.js';
+import type { WorldPosition, ObjectData, InventoryData, NpcData, EntityTextureData, StatsData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
@@ -27,8 +27,12 @@ const disconnect = document.querySelector<HTMLButtonElement>('#disconnect');
 const status = document.getElementById('status');
 const coordinates = document.getElementById('coordinates');
 const crosshair = document.getElementById('crosshair');
+const statsBox = document.getElementById('stats');
+const deathScreen = document.getElementById('death');
 const underwater = document.getElementById('underwater');
 const inventoryPanel = document.getElementById('inventory');
+const characterPanel = document.getElementById('character');
+const characterStats = document.getElementById('character-stats');
 const inventoryList = document.getElementById('inventory-list');
 const inventoryEmpty = document.getElementById('inventory-empty');
 const signForm = document.querySelector<HTMLFormElement>('#sign-form');
@@ -157,6 +161,35 @@ const drawIcon = (icon: ObjectIcon): HTMLCanvasElement => {
 const renderHand = (): void => {
   const held = inventory.find(item => item.id === heldId);
   heldView?.setItem(held?.def);
+};
+
+let currentStats: StatsData | undefined;
+const renderCharacter = (): void => {
+  if (!characterStats) return;
+  const s = currentStats;
+  const rows: [string, string][] = s ? [
+    ['Health', `${s.health} / ${s.maxHealth}`], ['Gold', String(s.gold)],
+    ['Strength', String(s.strength)], ['Dexterity', String(s.dexterity)], ['Constitution', String(s.constitution)],
+    ['Intelligence', String(s.intelligence)], ['Wisdom', String(s.wisdom)], ['Charisma', String(s.charisma)]
+  ] : [['Health', '-']];
+  characterStats.replaceChildren(...rows.flatMap(([name, value]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = name;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    return [dt, dd];
+  }));
+};
+const setCharacterOpen = (open: boolean): void => {
+  if (!characterPanel) return;
+  characterPanel.hidden = !open;
+  keys.clear();
+  if (open) {
+    renderCharacter();
+    document.exitPointerLock();
+  } else if (connected && player.spawned && deathScreen?.hidden !== false) {
+    void renderer.domElement.requestPointerLock().catch(() => undefined);
+  }
 };
 
 const setInventoryOpen = (open: boolean): void => {
@@ -353,6 +386,19 @@ form.addEventListener('submit', async event => {
 });
 
 disconnect.addEventListener('click', () => void window.adv.disconnect());
+window.adv.onStats(stats => {
+  if (!statsBox || !deathScreen) return;
+  currentStats = stats;
+  if (characterPanel?.hidden === false) renderCharacter();
+  statsBox.hidden = false;
+  statsBox.textContent = `HP ${stats.health}/${stats.maxHealth}  Gold ${stats.gold}`;
+  statsBox.title = `STR ${stats.strength} DEX ${stats.dexterity} CON ${stats.constitution} INT ${stats.intelligence} WIS ${stats.wisdom} CHA ${stats.charisma}`;
+  if (stats.health === 0 && deathScreen.hidden) {
+    deathScreen.hidden = false;
+    keys.clear();
+    document.exitPointerLock();
+  }
+});
 window.adv.onStatus(message => {
   status.textContent = message;
   if (message === 'Disconnected') {
@@ -367,6 +413,10 @@ window.adv.onStatus(message => {
     clearRegions();
     playerView.visible = false;
     crosshair.hidden = true;
+    if (statsBox) statsBox.hidden = true;
+    if (characterPanel) characterPanel.hidden = true;
+    currentStats = undefined;
+    if (deathScreen) deathScreen.hidden = true;
     document.exitPointerLock();
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     doorViews?.dispose();
@@ -458,7 +508,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !signForm.hidden || (!npcDialog.hidden && !npcYes.hidden)) return;
+  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcYes.hidden)) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -531,7 +581,11 @@ window.addEventListener('keydown', event => {
     if (!event.repeat) setInventoryOpen(inventoryPanel.hidden);
     return;
   }
-  if (!inventoryPanel.hidden) return;
+  if (event.code === 'KeyH') {
+    if (!event.repeat) setCharacterOpen(!!characterPanel?.hidden);
+    return;
+  }
+  if (!inventoryPanel.hidden || characterPanel?.hidden === false) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft'].includes(event.code)) {
     event.preventDefault();
     if (event.code === 'Space' && !event.repeat && !keys.has('Space')) {

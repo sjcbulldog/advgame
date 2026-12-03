@@ -245,3 +245,7 @@ This tests the real console server, MySQL login, renderer IPC, movement-based
 streaming, blocked renderer networking, graceful shutdown, and restart restoration.
 It uses temporary world files and a temporary database account and cleans them up.
 It requires local Electron dependencies and a configured MySQL connection.
+
+## Player stats
+
+Each player has strength, dexterity, constitution, intelligence, wisdom and charisma (4d6 drop lowest), health and gold (start: 10), saved in `stats.json` in the world directory (cleared by `--clear`). At zero health the player is dead: the server ignores their actions and the client shows a game-over screen. NPC homes get abilities when a town is generated. Console command: `damage <login> <amount>`.

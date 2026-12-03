@@ -3,6 +3,7 @@
         {
             "type" : "town",
             "name" : "XeroVille",
+            "qindex" : 0,
             "road" : ["stone", "dirt"],
             "buildings" : [
                 {
@@ -14,7 +15,8 @@
                     "name" : "Weapons Shop",
                     "contains" : {
                         "object" : 0,
-                        "name" : "Sir Lancelot Sword"
+                        "name" : "Sir Lancelot Sword",
+                        "qindex" : 1
                     }
                 },
                 {
@@ -41,5 +43,11 @@
         }
     ],
     "steps" : [
+        {
+            "find-town" : 0
+        },
+        {
+            "get-object" : 1
+        }
     ]
 }

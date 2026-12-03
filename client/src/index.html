@@ -20,6 +20,8 @@
       <p id="status" role="status">Disconnected. Connect to advserve to load the world.</p>
       <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
         <div id="underwater" aria-hidden="true" hidden></div>
+        <div id="stats" aria-live="off" hidden></div>
+        <div id="death" role="alert" hidden><h2>You have died</h2><p>Game over. Disconnect and reconnect to see your final state.</p></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
         <form id="sign-form" aria-label="New sign" hidden>
           <h2>New sign</h2>
@@ -32,6 +34,11 @@
         <aside id="npc-dialog" aria-label="Conversation" hidden>
           <p id="npc-text"></p>
           <div class="buttons"><button id="npc-yes" type="button">Yes, please</button><button id="npc-no" type="button">No, thanks</button></div>
+        </aside>
+        <aside id="character" aria-label="Character" hidden>
+          <h2>Character</h2>
+          <dl id="character-stats"></dl>
+          <p>Press H to close.</p>
         </aside>
         <aside id="inventory" aria-label="Inventory" hidden>
           <h2>Inventory</h2>

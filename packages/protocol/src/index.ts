@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -58,7 +58,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.EndTalk);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Stats);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -675,4 +675,44 @@ export function decodeNpcSay(body: Buffer): { npc: number; offer: boolean; text:
   const say = { npc: body.readUInt32BE(0), offer: body[4] === 1, text: utf8.decode(body.subarray(5)) };
   requireValid(say.npc > 0 && Array.from(say.text).length <= MAX_NPC_SPEECH);
   return say;
+}
+
+// D&D style ability scores shared by players and NPCs, each 1..30.
+export const ABILITIES = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'] as const;
+export type Ability = typeof ABILITIES[number];
+export type Abilities = Record<Ability, number>;
+export interface PlayerStats extends Abilities { health: number; maxHealth: number; gold: number }
+
+export function validAbilities(value: unknown): value is Abilities {
+  const abilities = value as Abilities | null;
+  return !!abilities && typeof abilities === 'object' && ABILITIES.every(a => Number.isInteger(abilities[a]) && abilities[a] >= 1 && abilities[a] <= 30);
+}
+
+// The classic modifier: (score - 10) / 2, rounded down.
+export function abilityModifier(score: number): number { return Math.floor((score - 10) / 2); }
+
+export function validPlayerStats(value: unknown): value is PlayerStats {
+  const stats = value as PlayerStats | null;
+  return validAbilities(stats) && Number.isInteger(stats.maxHealth) && stats.maxHealth >= 1 && stats.maxHealth <= 0xffff &&
+    Number.isInteger(stats.health) && stats.health >= 0 && stats.health <= stats.maxHealth &&
+    Number.isInteger(stats.gold) && stats.gold >= 0 && stats.gold <= 0xffffffff;
+}
+
+// A player is dead, and the game over, when health reaches zero.
+export function encodeStats(stats: PlayerStats): Buffer {
+  requireValid(validPlayerStats(stats));
+  const body = Buffer.alloc(ABILITIES.length + 8);
+  ABILITIES.forEach((ability, i) => body.writeUInt8(stats[ability], i));
+  body.writeUInt16BE(stats.health, 6);
+  body.writeUInt16BE(stats.maxHealth, 8);
+  body.writeUInt32BE(stats.gold, 10);
+  return body;
+}
+
+export function decodeStats(body: Buffer): PlayerStats {
+  requireValid(body.length === ABILITIES.length + 8);
+  const stats = { health: body.readUInt16BE(6), maxHealth: body.readUInt16BE(8), gold: body.readUInt32BE(10) } as PlayerStats;
+  ABILITIES.forEach((ability, i) => { stats[ability] = body.readUInt8(i); });
+  requireValid(validPlayerStats(stats));
+  return stats;
 }
