@@ -90,6 +90,6 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
     .map((block: { name: string; id: number }) => [block.name, block.id]));
-  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks);
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name));
   return { blocks: textures, entities, objects, buildings, quests, worldDir };
 }

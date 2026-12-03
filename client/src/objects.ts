@@ -12,6 +12,35 @@ const ROTATION_SPEED = Math.PI / 4;
 // Must match the server's ATTRACT_RANGE and ATTRACT_SPEED.
 const ATTRACT_RANGE = 2;
 const ATTRACT_SPEED = 6;
+const LABEL_HEIGHT = 0.2;
+const LABEL_LIFT = 0.55;
+
+// A small name tag drawn on a canvas, shown as a sprite that always faces the camera.
+function createLabel(text: string): THREE.Sprite {
+  const font = 'bold 22px sans-serif';
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Cannot draw object name');
+  context.font = font;
+  canvas.width = Math.ceil(context.measureText(text).width) + 12;
+  canvas.height = 32;
+  context.font = font;
+  context.fillStyle = 'rgba(16, 24, 43, 0.6)';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = 'white';
+  context.textBaseline = 'middle';
+  context.fillText(text, 6, canvas.height / 2 + 1);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true }));
+  sprite.scale.set(LABEL_HEIGHT * canvas.width / canvas.height, LABEL_HEIGHT, 1);
+  return sprite;
+}
+
+function disposeLabel(sprite: THREE.Sprite): void {
+  sprite.material.map?.dispose();
+  sprite.material.dispose();
+}
 
 // Block icons also carry their six face images, in the order used by BoxGeometry materials.
 export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[] }
@@ -109,12 +138,16 @@ export class ObjectViews {
   private readonly materials = new Map<number, THREE.MeshBasicMaterial[] | THREE.MeshStandardMaterial>();
   private readonly itemGeometry = new Map<number, THREE.BufferGeometry>();
   private readonly cube = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
-  private readonly views = new Map<number, { node: THREE.Object3D; phase: number; home: THREE.Vector3; offset: THREE.Vector3 }>();
+  private readonly views = new Map<number, { node: THREE.Object3D; phase: number; home: THREE.Vector3; offset: THREE.Vector3; def: number; label?: { text: string; sprite: THREE.Sprite } }>();
+  private readonly names = new Map<number, string>();
+  private labels = new Map<number, string>();
+  private objects: ObjectData[] = [];
   private readonly goal = new THREE.Vector3();
   private time = 0;
 
   constructor(private readonly scene: THREE.Scene, icons: Map<number, ObjectIcon>) {
     for (const [def, icon] of icons) {
+      this.names.set(def, icon.name);
       const texture = (bitmap: ImageBitmap) => {
         const result = new THREE.Texture(bitmap);
         result.colorSpace = THREE.SRGBColorSpace;
@@ -139,7 +172,23 @@ export class ObjectViews {
     return new THREE.Mesh(Array.isArray(material) ? this.cube : this.itemGeometry.get(def)!, material);
   }
 
+  // Objects with a custom name (from a quest, say) show it instead of their definition's name.
+  setLabels(labels: { id: number; text: string }[]): void {
+    this.labels = new Map(labels.map(label => [label.id, label.text]));
+    this.setObjects(this.objects);
+  }
+
+  private refreshLabel(id: number, entry: NonNullable<ReturnType<typeof this.views.get>>): void {
+    const text = this.labels.get(id) ?? this.names.get(entry.def);
+    if (entry.label?.text === text) return;
+    if (entry.label) { this.scene.remove(entry.label.sprite); disposeLabel(entry.label.sprite); entry.label = undefined; }
+    if (!text) return;
+    entry.label = { text, sprite: createLabel(text) };
+    this.scene.add(entry.label.sprite);
+  }
+
   setObjects(objects: ObjectData[]): void {
+    this.objects = objects;
     const seen = new Set<number>();
     for (const object of objects) {
       if (!this.materials.has(object.def)) continue;
@@ -148,15 +197,17 @@ export class ObjectViews {
       if (!entry) {
         const node = this.createMesh(object.def)!;
         this.scene.add(node);
-        entry = { node, phase: (object.id * 1.7) % (Math.PI * 2), home: new THREE.Vector3(), offset: new THREE.Vector3() };
+        entry = { node, phase: (object.id * 1.7) % (Math.PI * 2), home: new THREE.Vector3(), offset: new THREE.Vector3(), def: object.def };
         this.views.set(object.id, entry);
       }
+      this.refreshLabel(object.id, entry);
       entry.home.set(object.x + 0.5, object.y + 0.5, object.z + 0.5);
       entry.node.position.copy(entry.home).add(entry.offset);
     }
     for (const [id, entry] of this.views) {
       if (seen.has(id)) continue;
       this.scene.remove(entry.node);
+      if (entry.label) { this.scene.remove(entry.label.sprite); disposeLabel(entry.label.sprite); }
       this.views.delete(id);
     }
   }
@@ -174,11 +225,15 @@ export class ObjectViews {
       if (length > 1e-6) entry.offset.addScaledVector(remaining, Math.min(1, ATTRACT_SPEED * dt / length));
       entry.node.position.set(home.x + entry.offset.x, (near ? home.y : bobbed) + entry.offset.y, home.z + entry.offset.z);
       entry.node.rotation.y = (this.time * ROTATION_SPEED + entry.phase) % (2 * Math.PI);
+      entry.label?.sprite.position.set(entry.node.position.x, entry.node.position.y + LABEL_LIFT, entry.node.position.z);
     }
   }
 
   dispose(): void {
-    for (const entry of this.views.values()) this.scene.remove(entry.node);
+    for (const entry of this.views.values()) {
+      this.scene.remove(entry.node);
+      if (entry.label) { this.scene.remove(entry.label.sprite); disposeLabel(entry.label.sprite); }
+    }
     this.views.clear();
     this.cube.dispose();
     for (const geometry of this.itemGeometry.values()) geometry.dispose();

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES } from '@adv/protocol';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, validObjectLabel, type ObjectLabel } from '@adv/protocol';
 import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW } from './world.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
@@ -16,7 +16,7 @@ const FILE = 'objects.json';
 export const ATTRACT_RANGE = 2;
 export const ATTRACT_SPEED = 6;
 
-interface Stored { id: number; name: string; block?: number; userId?: string; x?: number; y?: number; z?: number }
+interface Stored { id: number; name: string; label?: string; block?: number; userId?: string; x?: number; y?: number; z?: number }
 
 // Objects live either in the world (a free block above a solid block) or in a player's inventory.
 export class ObjectStore {
@@ -45,7 +45,8 @@ export class ObjectStore {
         if (!Number.isSafeInteger(object.id) || (block === undefined && !names.includes(object.name))) continue;
         const where = typeof object.userId === 'string' ? { userId: object.userId } :
           [object.x, object.y, object.z].every(Number.isInteger) ? { x: object.x, y: object.y, z: object.z } : undefined;
-        if (where) store.objects.set(object.id, { id: object.id, name: block === undefined ? object.name : '', ...(block === undefined ? {} : { block }), ...where });
+        if (where) store.objects.set(object.id, { id: object.id, name: block === undefined ? object.name : '', ...(block === undefined ? {} : { block }),
+          ...(block === undefined && validObjectLabel(object.label) ? { label: object.label } : {}), ...where });
         store.nextId = Math.max(store.nextId, object.id + 1);
       }
     } catch (error) {
@@ -91,7 +92,7 @@ export class ObjectStore {
     for (const object of this.objects.values()) {
       if (object.userId !== userId) continue;
       carried++;
-      if (object.block === undefined) existing.add(object.name);
+      if (object.block === undefined && object.label === undefined) existing.add(object.name);
     }
     for (const { name, type } of definitions) {
       if (carried >= MAX_INVENTORY) break;
@@ -127,6 +128,26 @@ export class ObjectStore {
     if (this.held.get(userId) === itemId) this.held.delete(userId);
     this.change();
     return true;
+  }
+
+  // A quest item: an object of the given definition index, optionally with its own name, lying in a cell or carried by a user.
+  createItem(def: number, where: { at: Position } | { userId: string }, label?: string): boolean {
+    if (!Number.isInteger(def) || def < 0 || def >= this.names.length || (label !== undefined && !validObjectLabel(label))) return false;
+    const base = { id: this.nextId, name: this.names[def], ...(label === undefined ? {} : { label }) };
+    this.objects.set(this.nextId, 'at' in where ? { ...base, x: where.at.x, y: where.at.y, z: where.at.z } : { ...base, userId: where.userId });
+    this.nextId++;
+    this.change();
+    return true;
+  }
+
+  // Custom names of the given objects (those that have one).
+  labels(ids: Iterable<number>): ObjectLabel[] {
+    const result: ObjectLabel[] = [];
+    for (const id of ids) {
+      const label = this.objects.get(id)?.label;
+      if (label !== undefined) result.push({ id, text: label });
+    }
+    return result;
   }
 
   // A broken door becomes an ordinary world object floating in the cell it came from.

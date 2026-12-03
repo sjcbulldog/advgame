@@ -100,6 +100,13 @@ pc names an entity, that NPC is placed
 behind the counter and wanders the building's interior but never leaves it. NPC homes are saved
 with the world, so only towns created after this feature get NPCs.
 
+A building entry in a town may have `"contains": { "object": 0, "name": "Sir Lancelot Sword" }`,
+where `object` is an object definition index (or name) and the optional `name` is a custom display
+name. If the building has an NPC, the NPC carries the object: right-clicking the NPC makes it say
+hello and ask whether the player wants it, and answering yes puts it in the inventory (once). Without
+an NPC the object floats inside the building. Every floating object shows its name above it in a
+small font. Existing worlds only get this in newly created towns; start with `--clear` to regenerate.
+
 Every town building gets a 1x1 sign with its name on the front wall above the door. The name
 comes from the building's entry in the quest's `town` section, falling back to the building
 definition's `name` if the entry has none.

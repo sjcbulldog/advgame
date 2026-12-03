@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, positionKey, type Position, type Region,
   type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -85,6 +85,14 @@ export class WorldConnection extends EventEmitter {
             }
             if (message.opcode === Opcode.Signs) {
               if (authenticated) this.emit('signs', decodeSigns(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.ObjectLabels) {
+              if (authenticated) this.emit('objectlabels', decodeObjectLabels(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.NpcSay) {
+              if (authenticated) this.emit('npcsay', decodeNpcSay(message.body));
               continue;
             }
             if (message.opcode === Opcode.ObjectDefs) {
@@ -255,6 +263,21 @@ export class WorldConnection extends EventEmitter {
   placeSign(item: number, sign: { x: number; y: number; z: number; face: number; width: number; height: number; text: string }): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.PlaceSign, 4, encodePlaceSign({ x: sign.x, y: sign.y, z: sign.z, face: sign.face, width: sign.width, height: sign.height, text: sign.text, item })));
+  }
+
+  talkNpc(npc: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.TalkNpc, 4, encodeHold(npc)));
+  }
+
+  endTalk(npc: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.EndTalk, 4, encodeHold(npc)));
+  }
+
+  takeNpcItem(npc: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.TakeNpcItem, 4, encodeHold(npc)));
   }
 
   hitSign(id: number, item: number): void {

@@ -59,6 +59,19 @@ test('an NPC wanders its building, walks out through the counter gap and never l
   assert.ok(customerSide, 'should use the gap to reach the front of the room');
 });
 
+test('an NPC stands still while someone is talking to it and wanders again afterwards', () => {
+  const world = new WorldStore(42);
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 5, minZ: 0, maxZ: 5, spawnX: 2, spawnZ: 2 });
+  const npcs = new Npcs(world, () => 0, () => false);
+  const start = npcs.actors()[0];
+  npcs.setTalking(1, true);
+  for (let i = 0; i < 400; i++) npcs.tick(0.05);
+  assert.deepEqual([npcs.actors()[0].x, npcs.actors()[0].z, npcs.actors()[0].walking], [start.x, start.z, false]);
+  npcs.setTalking(1, false);
+  for (let i = 0; i < 400; i++) npcs.tick(0.05);
+  assert.notDeepEqual([npcs.actors()[0].x, npcs.actors()[0].z], [start.x, start.z]);
+});
+
 test('NPC actors round-trip through the protocol', () => {
   const npcs = [{ id: 1, entity: 2, x: 1.5, y: 6, z: -3.5, heading: 1, walking: true }];
   const decoded = decodeNpcs(encodeNpcs(npcs));

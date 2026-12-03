@@ -11,7 +11,11 @@
                 },
                 {
                     "id" : 2,
-                    "name" : "Weapons Shop"
+                    "name" : "Weapons Shop",
+                    "contains" : {
+                        "object" : 0,
+                        "name" : "Sir Lancelot Sword"
+                    }
                 },
                 {
                     "id" : 2,
@@ -19,9 +23,13 @@
                 },
                 {
                     "id" : 1,
-                    "name" : "Bill's House" 
+                    "name" : "Bill's House",
+                    "contains" : {
+                        "object" : 0,
+                        "name" : "Sir Roddick Sword"
+                    }                    
                 },
-                                {
+                {
                     "id" : 1,
                     "name" : "Tom's House" 
                 },

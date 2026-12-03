@@ -1,6 +1,6 @@
 import { createServer, type Socket, type Server } from 'node:net';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
-  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime,
+  encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeObjectLabels, encodeNpcSay, MAX_INVENTORY,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
@@ -88,6 +88,9 @@ export async function startServer(options: Options): Promise<{
     socket.setKeepAlive(true, 30000);
     const decoder = new Decoder();
     let state: 'login' | 'authenticating' | 'ready' | 'closed' = 'login';
+    // The NPC this player is being offered an item by; it stands still until the offer is answered.
+    let talkingTo: number | undefined;
+    const endTalk = () => { if (talkingTo !== undefined) options.npcs?.setTalking(talkingTo, false); talkingTo = undefined; };
     let credits = 256;
     let lastRefill = Date.now();
     const timer = setTimeout(() => socket.destroy(), 10000);
@@ -167,18 +170,22 @@ export async function startServer(options: Options): Promise<{
                   const objects = options.objects;
                   objects.ensureStarterItems(user.id, objectDefs);
                   send(Opcode.ObjectDefs, 1, objectDefBody);
-                  let lastWorld = '', lastInventory = '', lastHeld = -1;
+                  let lastWorld = '', lastInventory = '', lastHeld = -1, lastLabels = '';
                   objectSenders.set(socket, () => {
                     const player = players.get(socket);
                     if (!player) return;
-                    const inventory = encodeInventory(objects.inventory(player.userId)).toString('base64');
+                    const items = objects.inventory(player.userId);
+                    const inventory = encodeInventory(items).toString('base64');
                     if (inventory !== lastInventory) { lastInventory = inventory; send(Opcode.Inventory, 1, Buffer.from(inventory, 'base64')); }
                     const held = objects.heldBy(player.userId);
                     if (held !== lastHeld) { lastHeld = held; send(Opcode.Hold, 1, encodeHold(held)); }
                     if (!player.state) return;
                     const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
-                    const world = encodeWorldObjects(objects.near(center, 2)).toString('base64');
+                    const nearby = objects.near(center, 2);
+                    const world = encodeWorldObjects(nearby).toString('base64');
                     if (world !== lastWorld) { lastWorld = world; send(Opcode.WorldObjects, 1, Buffer.from(world, 'base64')); }
+                    const labels = encodeObjectLabels(objects.labels([...items, ...nearby].map(o => o.id))).toString('base64');
+                    if (labels !== lastLabels) { lastLabels = labels; send(Opcode.ObjectLabels, 1, Buffer.from(labels, 'base64')); }
                   });
                   objectRevision = -1;
                 }
@@ -324,6 +331,32 @@ export async function startServer(options: Options): Promise<{
             objects.addItem('sign', { x: sign.x, y: land(sign.x, sign.y, sign.z), z: sign.z });
             signsChanged = true;
             objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.EndTalk) {
+            if (talkingTo === decodeHold(message.body)) endTalk();
+          } else if (state === 'ready' && (message.opcode === Opcode.TalkNpc || message.opcode === Opcode.TakeNpcItem)) {
+            const npcId = decodeHold(message.body);
+            const player = players.get(socket);
+            const npc = options.npcs?.find(npcId);
+            if (!player?.state || !npc || Math.hypot(npc.x - player.state.x, npc.home.y + 1 - player.state.y, npc.z - player.state.z) > REACH) continue;
+            const gives = npc.home.gives;
+            const what = gives ? (gives.label ?? objectDefs[gives.object]?.name ?? 'object') : '';
+            if (message.opcode === Opcode.TalkNpc) {
+              const text = gives ? `Hello, traveller! Would you like the ${what}?` : 'Hello, traveller!';
+              if (talkingTo !== npcId) endTalk();
+              if (gives && talkingTo !== npcId) { talkingTo = npcId; options.npcs!.setTalking(npcId, true); }
+              send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: !!gives, text }));
+              continue;
+            }
+            if (talkingTo === npcId) endTalk();
+            const objects = options.objects;
+            if (!gives || !objects || objects.inventory(player.userId).length >= MAX_INVENTORY) {
+              if (gives) send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: 'Your hands are full.' }));
+              continue;
+            }
+            if (!objects.createItem(gives.object, { userId: player.userId }, gives.label)) continue;
+            options.world.takeNpcGift(npc.home);
+            objectRevision = -1;
+            send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: `Here you go, the ${what} is yours!` }));
           } else if (state === 'ready' && message.opcode === Opcode.Use) {
             const use = decodePosition(message.body);
             const player = players.get(socket);
@@ -356,7 +389,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
+      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); signSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
       const player = players.get(socket);
       if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
     });

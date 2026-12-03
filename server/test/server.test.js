@@ -2,10 +2,11 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
-import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
+import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, decodeNpcSay, decodeObjectLabels, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
 import { startServer } from '../dist/server.js';
 import { WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
+import { Npcs } from '../dist/npcs.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -467,6 +468,42 @@ test('a snowcap is placed on top of a solid block and mined with a shovel back i
   await settle();
   assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
   assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === 0));
+});
+test('a quest NPC offers its object on talking and gives it, once, to a player within reach', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-gift-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({ nextId: 1, placed: [], objects: [] }));
+  const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
+  const world = new WorldStore(7);
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 3, minZ: 0, maxZ: 3, spawnX: 1, spawnZ: 1, gives: { object: 0, label: 'Sir Lancelot Sword' } });
+  const npcs = new Npcs(world, () => 0);
+  const service = await startServer({
+    world, port: 0, objects, npcs, authenticate: auth,
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [{ name: 'axe', type: 'axe', png: Buffer.from([9]) }] }
+  });
+  t.after(() => service.close());
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  const say = async () => { for (;;) { const m = await p.next(); if (m.opcode === Opcode.NpcSay) return decodeNpcSay(m.body); } };
+  const labels = async () => { for (;;) { const m = await p.next(); if (m.opcode === Opcode.ObjectLabels && decodeObjectLabels(m.body).length) return decodeObjectLabels(m.body); } };
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 30.5, y: 40, z: 30.5, heading: 0, walking: false })));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  p.socket.write(frame(Opcode.TakeNpcItem, 5, encodeHold(1)));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(objects.inventory('1').filter(item => item.def === 0 && objects.labels([item.id]).length).length, 0);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 1.5, y: 40, z: 4.5, heading: 0, walking: false })));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  p.socket.write(frame(Opcode.TalkNpc, 6, encodeHold(1)));
+  const offer = await say();
+  assert.equal(offer.offer, true);
+  assert.match(offer.text, /Sir Lancelot Sword/);
+  p.socket.write(frame(Opcode.TakeNpcItem, 7, encodeHold(1)));
+  assert.equal((await say()).offer, false);
+  assert.equal((await labels())[0].text, 'Sir Lancelot Sword');
+  assert.equal(world.npcHomes[0].gives, undefined);
+  p.socket.write(frame(Opcode.TalkNpc, 8, encodeHold(1)));
+  assert.equal((await say()).offer, false);
 });
 test('the held item is stored with the objects and restored for the same user', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-held-'));

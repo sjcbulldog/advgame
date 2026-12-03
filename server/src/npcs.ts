@@ -17,6 +17,7 @@ interface Npc {
   walking: boolean;
   path: Cell[];
   wait: number;
+  talkers: number;
 }
 
 // Keeps NPCs wandering between random cells of their building's interior, never leaving it. Cells are
@@ -31,11 +32,23 @@ export class Npcs {
       const entity = entityIndex(home.entity);
       if (entity < 0) continue;
       this.npcs.push({ id: this.npcs.length + 1, entity, home, x: home.spawnX + 0.5, z: home.spawnZ + 0.5,
-        heading: 0, walking: false, path: [], wait: MIN_WAIT + this.random() * (MAX_WAIT - MIN_WAIT) });
+        heading: 0, walking: false, path: [], wait: MIN_WAIT + this.random() * (MAX_WAIT - MIN_WAIT), talkers: 0 });
     }
   }
 
   get size(): number { return this.npcs.length; }
+
+  find(id: number): { home: NpcHome; x: number; z: number } | undefined {
+    return this.npcs.find(npc => npc.id === id);
+  }
+
+  // An NPC being talked to stands still until every player talking to it is done.
+  setTalking(id: number, talking: boolean): void {
+    const npc = this.npcs.find(n => n.id === id);
+    if (!npc) return;
+    npc.talkers = Math.max(0, npc.talkers + (talking ? 1 : -1));
+    if (talking) { npc.path = []; npc.walking = false; }
+  }
 
   actors(): NpcActor[] {
     return this.npcs.map(npc => ({ id: npc.id, entity: npc.entity, x: npc.x, y: npc.home.y, z: npc.z,
@@ -77,6 +90,7 @@ export class Npcs {
   }
 
   private step(npc: Npc, dt: number): void {
+    if (npc.talkers > 0) { npc.walking = false; return; }
     if (!npc.path.length) {
       npc.walking = false;
       npc.wait -= dt;

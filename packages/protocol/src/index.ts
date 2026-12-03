@@ -7,7 +7,7 @@ export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
 export const VERSION = 4;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign }
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -58,7 +58,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.HitSign);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.EndTalk);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -615,4 +615,64 @@ export function decodeSigns(body: Buffer): Sign[] {
   }
   requireValid(offset === body.length && new Set(signs.map(sign => sign.id)).size === signs.length);
   return signs;
+}
+export const MAX_OBJECT_LABEL = 128;
+export const MAX_LABELS_SENT = MAX_WORLD_OBJECTS + MAX_INVENTORY;
+export interface ObjectLabel { id: number; text: string }
+
+export function validObjectLabel(text: unknown): text is string {
+  return typeof text === 'string' && text.length > 0 && Array.from(text).length <= MAX_OBJECT_LABEL && !/[\u0000-\u001f\u007f]/.test(text);
+}
+
+// Objects given a custom name (such as a quest item) have it sent here, keyed by object id; others use their definition's name.
+export function encodeObjectLabels(labels: ObjectLabel[]): Buffer {
+  requireValid(labels.length <= MAX_LABELS_SENT);
+  const parts: Buffer[] = [Buffer.from([labels.length >> 8, labels.length & 0xff])];
+  for (const label of labels) {
+    requireValid(Number.isInteger(label.id) && label.id > 0 && label.id <= 0xffffffff && validObjectLabel(label.text));
+    const text = Buffer.from(label.text);
+    const head = Buffer.alloc(6);
+    head.writeUInt32BE(label.id);
+    head.writeUInt16BE(text.length, 4);
+    parts.push(head, text);
+  }
+  return Buffer.concat(parts);
+}
+
+export function decodeObjectLabels(body: Buffer): ObjectLabel[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= MAX_LABELS_SENT);
+  const count = body.readUInt16BE();
+  const labels: ObjectLabel[] = [];
+  let offset = 2;
+  for (let i = 0; i < count; i++) {
+    requireValid(body.length >= offset + 6);
+    const id = body.readUInt32BE(offset), length = body.readUInt16BE(offset + 4);
+    const end = offset + 6 + length;
+    requireValid(id > 0 && length <= MAX_OBJECT_LABEL * 4 && body.length >= end);
+    const label = { id, text: utf8.decode(body.subarray(offset + 6, end)) };
+    requireValid(validObjectLabel(label.text));
+    labels.push(label);
+    offset = end;
+  }
+  requireValid(offset === body.length && new Set(labels.map(label => label.id)).size === labels.length);
+  return labels;
+}
+
+// An NPC's reply to being spoken to; `offer` means it is offering the player an item the player may accept.
+export const MAX_NPC_SPEECH = 512;
+export function encodeNpcSay(say: { npc: number; offer: boolean; text: string }): Buffer {
+  requireValid(Number.isInteger(say.npc) && say.npc > 0 && say.npc <= 0xffffffff && say.text.length > 0 && Array.from(say.text).length <= MAX_NPC_SPEECH);
+  const text = Buffer.from(say.text);
+  const body = Buffer.alloc(5 + text.length);
+  body.writeUInt32BE(say.npc);
+  body[4] = say.offer ? 1 : 0;
+  body.set(text, 5);
+  return body;
+}
+
+export function decodeNpcSay(body: Buffer): { npc: number; offer: boolean; text: string } {
+  requireValid(body.length > 5 && body.length <= 5 + MAX_NPC_SPEECH * 4 && body[4] <= 1);
+  const say = { npc: body.readUInt32BE(0), offer: body[4] === 1, text: utf8.decode(body.subarray(5)) };
+  requireValid(say.npc > 0 && Array.from(say.text).length <= MAX_NPC_SPEECH);
+  return say;
 }

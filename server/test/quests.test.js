@@ -101,6 +101,27 @@ test('quest files resolve relative to the manifest and preserve init order', asy
   await assert.rejects(() => loadQuests(directory, ['a.json'], [def], blocks), /Unsupported quest init/);
 });
 
+test('a building that contains an object gives it to its NPC, or floats it when there is none', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-contains-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const shop = { id: 2, type: 'house', name: 'Shop', width: 7, length: 7, height: 3, sides: 6, floor: 6, roof: 6, npc: 'shopkeeper' };
+  const hut = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const blocks = new Map([['stone', 2], ['dirt', 1]]);
+  const write = buildings => writeFile(path.join(directory, 'a.json'), JSON.stringify({ init: [{ type: 'town', name: 'T', road: ['stone', 'dirt'], buildings }] }));
+  await write([{ id: 2, name: 'Shop', contains: { object: 'Sword', name: 'Sir Lancelot Sword' } }, { id: 1, name: 'Hut', contains: { object: 0 } }]);
+  const quests = await loadQuests(directory, ['a.json'], [shop, hut], blocks, ['Sword']);
+  const created = [];
+  const world = new WorldStore(42);
+  setBuildings([]);
+  initializeTowns(world, quests, { createItem: (...args) => { created.push(args); return true; } });
+  assert.deepEqual(world.npcHomes.map(home => home.gives), [{ object: 0, label: 'Sir Lancelot Sword' }]);
+  assert.equal(created.length, 1);
+  assert.equal(created[0][0], 0);
+  assert.equal(created[0][2], undefined);
+  await write([{ id: 1, name: 'Hut', contains: { object: 5 } }]);
+  await assert.rejects(() => loadQuests(directory, ['a.json'], [shop, hut], blocks, ['Sword']), /Unknown object .* contained in building "Hut" in town "T"/);
+});
+
 test('towns with more than 8 buildings are laid out as a square grid', () => {
   const def = { id: 1, type: 'house', name: 'House', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
   const town = count => ({ key: `grid${count}`, name: 'Grid', roads: [2, 1],

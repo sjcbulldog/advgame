@@ -1,11 +1,24 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectData, InventoryData } from './bridge.js';
+import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, ObjectData, InventoryData } from './bridge.js';
 
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
   move: position => ipcRenderer.invoke('adv:move', position),
   hold: item => ipcRenderer.invoke('adv:hold', item),
   drop: item => ipcRenderer.invoke('adv:drop', item),
+  talkNpc: npc => ipcRenderer.invoke('adv:talknpc', npc),
+  takeNpcItem: npc => ipcRenderer.invoke('adv:takenpcitem', npc),
+  endTalk: npc => ipcRenderer.invoke('adv:endtalk', npc),
+  onObjectLabels(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, labels: ObjectLabelData[]) => callback(labels);
+    ipcRenderer.on('adv:objectlabels', handler);
+    return () => ipcRenderer.removeListener('adv:objectlabels', handler);
+  },
+  onNpcSay(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, say: NpcSayData) => callback(say);
+    ipcRenderer.on('adv:npcsay', handler);
+    return () => ipcRenderer.removeListener('adv:npcsay', handler);
+  },
   onHeld(callback) {
     const handler = (_event: Electron.IpcRendererEvent, item: number) => callback(item);
     ipcRenderer.on('adv:held', handler);

@@ -66,6 +66,13 @@ function createWindow(): void {
     if (!Number.isInteger(id) || !Number.isInteger(item)) throw new Error('Invalid sign hit');
     connection.hitSign(id as number, item as number);
   });
+  for (const [channel, send] of [['adv:talknpc', (id: number) => connection.talkNpc(id)], ['adv:takenpcitem', (id: number) => connection.takeNpcItem(id)], ['adv:endtalk', (id: number) => connection.endTalk(id)]] as const) {
+    ipcMain.handle(channel, (event, npc: unknown) => {
+      trusted(event);
+      if (!Number.isInteger(npc) || (npc as number) <= 0 || (npc as number) > 0xffffffff) throw new Error('Invalid NPC');
+      send(npc as number);
+    });
+  }
   ipcMain.handle('adv:hold', (event, item: unknown) => {
     trusted(event);
     if (!Number.isInteger(item)) throw new Error('Invalid item');
@@ -92,6 +99,12 @@ function createWindow(): void {
   connection.on('signs', signs => {
     if (!window.isDestroyed()) window.webContents.send('adv:signs', signs);
   });
+  connection.on('objectlabels', labels => {
+    if (!window.isDestroyed()) window.webContents.send('adv:objectlabels', labels);
+  });
+  connection.on('npcsay', say => {
+    if (!window.isDestroyed()) window.webContents.send('adv:npcsay', say);
+  });
   connection.on('worldobjects', objects => {
     if (!window.isDestroyed()) window.webContents.send('adv:worldobjects', objects);
   });
@@ -109,7 +122,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

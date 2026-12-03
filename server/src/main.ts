@@ -49,7 +49,7 @@ async function main(): Promise<void> {
   if (values.seed !== undefined && world.seed !== seed) {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
-  const towns = initializeTowns(world, quests);
+  const towns = initializeTowns(world, quests, objects);
   if (towns.length) {
     await world.save(filename);
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);

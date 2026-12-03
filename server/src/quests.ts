@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { EMPTY, REGION_SIZE } from '@adv/protocol';
+import { EMPTY, REGION_SIZE, validObjectLabel } from '@adv/protocol';
+import type { ObjectStore } from './objects.js';
 import { CELL, interiorOf, siteBlock, type BuildingDef, type Site } from './buildings.js';
 import { log } from './logger.js';
 import { buildingSite, DIRT, GRASS, MAX_REGIONS, terrainHeight, WorldStore } from './world.js';
@@ -9,11 +10,11 @@ export interface TownInit {
   key: string;
   name: string;
   roads: number[];
-  buildings: { name: string; def: BuildingDef }[];
+  buildings: { name: string; def: BuildingDef; contains?: { object: number; label?: string } }[];
 }
 
 export async function loadQuests(directory: string, raw: unknown, buildings: BuildingDef[],
-  blocks: ReadonlyMap<string, number>): Promise<TownInit[]> {
+  blocks: ReadonlyMap<string, number>, objectNames: readonly string[] = []): Promise<TownInit[]> {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid quests list');
   const result: TownInit[] = [];
@@ -49,18 +50,32 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         throw new Error(`Invalid buildings for town "${entry.name}": expected a list of 1 to ${MAX_TOWN_BUILDINGS} buildings, ` +
           `found ${Array.isArray(entry.buildings) ? entry.buildings.length : typeof entry.buildings}`);
       }
-      const townBuildings = entry.buildings.map((building: { id?: number; name?: string }) => {
+      const townBuildings = entry.buildings.map((building: { id?: number; name?: string; contains?: unknown }) => {
         const def = building && definitions.get(building.id as number);
         if (!def) throw new Error(`Unknown building id ${JSON.stringify(building?.id)} in town "${entry.name}"`);
         if (building.name !== undefined && (typeof building.name !== 'string' || !building.name.trim() || building.name.length > 128)) {
           throw new Error(`Invalid building name in town "${entry.name}"`);
         }
-        return { name: building.name ?? def.name, def };
+        return { name: building.name ?? def.name, def, ...parseContains(building.contains, building.name ?? def.name, entry.name, objectNames) };
       });
       result.push({ key: JSON.stringify([relative.replaceAll('\\', '/'), index]), name: entry.name, roads: materials, buildings: townBuildings });
     }
   }
   return result;
+}
+
+// A building's "contains" field names the object (by definition id or name) it holds and optionally a custom name for it.
+function parseContains(raw: unknown, building: string, town: string, objectNames: readonly string[]): { contains?: { object: number; label?: string } } {
+  if (raw === undefined) return {};
+  const where = `building "${building}" in town "${town}"`;
+  const contains = raw as { object?: unknown; name?: unknown };
+  if (!contains || typeof contains !== 'object') throw new Error(`Invalid contains for ${where}`);
+  const object = typeof contains.object === 'string' ? objectNames.indexOf(contains.object) : contains.object;
+  if (typeof object !== 'number' || !Number.isInteger(object) || object < 0 || object >= objectNames.length) {
+    throw new Error(`Unknown object ${JSON.stringify(contains.object)} contained in ${where}`);
+  }
+  if (contains.name !== undefined && !validObjectLabel(contains.name)) throw new Error(`Invalid object name contained in ${where}`);
+  return { contains: { object, ...(contains.name === undefined ? {} : { label: contains.name as string }) } };
 }
 
 const MAX_LINE_BUILDINGS = 8;
@@ -136,7 +151,7 @@ function findTownSite(world: WorldStore, town: TownInit): TownSite {
   throw new Error(`Could not find unexplored terrain for town "${town.name}"`);
 }
 
-function createTown(world: WorldStore, town: TownInit, location: TownSite): void {
+function createTown(world: WorldStore, town: TownInit, location: TownSite, objects?: ObjectStore): void {
   const { x, z, level } = location;
   const { width, length, rowZ, placements, roadX } = layoutTown(town);
   for (let dz = 0; dz < length; dz++) for (let dx = 0; dx < width; dx++) {
@@ -177,23 +192,29 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite): void
     } else {
       log.warning(`No room for a sign on "${building.name}" in town "${town.name}"`);
     }
+    const room = interiorOf(site);
+    const { contains } = building;
     if (building.def.npc) {
-      const room = interiorOf(site);
       world.addNpcHome({ entity: building.def.npc, y: level + 1,
         minX: bx + room.minX, maxX: bx + room.maxX, minZ: site.z + room.minZ, maxZ: site.z + room.maxZ,
-        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ });
-      log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"`);
+        spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, ...(contains ? { gives: contains } : {}) });
+      log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"${contains ? ` carrying object ${contains.object}` : ''}`);
+    } else if (contains) {
+      // Without an NPC the object floats inside the building.
+      const at = { x: bx + room.spawnX, y: level + 1, z: site.z + room.spawnZ };
+      if (objects?.createItem(contains.object, { at }, contains.label)) log.info(`Placed object ${contains.object} in "${building.name}" in town "${town.name}"`);
+      else log.warning(`Could not place object ${contains.object} in "${building.name}" in town "${town.name}"`);
     }
   }
 }
 
-export function initializeTowns(world: WorldStore, quests: TownInit[]): TownSite[] {
+export function initializeTowns(world: WorldStore, quests: TownInit[], objects?: ObjectStore): TownSite[] {
   const created: TownSite[] = [];
   for (const town of quests) {
     if (world.hasQuestInit(town.key)) continue;
     log.info(`Generating town "${town.name}"`);
     const site = findTownSite(world, town);
-    createTown(world, town, site);
+    createTown(world, town, site, objects);
     world.completeQuestInit(town.key);
     created.push(site);
   }

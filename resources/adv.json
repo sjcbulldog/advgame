@@ -205,7 +205,6 @@
         }
     ],
     "quests" : [
-        "q1.json",
-        "q2.json"
+        "q1.json"
     ]
 }

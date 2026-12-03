@@ -3,7 +3,19 @@ import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
-  encodeSigns, decodeSigns, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+  encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+
+test('object labels and NPC speech round-trip and reject oversized text', () => {
+  const labels = [{ id: 4, text: 'Sir Lancelot Sword' }, { id: 9, text: 'Über 🙂' }];
+  assert.deepEqual(decodeObjectLabels(encodeObjectLabels(labels)), labels);
+  assert.throws(() => encodeObjectLabels([{ id: 1, text: '' }]));
+  assert.throws(() => encodeObjectLabels([{ id: 1, text: 'x'.repeat(129) }]));
+  assert.throws(() => decodeObjectLabels(Buffer.concat([encodeObjectLabels(labels), Buffer.from([0])])));
+  const say = { npc: 2, offer: true, text: 'Hello, traveller!' };
+  assert.deepEqual(decodeNpcSay(encodeNpcSay(say)), say);
+  assert.throws(() => encodeNpcSay({ ...say, text: 'x'.repeat(513) }));
+  assert.throws(() => decodeNpcSay(Buffer.from([0, 0, 0, 2, 2, 72])));
+});
 
 test('signs round-trip and enforce the area and text limits', () => {
   const sign = { id: 3, x: -5, y: 40, z: 9, face: 1, width: 4, height: 4, text: 'Héllo\nwörld 🙂' };

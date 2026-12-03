@@ -8,6 +8,8 @@ export interface ActorData extends WorldPosition { id: number; heading: number; 
 export interface NpcData extends ActorData { entity: number }
 // A sign's (x, y, z) is its bottom-left empty cell; face is its outward normal (0 +z, 1 +x, 2 -z, 3 -x).
 export interface SignData extends WorldPosition { id: number; face: number; width: number; height: number; text: string }
+export interface ObjectLabelData { id: number; text: string }
+export interface NpcSayData { npc: number; offer: boolean; text: string }
 export interface LoginResult {
   displayName: string;
   position?: WorldPosition & { heading: number };
@@ -29,6 +31,9 @@ export interface AdvBridge {
   placeSign(item: number, sign: Omit<SignData, 'id'>): Promise<void>;
   hitSign(id: number, item: number): Promise<void>;
   hold(item: number): Promise<void>;
+  talkNpc(npc: number): Promise<void>;
+  takeNpcItem(npc: number): Promise<void>;
+  endTalk(npc: number): Promise<void>;
   drop(item: number): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;
@@ -36,6 +41,8 @@ export interface AdvBridge {
   onPlayers(callback: (players: ActorData[]) => void): () => void;
   onNpcs(callback: (npcs: NpcData[]) => void): () => void;
   onSigns(callback: (signs: SignData[]) => void): () => void;
+  onObjectLabels(callback: (labels: ObjectLabelData[]) => void): () => void;
+  onNpcSay(callback: (say: NpcSayData) => void): () => void;
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;
   onHeld(callback: (item: number) => void): () => void;

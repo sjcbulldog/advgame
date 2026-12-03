@@ -9,6 +9,7 @@ import { VampireViews } from './vampires.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition, ObjectData, InventoryData, NpcData, EntityTextureData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
+import { pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
@@ -35,6 +36,11 @@ const signWidth = document.querySelector<HTMLInputElement>('#sign-width');
 const signHeight = document.querySelector<HTMLInputElement>('#sign-height');
 const signText = document.querySelector<HTMLTextAreaElement>('#sign-text');
 const signError = document.getElementById('sign-error');
+const npcDialog = document.getElementById('npc-dialog');
+const npcText = document.getElementById('npc-text');
+const npcYes = document.getElementById('npc-yes');
+const npcNo = document.getElementById('npc-no');
+if (!npcDialog || !npcText || !npcYes || !npcNo) throw new Error('Missing NPC dialog elements');
 const signCancel = document.getElementById('sign-cancel');
 if (!signForm || !signWidth || !signHeight || !signText || !signError || !signCancel) throw new Error('Missing sign dialog elements');
 if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater ||
@@ -102,6 +108,10 @@ let signDefs = new Set<number>();
 // Where the sign being composed will go: the empty cell clicked (its bottom-left corner) and the wall face it covers.
 let pendingSign: { item: number; x: number; y: number; z: number; face: number } | undefined;
 let objectIcons = new Map<number, ObjectIcon>();
+let objectLabels = new Map<number, string>();
+// The NPC being talked to and when its spoken line should disappear again.
+let talkingTo: number | undefined;
+let sayTimer: ReturnType<typeof setTimeout> | undefined;
 let worldObjects: ObjectData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
@@ -162,32 +172,39 @@ const setInventoryOpen = (open: boolean): void => {
 const renderInventory = (): void => {
   inventoryList.replaceChildren();
   if (heldId !== undefined && !inventory.some(item => item.id === heldId)) heldId = undefined;
-  const counts = new Map<number, number>();
-  const firstOf = new Map<number, number>();
+  const counts = new Map<string, number>();
+  const firstOf = new Map<string, number>();
+  const defOf = new Map<string, number>();
+  const groupOf = (item: InventoryData) => `${item.def}|${objectLabels.get(item.id) ?? ''}`;
   for (const item of inventory) {
-    counts.set(item.def, (counts.get(item.def) ?? 0) + 1);
-    if (!firstOf.has(item.def)) firstOf.set(item.def, item.id);
+    const group = groupOf(item);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+    defOf.set(group, item.def);
+    if (!firstOf.has(group)) firstOf.set(group, item.id);
   }
-  const heldDef = inventory.find(item => item.id === heldId)?.def;
-  for (const [def, count] of counts) {
+  const heldItem = inventory.find(item => item.id === heldId);
+  const heldGroup = heldItem && groupOf(heldItem);
+  for (const [group, count] of counts) {
+    const def = defOf.get(group)!;
     const icon = objectIcons.get(def);
     if (!icon || Boolean(def & BLOCK_DEF) !== (inventoryTab === 'blocks')) continue;
     const row = document.createElement('li');
-    if (def === heldDef) row.className = 'held';
+    if (group === heldGroup) row.className = 'held';
     row.addEventListener('click', () => {
-      heldId = def === heldDef ? undefined : firstOf.get(def);
+      heldId = group === heldGroup ? undefined : firstOf.get(group);
       void window.adv.hold(heldId ?? 0).catch(() => undefined);
       renderInventory();
     });
     row.addEventListener('contextmenu', event => {
       event.preventDefault();
-      const item = firstOf.get(def);
+      const item = firstOf.get(group);
       if (!connected || !player.spawned || item === undefined) return;
       void updateStream().then(() => window.adv.drop(item)).catch(error => {
         status.textContent = (error as Error).message;
       });
     });
-    row.append(drawIcon(icon), count > 1 ? `${icon.name} x${count}` : icon.name);
+    const name = objectLabels.get(firstOf.get(group)!) ?? icon.name;
+    row.append(drawIcon(icon), count > 1 ? `${name} x${count}` : name);
     inventoryList.append(row);
   }
   inventoryEmpty.hidden = inventoryList.childElementCount > 0;
@@ -357,6 +374,8 @@ window.adv.onStatus(message => {
     signViews?.dispose();
     signViews = undefined;
     closeSignForm();
+    closeNpcDialog();
+    objectLabels = new Map();
     heldView?.dispose();
     heldView = undefined;
     playerView.clearMaterials();
@@ -384,6 +403,24 @@ window.adv.onActors(actors => {
 window.adv.onWorldObjects(objects => {
   worldObjects = objects;
   objectViews?.setObjects(objects);
+});
+window.adv.onObjectLabels(labels => {
+  objectLabels = new Map(labels.map(label => [label.id, label.text]));
+  objectViews?.setLabels(labels);
+  renderInventory();
+});
+window.adv.onNpcSay(say => {
+  if (!connected || say.npc !== talkingTo) return;
+  clearTimeout(sayTimer);
+  npcText.textContent = say.text;
+  npcDialog.hidden = false;
+  npcYes.hidden = npcNo.hidden = !say.offer;
+  if (say.offer) {
+    document.exitPointerLock();
+  } else {
+    // A plain remark fades on its own; the mouse stays captured.
+    sayTimer = setTimeout(closeNpcDialog, 4000);
+  }
 });
 window.adv.onHeld(item => {
   heldId = item || undefined;
@@ -421,7 +458,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !signForm.hidden) return;
+  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !signForm.hidden || (!npcDialog.hidden && !npcYes.hidden)) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -453,6 +490,12 @@ renderer.domElement.addEventListener('mousedown', event => {
   const isPlaceableHeld = held !== undefined && placeableDefs.has(held.def);
   if (event.button === 2) {
     const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
+    const npc = pickNpc(position, heading, pitch, REACH, latestNpcs);
+    if (npc && (!face || npc.distance <= face.distance)) {
+      talkingTo = npc.id;
+      void window.adv.talkNpc(npc.id).catch(() => undefined);
+      return;
+    }
     if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
     return;
   }
@@ -500,6 +543,22 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
+
+function closeNpcDialog(): void {
+  clearTimeout(sayTimer);
+  npcDialog!.hidden = true;
+  talkingTo = undefined;
+}
+
+npcYes.addEventListener('click', () => {
+  const npc = talkingTo;
+  npcYes.hidden = npcNo.hidden = true;
+  if (npc !== undefined) void window.adv.takeNpcItem(npc).catch(() => undefined);
+});
+npcNo.addEventListener('click', () => {
+  if (talkingTo !== undefined) void window.adv.endTalk(talkingTo).catch(() => undefined);
+  closeNpcDialog();
+});
 
 function closeSignForm(): void {
   pendingSign = undefined;

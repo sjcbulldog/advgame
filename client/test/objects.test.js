@@ -24,7 +24,7 @@ test('floating objects have textured depth, rotate and bob, and keep pickup anim
   pixels[7] = 255;
   globalThis.document = { createElement: () => ({
     width: 0, height: 0,
-    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixels }) })
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixels }), measureText: text => ({ width: text.length * 8 }), fillRect() {}, fillText() {} })
   }) };
   const bitmap = { width: 2, height: 2 };
   const scene = new THREE.Scene();
@@ -34,8 +34,12 @@ test('floating objects have textured depth, rotate and bob, and keep pickup anim
   ]);
   const views = new ObjectViews(scene, icons);
   views.setObjects([{ id: 1, def: 0, x: 0, y: 0, z: 0 }, { id: 2, def: BLOCK_DEF, x: 3, y: 0, z: 0 }]);
-  const [tool, block] = scene.children;
-  assert.ok(tool.isMesh && block.isMesh, 'both objects should be 3D meshes');
+  const [tool, block] = scene.children.filter(child => child.isMesh);
+  assert.ok(tool && block, 'both objects should be 3D meshes');
+  const names = scene.children.filter(child => child.isSprite);
+  assert.equal(names.length, 2, 'each floating object shows its name');
+  views.setLabels([{ id: 1, text: 'Sir Lancelot Sword' }]);
+  assert.equal(scene.children.filter(child => child.isSprite).length, 2);
   assert.ok(tool.material.map.isCanvasTexture, 'the tool must retain its texture');
   assert.equal(tool.geometry.getAttribute('position').count, 48, 'only exposed silhouette edges are extruded');
   const normal = tool.geometry.getAttribute('normal');
