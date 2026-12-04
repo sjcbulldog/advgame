@@ -122,6 +122,12 @@ function createWindow(): void {
   connection.on('bears', actors => {
     if (!window.isDestroyed()) window.webContents.send('adv:bears', actors);
   });
+  connection.on('snakes', actors => {
+    if (!window.isDestroyed()) window.webContents.send('adv:snakes', actors);
+  });
+  connection.on('scorpions', actors => {
+    if (!window.isDestroyed()) window.webContents.send('adv:scorpions', actors);
+  });
   connection.on('players', players => {
     if (!window.isDestroyed()) window.webContents.send('adv:players', players);
   });
@@ -178,6 +184,9 @@ function createWindow(): void {
   });
   connection.on('combat-health', health => {
     if (!window.isDestroyed()) window.webContents.send('adv:combat-health', health);
+  });
+  connection.on('mob-defeated', defeat => {
+    if (!window.isDestroyed()) window.webContents.send('adv:mob-defeated', defeat);
   });
   connection.on('respawned', state => {
     if (!window.isDestroyed()) window.webContents.send('adv:respawned', state);

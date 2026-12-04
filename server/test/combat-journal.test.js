@@ -93,17 +93,18 @@ test('startup replays an interrupted transaction before stores read files', asyn
   await assert.rejects(() => readFile(path.join(dir, 'combat-transaction.json')), { code: 'ENOENT' });
 });
 
-test('interrupted NPC death replays stock, drops and death state together', async t => {
+test('interrupted NPC death replays stock, inventory, purse and death state together', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-death-recovery-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const journal = await CombatJournal.open(dir);
   const objects = await ObjectStore.open(dir, ['sword'], ['sword'], journal);
   const combat = await EntityCombatStore.open(dir, journal);
+  const gold = await GoldStore.open(dir, journal);
   const world = new WorldStore(42);
   const worldFile = path.join(dir, 'world.adv.gz');
   world.useJournal(journal, worldFile);
   const home = { entity: 'shopkeeper', y: 1, minX: 0, maxX: 2, minZ: 0, maxZ: 2, spawnX: 1, spawnZ: 1,
-    gives: { object: 0, questRef: 'quest-item' }, initialStock: [{ id: 1, object: 0, questRef: 'quest-item' }] };
+    gives: { object: 0, questRef: 'quest-item' }, initialStock: [{ id: 1, object: 0, questRef: 'quest-item' }], gold: 7 };
   world.addNpcHome(home);
   combat.ensure('npc:1', 10);
   await mkdir(worldFile);
@@ -111,7 +112,9 @@ test('interrupted NPC death replays stock, drops and death state together', asyn
   const transition = journal.transaction(() => {
     combat.damage('npc:1', 10, 'player', 100, 1000);
     dropNpcItems(world, objects, home, { x: 1, y: 1, z: 1 });
-    saves.push(objects.save(), combat.save(), world.save(worldFile));
+    gold.add({ x: 1, y: 1, z: 1 }, home.gold);
+    home.gold = 0;
+    saves.push(objects.save(), combat.save(), gold.save(), world.save(worldFile));
     for (const save of saves) void save.catch(() => {});
   });
   await assert.rejects(transition);
@@ -124,6 +127,8 @@ test('interrupted NPC death replays stock, drops and death state together', asyn
   assert.equal(restoredCombat.ensure('npc:1', 10).respawnAt, 1100);
   assert.deepEqual(restoredWorld.npcHomes[0].stock, []);
   assert.equal(restoredWorld.npcHomes[0].gives, undefined);
+  assert.equal(restoredWorld.npcHomes[0].gold, 0);
+  assert.equal((await GoldStore.open(dir)).near({ x: 0, y: 0, z: 0 })[0].amount, 7);
   assert.equal(restoredObjects.hasQuestRef('quest-item'), true);
   assert.equal(restoredObjects.near({ x: 0, y: 0, z: 0 }, 1).length, 1);
 });
@@ -135,6 +140,7 @@ test('interrupted mob death replays health, XP and gold together', async t => {
   const combat = await EntityCombatStore.open(dir, journal);
   const stats = await PlayerStatsStore.open(dir, () => 0.5, journal);
   const gold = await GoldStore.open(dir, journal);
+  const objects = await ObjectStore.open(dir, ['hammer'], ['hammer'], journal);
   combat.ensure('bear:0:0', 5);
   stats.get('1');
   await stats.save();
@@ -144,7 +150,8 @@ test('interrupted mob death replays health, XP and gold together', async t => {
     combat.damage('bear:0:0', 5, '1', 100, 1000);
     stats.addXp('1', 30);
     gold.add({ x: 1, y: 1, z: 1 }, 3);
-    saves.push(combat.save(), stats.save(), gold.save());
+    objects.createItem(0, { at: { x: 1, y: 1, z: 1 } });
+    saves.push(combat.save(), stats.save(), gold.save(), objects.save());
     for (const save of saves) void save.catch(() => {});
   });
   await assert.rejects(transition);
@@ -154,6 +161,7 @@ test('interrupted mob death replays health, XP and gold together', async t => {
   assert.equal((await EntityCombatStore.open(dir)).ensure('bear:0:0', 5).respawnAt, 1100);
   assert.equal((await PlayerStatsStore.open(dir)).progression('1').xp, 30);
   assert.equal((await GoldStore.open(dir)).near({ x: 0, y: 0, z: 0 })[0].amount, 3);
+  assert.equal((await ObjectStore.open(dir, ['hammer'])).near({ x: 0, y: 0, z: 0 })[0].def, 0);
 });
 
 test('corrupt recovery journals never replace valid save files', async t => {

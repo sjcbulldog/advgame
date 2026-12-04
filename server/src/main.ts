@@ -42,12 +42,14 @@ async function main(): Promise<void> {
   const { worldDir, quests, caves, questDefinitions, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
-    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
+    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'snakes.json', 'scorpions.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
     log.info(`Cleared existing world data in ${worldDir}`);
   }
   const journal = await CombatJournal.open(worldDir);
   const combat = await EntityCombatStore.open(worldDir, journal);
   const bearSpawns = await BearSpawnStore.open(worldDir, journal);
+  const snakeSpawns = await BearSpawnStore.open(worldDir, journal, 'snakes.json');
+  const scorpionSpawns = await BearSpawnStore.open(worldDir, journal, 'scorpions.json');
   const gold = await GoldStore.open(worldDir, journal);
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
     textures.objects.map(object => object.type), journal);
@@ -82,7 +84,7 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress, journal, combat, bearSpawns, gold,
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress, journal, combat, bearSpawns, snakeSpawns, scorpionSpawns, gold,
       saveWorld: () => world.save(filename),
       positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state), get: id => positions.get(id) } });
   } catch (error) {

@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 const JOURNAL = 'combat-transaction.json';
-const FILES = new Set(['world.adv.gz', 'objects.json', 'stats.json', 'players.json', 'quests.json', 'combat.json', 'bears.json', 'gold.json']);
+const FILES = new Set(['world.adv.gz', 'objects.json', 'stats.json', 'players.json', 'quests.json', 'combat.json', 'bears.json', 'snakes.json', 'scorpions.json', 'gold.json']);
 const MAX_SNAPSHOT = 64 * 1024 * 1024;
 const MAX_JOURNAL = 128 * 1024 * 1024;
 

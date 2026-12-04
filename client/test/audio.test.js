@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { FootstepCadence, footstepSurface } from '../dist/audio.js';
+import { FootstepCadence, footstepSurface, GameAudio } from '../dist/audio.js';
 
 test('footstep sounds use the block under the player or a snow layer at foot level', () => {
   const blocks = new Map([['0,4,0', 28], ['1,4,0', 6], ['2,5,0', 30], ['2,4,0', 2], ['4,4,0', 1], ['4,5,0', 5]]);
@@ -20,4 +20,44 @@ test('footsteps follow grounded distance and restart after stopping or leaving t
   assert.equal(cadence.update(0.1, true), true);
   assert.equal(cadence.update(5, false), false);
   assert.equal(cadence.update(0.57, true), true);
+});
+
+test('combat audio waits for resume without blocking input and discards stopped effects', async () => {
+  const audio = new GameAudio();
+  let resumed;
+  let resumes = 0;
+  const context = {
+    state: 'suspended',
+    resume() {
+      resumes++;
+      return new Promise(resolve => { resumed = () => { this.state = 'running'; resolve(); }; });
+    },
+    suspend() { this.state = 'suspended'; return Promise.resolve(); }
+  };
+  audio.context = context;
+  audio.master = {};
+  audio.musicEnabled = false;
+  const played = [];
+  audio.playCombat = hit => played.push(hit);
+  audio.start();
+  audio.start();
+  audio.combat(true);
+  audio.combat(false);
+  assert.equal(resumes, 1);
+  assert.deepEqual(played, []);
+  resumed();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(played, [true, false]);
+  audio.combat(true);
+  assert.deepEqual(played, [true, false, true]);
+  audio.stop();
+  audio.start();
+  for (let i = 0; i < 20; i++) audio.combat(true);
+  assert.equal(audio.pendingCombat.length, 8);
+  audio.stop();
+  resumed();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(played.length, 3);
+  audio.combat(true);
+  assert.equal(played.length, 3);
 });

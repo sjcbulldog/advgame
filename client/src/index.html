@@ -25,8 +25,10 @@
           <div id="quest-step" aria-live="polite" hidden></div>
         </div>
         <div id="quest-celebration" role="status" hidden><div id="quest-celebration-title"></div><div id="quest-celebration-steps"></div></div>
+        <div id="mob-celebration" role="status" hidden><div id="mob-celebration-title"></div><div id="mob-celebration-gold"></div></div>
         <div id="death" role="alert" hidden><h2>You have died</h2><p id="respawn-error" role="status" hidden></p><button id="respawn" type="button">Respawn</button></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
+        <div id="hit-confirmation" role="status" hidden><span id="hit-damage"></span></div>
         <form id="sign-form" aria-label="New sign" hidden>
           <h2>New sign</h2>
           <label>Width (blocks) <input id="sign-width" type="number" min="1" max="16" value="1" required></label>
@@ -86,6 +88,7 @@
         <dl>
           <dt>Click the view</dt><dd>Capture the mouse; move it to look around</dd>
           <dt>Left-click</dt><dd>Attack an entity, mine, place a block or item, or create a sign</dd>
+          <dt>Shift + left-click</dt><dd>Attack only with the held item; never mine, place items, or create signs</dd>
           <dt>Right-click</dt><dd>Talk to an NPC, use a door, or remove a wall torch</dd>
           <dt>In inventory</dt><dd>Left-click to equip an item; click it in Equipped to unequip; right-click to drop one</dd>
           <dt>Torches</dt><dd>Hold for light; left-click an exposed vertical wall to mount</dd>

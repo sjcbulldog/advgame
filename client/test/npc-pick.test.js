@@ -23,3 +23,13 @@ test('bear picking follows the larger, lower model bounds', () => {
   assert.ok(hit.distance < 4);
   assert.equal(pickNpc(player, 0, -0.15, 7, [npc]), undefined);
 });
+
+test('small-human targeting follows its one-block height and narrow humanoid body', () => {
+  const goblin = { ...npc, height: 1, radius: 0.2 };
+  const player = { x: 0.5, y: 10, z: 0 };
+  for (const pick of [pickNpc, pickBear]) {
+    assert.equal(pick(player, 0, 0, 7, [goblin]), undefined, 'cannot hit empty space above the goblin');
+    assert.equal(pick(player, 0, -0.25, 7, [goblin])?.id, goblin.id);
+    assert.equal(pick({ ...player, x: 0.9 }, 0, -0.25, 7, [goblin]), undefined);
+  }
+});

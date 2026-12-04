@@ -59,6 +59,38 @@ test('combat paths can step up and down but cannot pass a low ceiling', () => {
   assert.equal(combatPath(start, goal, block), undefined);
 });
 
+test('small humans traverse one-block tunnels and ledges but stop at obstructions and unloaded terrain', () => {
+  const solid = type => type !== EMPTY;
+  const blocked = new Set();
+  const block = ({ x, y, z }) => {
+    if (x < 0 || x > 8 || z !== 0) return undefined;
+    const floor = x >= 5 ? 1 : 0;
+    if (y === floor || y === floor + 2 || blocked.has(`${x},${y}`)) return 2;
+    return y === floor + 1 ? EMPTY : undefined;
+  };
+  const runtime = new BearCombat(true);
+  const goblin = runtime.visit({ id: 1, rx: 0, rz: 0, x: 0.5, y: 1, z: 0.5, heading: 0, walking: false }, 0);
+  assert.equal(bearCanStand({ x: 0, y: 1, z: 0 }, block, solid, true), true);
+  assert.equal(bearCanStand({ x: 0, y: 1, z: 0 }, block, solid), false);
+  planBear(goblin, { x: 4.5, y: 1, z: 0.5 }, block, solid);
+  assert.equal(goblin.path.length, 4);
+  blocked.add('2,1');
+  moveBear(goblin, 1, block, solid);
+  moveBear(goblin, 1, block, solid);
+  assert.equal(goblin.actor.x, 1.5);
+  assert.equal(goblin.actor.walking, false);
+  blocked.clear();
+  planBear(goblin, { x: 7.5, y: 2, z: 0.5 }, block, solid);
+  assert.ok(!goblin.path.some(cell => cell.y === 2), 'a step up needs clearance above the lower cell');
+  const openStep = p => p.x === 4 && p.y === 2 ? EMPTY : block(p);
+  planBear(goblin, { x: 7.5, y: 2, z: 0.5 }, openStep, solid);
+  assert.ok(goblin.path.some(cell => cell.y === 2));
+  for (let i = 0; i < 80 && goblin.path.length; i++) moveBear(goblin, 0.2, openStep, solid);
+  assert.equal(goblin.actor.y, 2);
+  assert.equal(goblin.actor.x, 7.5);
+  assert.equal(bearCanStand({ x: 9, y: 2, z: 0 }, block, solid, true), false);
+});
+
 test('bears route around obstructions, stop at changed terrain, and avoid unloaded cells', () => {
   const blocked = new Set(['3,1,0', '3,2,0']);
   const block = p => Math.abs(p.x) > 10 || Math.abs(p.z) > 10 ? undefined :

@@ -67,6 +67,16 @@ const bridge: AdvBridge = {
     ipcRenderer.on('adv:bears', handler);
     return () => ipcRenderer.removeListener('adv:bears', handler);
   },
+  onSnakes(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);
+    ipcRenderer.on('adv:snakes', handler);
+    return () => ipcRenderer.removeListener('adv:snakes', handler);
+  },
+  onScorpions(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, actors: ActorData[]) => callback(actors);
+    ipcRenderer.on('adv:scorpions', handler);
+    return () => ipcRenderer.removeListener('adv:scorpions', handler);
+  },
   onPlayers(callback) {
     const handler = (_event: Electron.IpcRendererEvent, players: ActorData[]) => callback(players);
     ipcRenderer.on('adv:players', handler);
@@ -131,6 +141,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, health: Parameters<typeof callback>[0]) => callback(health);
     ipcRenderer.on('adv:combat-health', handler);
     return () => ipcRenderer.removeListener('adv:combat-health', handler);
+  },
+  onMobDefeated(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, defeat: Parameters<typeof callback>[0]) => callback(defeat);
+    ipcRenderer.on('adv:mob-defeated', handler);
+    return () => ipcRenderer.removeListener('adv:mob-defeated', handler);
   },
   onRespawn(callback) {
     const handler = (_event: Electron.IpcRendererEvent, position: Parameters<typeof callback>[0]) => callback(position);

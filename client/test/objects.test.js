@@ -48,9 +48,22 @@ test('floating objects have textured depth, rotate and bob, and keep pickup anim
   const scene = new THREE.Scene();
   const icons = new Map([
     [0, { name: 'tool', bitmap }],
+    [1, { name: 'hammer', type: 'hammer', bitmap }],
     [BLOCK_DEF, { name: 'block', bitmap, faces: Array(6).fill(bitmap) }]
   ]);
   const views = new ObjectViews(scene, icons);
+  const hammer = views.createMesh(1);
+  const vertices = hammer.geometry.getAttribute('position');
+  const head = [], handle = [];
+  for (let i = 0; i < vertices.count; i++) {
+    const point = new THREE.Vector3().fromBufferAttribute(vertices, i);
+    if (point.y > 0.16) head.push(point);
+    if (point.y < 0.1) handle.push(point);
+  }
+  const headBox = new THREE.Box3().setFromPoints(head), handleBox = new THREE.Box3().setFromPoints(handle);
+  assert.ok(headBox.max.x - headBox.min.x > 0.6, 'hammer has a broad transverse striking head');
+  assert.ok(headBox.max.z - headBox.min.z > 0.25, 'hammer head is solid, not a flat icon');
+  assert.ok(handleBox.max.x - handleBox.min.x < 0.1 && handleBox.min.y < -0.3, 'a long narrow handle extends below the head');
   views.setObjects([{ id: 1, def: 0, x: 0, y: 0, z: 0 }, { id: 2, def: BLOCK_DEF, x: 3, y: 0, z: 0 }]);
   const [tool, block] = scene.children.filter(child => child.isMesh);
   assert.ok(tool && block, 'both objects should be 3D meshes');

@@ -60,6 +60,9 @@ export class GameAudio {
   private nextBeat = 0;
   private beat = 0;
   private musicEnabled = true;
+  private active = false;
+  private resuming?: Promise<void>;
+  private readonly pendingCombat: boolean[] = [];
 
   start(): void {
     const context = this.context ?? new AudioContext();
@@ -77,11 +80,19 @@ export class GameAudio {
       const samples = this.noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
     }
-    void context.resume();
+    this.active = true;
+    if (context.state !== 'running' && !this.resuming) {
+      this.resuming = context.resume();
+      void this.resuming.then(() => {
+        if (this.active) for (const hit of this.pendingCombat.splice(0)) this.playCombat(hit);
+      }).catch(() => { this.pendingCombat.length = 0; }).finally(() => { this.resuming = undefined; });
+    }
     if (this.musicEnabled) this.startMusic();
   }
 
   stop(): void {
+    this.active = false;
+    this.pendingCombat.length = 0;
     this.stopMusic();
     void this.context?.suspend();
   }
@@ -93,18 +104,36 @@ export class GameAudio {
   }
 
   combat(hit: boolean): void {
+    if (!this.active || !this.context) return;
+    if (this.context.state === 'running') this.playCombat(hit);
+    else if (this.resuming && this.pendingCombat.length < 8) this.pendingCombat.push(hit);
+  }
+
+  private playCombat(hit: boolean): void {
     const context = this.context, output = this.effectGain;
     if (!context || !output || context.state !== 'running') return;
-    const now = context.currentTime, duration = hit ? 0.15 : 0.09;
+    const now = context.currentTime, duration = hit ? 0.18 : 0.09;
     const oscillator = context.createOscillator(), gain = context.createGain();
     oscillator.type = hit ? 'triangle' : 'sine';
     oscillator.frequency.setValueAtTime(hit ? 180 : 500, now);
     oscillator.frequency.exponentialRampToValueAtTime(hit ? 65 : 220, now + duration);
-    gain.gain.setValueAtTime(hit ? 0.18 : 0.07, now);
+    gain.gain.setValueAtTime(hit ? 0.3 : 0.07, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     oscillator.connect(gain).connect(output);
     oscillator.start(now);
     oscillator.stop(now + duration + 0.02);
+    if (hit && this.noise) {
+      const source = context.createBufferSource(), filter = context.createBiquadFilter(), impact = context.createGain();
+      source.buffer = this.noise;
+      filter.type = 'bandpass';
+      filter.frequency.value = 1800;
+      filter.Q.value = 0.8;
+      impact.gain.setValueAtTime(0.0001, now);
+      impact.gain.exponentialRampToValueAtTime(0.45, now + 0.004);
+      impact.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      source.connect(filter).connect(impact).connect(output);
+      source.start(now, 0, 0.14);
+    }
   }
 
   footstep(surface: FootstepSurface): void {

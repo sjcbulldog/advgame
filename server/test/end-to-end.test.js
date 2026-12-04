@@ -225,7 +225,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     return result.result.result.value;
   };
   await call('Runtime.enable');
-  await eventually(() => evaluate('!!window.adv && !!document.querySelector("#scene canvas")'));
+  await eventually(() => evaluate('!!window.adv && !!document.querySelector("#scene > canvas")'));
   const expected = await Promise.all(['grass.png', 'dirt.png', 'stone.png', 'player.png', 'vampire.png'].map(name =>
     readFile(new URL(`../../resources/textures/${name}`, import.meta.url))));
   await evaluate(`window.__receivedTextures = [];
@@ -280,7 +280,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   assert.ok(aim.dx < 1 && aim.dy < 1);
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: aim.x, y: aim.y, button: 'left', clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: aim.x, y: aim.y, button: 'left', clickCount: 1 });
-  await eventually(() => evaluate('document.pointerLockElement === document.querySelector("#scene canvas")'));
+  await eventually(() => evaluate('document.pointerLockElement === document.querySelector("#scene > canvas")'));
   const beforeMouse = await call('Page.captureScreenshot');
   await evaluate('document.dispatchEvent(new MouseEvent("mousemove", { movementX: 200 })); true');
   await new Promise(resolve => setTimeout(resolve, 100));

@@ -287,7 +287,8 @@ Each image must be a valid 192x32 PNG in the `textures` directory next to the ma
 32x32 faces in order: top, bottom, +X, -X, +Z, -Z. Restart the server after
 changing the manifest or images. The `entities` section requires a `player` of
 type `human`; each entity image is a 128x32 PNG with four 32x32 panels. Human
-panels are head, arms, body, legs; the `bear` entity of type `bear` uses head,
+and `small-human` panels are head, arms, body, legs. A `small-human` is one block
+tall, with proportionally scaled humanoid limbs; the optional legacy `bear` type uses head,
 body, legs, muzzle. Entity names are unique and both names and types use 1-64 ASCII
 letters, digits, underscores, or hyphens. Invalid or missing resources fail startup.
 The `vampire` human skin uses the same four-panel layout as `player`.
@@ -299,12 +300,38 @@ Objects no longer spawn on their own; they come from mined blocks, float one blo
 the ground bobbing a quarter block, and move into a player's inventory when the
 player enters their block. Objects and inventories persist in `objects.json` in
 `worlddir`. Press I in the client to show the inventory.
-When the bear entity is configured, bears spawn in clear, loaded forest terrain. Their
-spawn identities and positions persist in `bears.json`, even if terrain changes.
-Living hostile bears pursue and attack nearby players; death and respawn deadlines
+The default forest population is `goblin`, of type `small-human`, replacing bears.
+Goblins spawn in clear, loaded forest terrain and need only one block of headroom.
+They have 6 HP, Strength 8, and a 1d2 Strength attack every 1.8 seconds: a normal hit
+does 1 damage. They detect players within 6 blocks, move at 1.4 blocks/second,
+and award 10 XP and 1 gold when killed. They respawn after two minutes.
+Spawn identities and positions retain the legacy `bears.json` filename, even if terrain changes.
+Existing saved bear locations become goblin locations without regenerating terrain;
+goblin combat state uses separate `goblin:` identities rather than inheriting bear health.
+The existing forest actor protocol is reused; when both skins are configured, only
+goblins populate forests. Bear-only custom catalogs remain supported.
+Living hostile goblins pursue and attack nearby players; death and respawn deadlines
 persist in `combat.json`, and gold drops persist in `gold.json`. Pursuit uses loaded
 terrain only and can cross one-block ledges when there is sufficient clearance.
 Vampire actor requests remain empty.
+
+Snakes coexist with goblins, spawning in open, dry grassland outside forests,
+deserts, and generated buildings. Spawns require loaded, unobstructed grass;
+discovering snakes never generates terrain. They wander along the ground when
+idle and pursue players within 4 blocks, moving at 1 block/second. Their 4 HP,
+Strength 6, and 1d2 bite every 2 seconds make them weak opponents, normally
+dealing 1 damage. Kills award 5 XP and drop 1 gold plus the usual random mob loot.
+They respawn after two minutes. Spawn identities persist independently in
+`snakes.json`; health/death state uses `snake:` keys in `combat.json`.
+
+Scorpions spawn on clear, loaded desert sand, not grass or water. They wander
+over sand when idle and pursue players within 4 blocks at 1 block/second.
+Like snakes, they have 4 HP, Strength 6, and a 1d2 attack every 2 seconds,
+normally dealing 1 damage. They award 5 XP and drop 1 gold plus the usual random
+mob loot, then respawn after two minutes. Their independent spawn file is
+`scorpions.json`, with `scorpion:` health/death keys in `combat.json`.
+The `scorpion` entity texture has shell, legs, claws, and tail panels.
+
 Regions contain 16x16x16 cells. The shared `@adv/world` package defines
 the region representation; `@adv/protocol` defines framing and wire encoding.
 
@@ -359,10 +386,21 @@ receiving damage. Reconnecting starts a fresh recovery delay.
 
 NPC deaths and timed respawns persist with inventory drops and stock restoration.
 Neutral NPCs retaliate; NPCs whose entity has `mob: true` also attack nearby
-players unprovoked and award their configured XP and gold. NPCs pursue on loaded
+players unprovoked and award their configured XP and gold. Each NPC also carries
+1-10 random gold, saved across restarts, dropped on death, and rerolled on respawn.
+Existing living NPCs receive a purse on startup; dead NPCs wait until respawn.
+NPCs pursue on loaded
 terrain around their home, disengaging
 when their attacker leaves the area, disconnects, or remains out of sight. They
-then attempt to return home. Bear kills award
+then attempt to return home. Forest mob kills award
 XP proportionally to actual damage, including contributions from disconnected
 players; XP is capped at 32 bits and excess is discarded. Gold is collected
-automatically nearby. Bear respawns wait for clear, loaded ground at their spawn.
+automatically nearby. Forest mob respawns wait for clear, loaded ground at their spawn.
+
+Killed players drop their carried and equipped items. Killed NPCs drop their
+stock and received gifts, retaining quest item identities. Hostile mobs also have
+a 25% chance to drop one random ordinary axe, shovel, pickaxe, hammer, or torch
+from the catalog, in addition to their inventory and gold. Loot, gold, combat
+state, and rewards are committed together. Online damage contributors receive a
+kill celebration showing the gold dropped; it does not automatically credit gold.
+NPC mobs drop both their carried purse and configured gold reward.

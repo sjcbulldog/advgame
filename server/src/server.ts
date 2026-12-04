@@ -1,17 +1,17 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, decodeEquip, encodeEquipment, type EquipmentSlot } from '@adv/protocol';
+import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, decodeEquip, encodeEquipment, encodeMobDefeated, type EquipmentSlot } from '@adv/protocol';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
-import { SNOW, terrainHeight, type WorldStore } from './world.js';
+import { GRASS, SAND, SNOW, terrainHeight, type NpcHome, type WorldStore } from './world.js';
 import { npcCombatKey, type Npcs } from './npcs.js';
 import type { PlayerStatsStore } from './stats.js';
 import type { QuestProgress } from './quest-progress.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
-import { forestBears, forestBearCandidates } from './bears.js';
+import { forestBears, forestBearCandidates, grassSnakes, grassSnakeCandidates, desertScorpions, desertScorpionCandidates } from './bears.js';
 import type { BearSpawnStore } from './bear-spawns.js';
 import type { GoldStore } from './gold.js';
 import { BearCombat, bearCanStand, moveBear, planBear } from './bear-combat.js';
@@ -23,6 +23,7 @@ import type { CombatObjectTexture } from './resources.js';
 import type { CombatEntity } from './combat.js';
 import type { EntityCombatStore } from './combat-state.js';
 import { dropNpcItems, restoreNpcStock } from './combat-inventory.js';
+import { dropMobItem, rollNpcGold } from './combat-loot.js';
 
 const REACH = 7;
 const HIT_MEMORY_MS = 5000;
@@ -41,9 +42,12 @@ interface Options {
   questProgress?: QuestProgress;
   clock?: { now(): number };
   random?: () => number;
+  lootRandom?: () => number;
   journal?: CombatJournal;
   combat?: EntityCombatStore;
   bearSpawns?: BearSpawnStore;
+  snakeSpawns?: BearSpawnStore;
+  scorpionSpawns?: BearSpawnStore;
   gold?: GoldStore;
   saveWorld?: () => Promise<void>;
   port?: number;
@@ -93,15 +97,36 @@ export async function startServer(options: Options): Promise<{
   const hits = new Map<string, { count: number; last: number }>();
   const attackTimes = new Map<string, number>();
   const recovery = new CombatRecovery();
-  if (options.bearSpawns && !options.journal) throw new Error('Bear spawns require coordinated persistence');
+  if ((options.bearSpawns || options.snakeSpawns || options.scorpionSpawns) && !options.journal) throw new Error('Ground mob spawns require coordinated persistence');
   if (options.gold && (!options.journal || !options.stats)) throw new Error('Gold requires coordinated persistence and player stats');
-  const pendingBearSpawns = new Set<string>();
-  const bearDefinition = options.textures.entities.find(entity => entity.name === 'bear' && entity.type === 'bear')?.combat;
-  const bearCombat = options.combat && options.bearSpawns && options.gold && options.stats && options.journal && bearDefinition?.mob
-    ? new BearCombat() : undefined;
-  const bearKey = (rx: number, rz: number) => `bear:${rx}:${rz}`;
+  // Keep the existing forest actor channel and spawn file compatible with older worlds.
+  const forestEntity = options.textures.entities.find(entity => entity.name === 'goblin' && entity.type === 'small-human') ??
+    options.textures.entities.find(entity => entity.name === 'bear' && entity.type === 'bear');
+  const smallHuman = forestEntity?.type === 'small-human';
+  const groundMobs = [
+    { kind: CombatTargetKind.Bear, opcode: Opcode.Bears, entity: forestEntity, spawns: options.bearSpawns,
+      compact: smallHuman, eyeHeight: smallHuman ? 0.5 : 0.9, wander: false, surface: GRASS,
+      candidates: (center: Position) => forestBearCandidates(options.world, center, 2, smallHuman),
+      fallback: (center: Position) => forestBears(options.world, center, 2, smallHuman) },
+    { kind: CombatTargetKind.Snake, opcode: Opcode.Snakes,
+      entity: options.textures.entities.find(entity => entity.name === 'snake' && entity.type === 'snake'),
+      spawns: options.snakeSpawns, compact: true, eyeHeight: 0.15, wander: true, surface: GRASS,
+      candidates: (center: Position) => grassSnakeCandidates(options.world, center),
+      fallback: (center: Position) => grassSnakes(options.world, center) },
+    { kind: CombatTargetKind.Scorpion, opcode: Opcode.Scorpions,
+      entity: options.textures.entities.find(entity => entity.name === 'scorpion' && entity.type === 'scorpion'),
+      spawns: options.scorpionSpawns, compact: true, eyeHeight: 0.2, wander: true, surface: SAND,
+      candidates: (center: Position) => desertScorpionCandidates(options.world, center),
+      fallback: (center: Position) => desertScorpions(options.world, center) }
+  ].map(population => ({
+    ...population, definition: population.entity?.combat, pending: new Set<string>(),
+    simulation: options.combat && population.spawns && options.gold && options.stats && options.journal && population.entity?.combat?.mob
+      ? new BearCombat(population.compact) : undefined,
+    key: (rx: number, rz: number) => `${population.entity?.name}:${rx}:${rz}`
+  }));
   const npcTargets = new Map<number, { userId: string; lastSeen: number; lastPlan: number; nextAttack: number }>();
   const npcCombat = new Map<number, { key: string; definition: CombatEntity; maxHealth: number }>();
+  const npcGoldInitializations: { home: NpcHome; gold: number }[] = [];
   if (options.combat && options.npcs) {
     if (!options.objects || !options.saveWorld || !options.journal) throw new Error('NPC combat requires coordinated world and object persistence');
     const keys = new Set<string>();
@@ -114,8 +139,21 @@ export async function startServer(options: Options): Promise<{
       const maxHealth = Math.max(1, Math.min(65535, definition.maxHealth + 2 *
         (abilityModifier((npc.home.abilities ?? definition.abilities).constitution) - abilityModifier(definition.abilities.constitution))));
       npcCombat.set(npc.id, { key, definition, maxHealth });
-      if (options.combat.ensure(key, maxHealth).health === 0) options.npcs.setAlive(npc.id, false);
+      const state = options.combat.ensure(key, maxHealth);
+      if (state.health === 0) options.npcs.setAlive(npc.id, false);
+      if (options.gold && npc.home.gold === undefined) {
+        npcGoldInitializations.push({ home: npc.home, gold: state.health ? rollNpcGold(options.lootRandom) : 0 });
+      }
     }
+  }
+  if (npcGoldInitializations.length) {
+    let saved: Promise<void> = Promise.resolve();
+    await options.journal!.transaction(() => {
+      for (const { home, gold } of npcGoldInitializations) home.gold = gold;
+      saved = options.saveWorld!();
+      void saved.catch(() => {});
+    });
+    await saved;
   }
   const solid = (type: number) => type !== EMPTY && !nonSolid.has(type);
   const playerTarget = (player: Player): CombatTarget | undefined => {
@@ -131,6 +169,14 @@ export async function startServer(options: Options): Promise<{
       const role = attacker.kind === CombatTargetKind.Player && attacker.id === id ? 1 :
         result.kind === CombatTargetKind.Player && result.id === id ? 2 : 0;
       const data = frame(Opcode.CombatEvent, 1, encodeCombatEvent({ attacker, result, role }));
+      if (socket.writableLength > 1024 * 1024) socket.destroy();
+      else socket.write(data);
+    }
+  };
+  const notifyMobDefeated = (target: CombatTarget, name: string, gold: number, contributors: ReadonlyMap<string, number>) => {
+    const data = frame(Opcode.MobDefeated, 1, encodeMobDefeated({ ...target, name, gold }));
+    for (const [socket, player] of players) {
+      if (!contributors.has(player.userId) || socket.destroyed) continue;
       if (socket.writableLength > 1024 * 1024) socket.destroy();
       else socket.write(data);
     }
@@ -246,7 +292,6 @@ export async function startServer(options: Options): Promise<{
   };
   const textureBody = encodeTextures(options.textures.blocks);
   const entityBody = encodeEntities(options.textures.entities);
-  const bearsEnabled = options.textures.entities.some(entity => entity.name === 'bear' && entity.type === 'bear');
   const server = createServer(socket => {
     if (failed || closing || sockets.size >= 64) { socket.destroy(); return; }
     sockets.add(socket);
@@ -516,8 +561,8 @@ export async function startServer(options: Options): Promise<{
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
             const center = decodePosition(message.body);
             send(Opcode.Actors, message.id, encodeActors([]));
-            const spawns = options.bearSpawns;
-            const sendHealth = (bears: Actor[]) => {
+            const snapshots = groundMobs.map(population => ({ population, actors: [] as Actor[] }));
+            const sendHealth = () => {
               if (!options.stats || !options.combat || transitioning) return;
               const entries: CombatHealth[] = [];
               const near = (p: Position) => Math.abs(Math.floor(p.x / 16) - center.x) <= 2 &&
@@ -537,40 +582,44 @@ export async function startServer(options: Options): Promise<{
                 if (health) entries.push({ kind: CombatTargetKind.Npc, id: npc.id, health, maxHealth });
                 if (entries.length >= 256) break;
               }
-              for (const bear of bears) {
-                if (entries.length >= 256 || !spawns || !bearDefinition) break;
-                const spawn = spawns.find(bear.id);
-                if (!spawn) continue;
-                const { health, maxHealth } = options.combat.ensure(bearKey(spawn.rx, spawn.rz), bearDefinition.maxHealth);
-                if (health) entries.push({ kind: CombatTargetKind.Bear, id: bear.id, health, maxHealth });
+              for (const { population, actors } of snapshots) {
+                for (const actor of actors) {
+                  if (entries.length >= 256 || !population.spawns || !population.definition) break;
+                  const spawn = population.spawns.find(actor.id);
+                  if (!spawn) continue;
+                  const { health, maxHealth } = options.combat.ensure(population.key(spawn.rx, spawn.rz), population.definition.maxHealth);
+                  if (health) entries.push({ kind: population.kind, id: actor.id, health, maxHealth });
+                }
               }
               send(Opcode.CombatHealth, 1, encodeCombatHealth(entries));
             };
-            if (!bearsEnabled || !spawns) {
-              send(Opcode.Bears, 1, encodeActors(bearsEnabled ? forestBears(options.world, center) : []));
-              sendHealth([]);
-              continue;
-            }
-            const sendBears = () => {
-              const actors = spawns.near(center).filter(bear => !pendingBearSpawns.has(`${bear.rx},${bear.rz}`)).flatMap(spawn => {
-                if (!bearCombat || !options.combat || !bearDefinition) return [spawn];
-                const bear = bearCombat.visit(spawn, Date.now());
-                if (!bear || !options.combat.ensure(bearKey(spawn.rx, spawn.rz), bearDefinition.maxHealth).health) return [];
-                return [{ ...bear.actor }];
-              });
-              send(Opcode.Bears, 1, encodeActors(actors));
-              sendHealth(actors);
+            const sendMobs = () => {
+              for (const snapshot of snapshots) {
+                const { population } = snapshot;
+                const { entity, spawns, simulation, definition, pending, key } = population;
+                snapshot.actors = !entity ? [] : !spawns ? population.fallback(center) :
+                  spawns.near(center).filter(spawn => !pending.has(`${spawn.rx},${spawn.rz}`)).flatMap(spawn => {
+                    if (!simulation || !options.combat || !definition) return [spawn];
+                    const mob = simulation.visit(spawn, Date.now());
+                    if (!mob || !options.combat.ensure(key(spawn.rx, spawn.rz), definition.maxHealth).health) return [];
+                    return [{ ...mob.actor }];
+                  });
+                send(population.opcode, 1, encodeActors(snapshot.actors));
+              }
+              sendHealth();
             };
-            const missing = spawns.canAdd && !transitioning ? forestBearCandidates(options.world, center)
-              .filter(bear => !spawns.get(bear.rx, bear.rz)) : [];
-            if (!missing.length) { sendBears(); continue; }
-            for (const bear of missing) pendingBearSpawns.add(`${bear.rx},${bear.rz}`);
+            const missing = groundMobs.flatMap(population =>
+              population.entity && population.spawns?.canAdd && !transitioning ? population.candidates(center)
+                .filter(candidate => !population.spawns!.get(candidate.rx, candidate.rz))
+                .map(candidate => ({ population, candidate })) : []);
+            if (!missing.length) { sendMobs(); continue; }
+            for (const { population, candidate } of missing) population.pending.add(`${candidate.rx},${candidate.rz}`);
             const operation = transition(save => {
-              for (const bear of missing) spawns.ensure(bear);
-              save(spawns.save());
+              for (const { population, candidate } of missing) population.spawns!.ensure(candidate);
+              for (const population of new Set(missing.map(entry => entry.population))) save(population.spawns!.save());
             }, () => {
-              for (const bear of missing) pendingBearSpawns.delete(`${bear.rx},${bear.rz}`);
-              sendBears();
+              for (const { population, candidate } of missing) population.pending.delete(`${candidate.rx},${candidate.rz}`);
+              sendMobs();
             });
             void operation.catch(() => {});
           } else if (state === 'ready' && message.opcode === Opcode.Move) {
@@ -617,14 +666,16 @@ export async function startServer(options: Options): Promise<{
             const weapon = held ? (item && !(item.def & BLOCK_DEF) ? objectDefs[item.def]?.weapon : undefined) : FISTS;
             if (!weapon || now - (attackTimes.get(attacker.userId) ?? -Infinity) < weapon.cooldownMs) continue;
             const from = { x: attacker.state.x, y: attacker.state.y + 1.6, z: attacker.state.z };
-            if (target.kind === CombatTargetKind.Bear) {
+            const population = groundMobs.find(population => population.kind === target.kind);
+            if (population) {
+              const { simulation: bearCombat, definition, key: bearKey } = population;
               const bear = bearCombat?.get(target.id);
-              const combat = options.combat, gold = options.gold, definition = bearDefinition;
+              const combat = options.combat, gold = options.gold;
               if (!bear || !combat || !gold || !definition || (definition.gold > 0 && !gold.canAdd)) continue;
               const key = bearKey(bear.spawn.rx, bear.spawn.rz);
               const before = combat.ensure(key, definition.maxHealth);
               if (!before.health) continue;
-              const to = { x: bear.actor.x, y: bear.actor.y + 0.9, z: bear.actor.z };
+              const to = { x: bear.actor.x, y: bear.actor.y + population.eyeHeight, z: bear.actor.z };
               if (Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > weapon.reach ||
                   !clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid)) continue;
               attackTimes.set(attacker.userId, now);
@@ -639,16 +690,23 @@ export async function startServer(options: Options): Promise<{
               if (!result.hit) { report(before.health); continue; }
               recovery.damaged(attacker.userId, now);
               let health = before.health;
+              let contributors: Map<string, number> | undefined;
               const operation = transition(save => {
                 const damage = combat.damage(key, result.damage, attacker.userId, now, definition.respawnMs);
                 if (!damage) throw new Error('Bear combat state changed during attack');
                 health -= damage.damage;
                 if (damage.killed) {
+                  contributors = damage.contributions;
                   bear.path = [];
                   bear.segment = undefined;
                   bear.actor.walking = false;
-                  if (definition.gold && !gold.add({ x: Math.floor(bear.actor.x), y: Math.floor(bear.actor.y), z: Math.floor(bear.actor.z) }, definition.gold)) {
+                  const at = { x: Math.floor(bear.actor.x), y: Math.floor(bear.actor.y), z: Math.floor(bear.actor.z) };
+                  if (definition.gold && !gold.add(at, definition.gold)) {
                     throw new Error('Cannot create bear gold drop');
+                  }
+                  if (dropMobItem(options.objects!, objectDefs, at, options.lootRandom)) {
+                    save(options.objects!.save());
+                    objectRevision = -1;
                   }
                   for (const [userId, xp] of splitXp(definition.xp, damage.contributions)) {
                     const amount = Math.min(xp, 0xffffffff - stats.progression(userId).xp);
@@ -658,7 +716,10 @@ export async function startServer(options: Options): Promise<{
                   save(stats.save());
                 }
                 save(combat.save());
-              }, () => report(health));
+              }, () => {
+                report(health);
+                if (contributors) notifyMobDefeated(target, population.entity!.name, definition.gold, contributors);
+              });
               void operation.catch(() => {});
               continue;
             }
@@ -667,7 +728,8 @@ export async function startServer(options: Options): Promise<{
               const config = npcCombat.get(target.id);
               const combat = options.combat;
               if (!npc || !config || !combat) continue;
-              if (config.definition.mob && config.definition.gold > 0 && !options.gold?.canAdd) continue;
+              const goldAmount = Math.min(0xffffffff, (npc.home.gold ?? 0) + (config.definition.mob ? config.definition.gold : 0));
+              if (goldAmount > 0 && !options.gold?.canAdd) continue;
               const before = combat.ensure(config.key, config.maxHealth);
               if (!before.health) continue;
               const to = { x: npc.x, y: npc.y + 1, z: npc.z };
@@ -688,25 +750,28 @@ export async function startServer(options: Options): Promise<{
               if (!result.hit) { report(before.health); continue; }
               recovery.damaged(attacker.userId, now);
               let health = before.health;
+              let contributors: Map<string, number> | undefined;
               const operation = transition(save => {
                 const damage = combat.damage(config.key, result.damage, attacker.userId, now, config.definition.respawnMs);
                 if (!damage) throw new Error('NPC combat state changed during attack');
                 health -= damage.damage;
                 if (damage.killed) {
-                  dropNpcItems(options.world, options.objects!, npc.home,
-                    { x: Math.floor(npc.x), y: Math.floor(npc.y), z: Math.floor(npc.z) });
+                  const at = { x: Math.floor(npc.x), y: Math.floor(npc.y), z: Math.floor(npc.z) };
+                  dropNpcItems(options.world, options.objects!, npc.home, at);
+                  if (goldAmount) {
+                    if (!options.gold!.add(at, goldAmount)) throw new Error('Cannot create NPC gold drop');
+                    save(options.gold!.save());
+                  }
+                  if (npc.home.gold !== undefined) npc.home.gold = 0;
                   options.npcs!.setAlive(target.id, false);
                   npcTargets.delete(target.id);
                   if (config.definition.mob) {
-                    if (config.definition.gold && !options.gold!.add(
-                      { x: Math.floor(npc.x), y: Math.floor(npc.y), z: Math.floor(npc.z) }, config.definition.gold)) {
-                      throw new Error('Cannot create mob gold drop');
-                    }
+                    contributors = damage.contributions;
+                    dropMobItem(options.objects!, objectDefs, at, options.lootRandom);
                     for (const [userId, xp] of splitXp(config.definition.xp, damage.contributions)) {
                       const amount = Math.min(xp, 0xffffffff - stats.progression(userId).xp);
                       if (!stats.addXp(userId, amount)) throw new Error('Cannot award mob XP');
                     }
-                    if (config.definition.gold) save(options.gold!.save());
                     save(stats.save());
                   }
                   save(options.objects!.save());
@@ -717,6 +782,7 @@ export async function startServer(options: Options): Promise<{
               }, () => {
                 if (!health) for (const end of npcTalkEnders.values()) end(target.id);
                 report(health);
+                if (contributors) notifyMobDefeated(target, npc.home.entity, goldAmount, contributors);
               });
               void operation.catch(() => {});
               continue;
@@ -1040,6 +1106,7 @@ export async function startServer(options: Options): Promise<{
         const operation = transition(save => {
           if (!combat.respawn(config.key, now)) throw new Error('NPC respawn state changed');
           restoreNpcStock(options.world, options.objects!, npc.home);
+          if (options.gold) npc.home.gold = rollNpcGold(options.lootRandom);
           options.npcs!.setAlive(npc.id, true);
           save(combat.save());
           save(options.saveWorld!());
@@ -1072,7 +1139,9 @@ export async function startServer(options: Options): Promise<{
         return;
       }
     }
-    if (bearCombat && bearDefinition && options.combat && options.stats) {
+    for (const population of groundMobs) {
+      const { simulation: bearCombat, definition: bearDefinition, key: bearKey, compact: smallHuman } = population;
+      if (!bearCombat || !bearDefinition || !options.combat || !options.stats) continue;
       const combat = options.combat, stats = options.stats;
       const candidates = new Map<string, Player>();
       for (const [socket, player] of players) {
@@ -1087,7 +1156,7 @@ export async function startServer(options: Options): Promise<{
         const state = combat.ensure(key, bearDefinition.maxHealth);
         if (!state.health) {
           const spawnCell = { x: Math.floor(bear.spawn.x), y: Math.floor(bear.spawn.y), z: Math.floor(bear.spawn.z) };
-          if (now >= state.respawnAt && bearCanStand(spawnCell, p => options.world.getLoadedBlock(p), solid)) {
+          if (now >= state.respawnAt && bearCanStand(spawnCell, p => options.world.getLoadedBlock(p), solid, smallHuman)) {
             const operation = transition(save => {
               if (!combat.respawn(key, now)) throw new Error('Bear respawn state changed');
               bearCombat.reset(bear);
@@ -1119,10 +1188,25 @@ export async function startServer(options: Options): Promise<{
           }
         }
         if (!target?.state) {
-          stopMoving();
+          if (population.wander) {
+            if (!bear.path.length && now >= (bear.nextWander ?? 0) && plans < 4) {
+              const phase = bear.spawn.id * 2.4 + Math.floor(now / 4000);
+              const x = Math.floor(bear.spawn.x + Math.cos(phase) * 4);
+              const z = Math.floor(bear.spawn.z + Math.sin(phase) * 4);
+              const y = [0, 1, -1].map(offset => Math.floor(bear.actor.y) + offset)
+                .find(y => options.world.getLoadedBlock({ x, y: y - 1, z }) === population.surface);
+              bear.nextWander = now + 4000;
+              if (y !== undefined) {
+                plans++;
+                planBear(bear, { x: x + 0.5, y, z: z + 0.5 }, p => options.world.getLoadedBlock(p), solid);
+              }
+            }
+            moveBear(bear, bearDefinition.speed * Math.min((now - lastTick) / 1000, 0.5),
+              p => options.world.getLoadedBlock(p), solid);
+          } else stopMoving();
           continue;
         }
-        const from = { x: bear.actor.x, y: bear.actor.y + 0.9, z: bear.actor.z };
+        const from = { x: bear.actor.x, y: bear.actor.y + population.eyeHeight, z: bear.actor.z };
         const to = { x: target.state.x, y: target.state.y + 1, z: target.state.z };
         const inRange = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) <= bearDefinition.attack.reach;
         const visible = clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid);
@@ -1135,7 +1219,7 @@ export async function startServer(options: Options): Promise<{
             const victim = playerTarget(target);
             const report = (health: number) => {
               if (!victim) return;
-              broadcastCombat({ kind: CombatTargetKind.Bear, id: bear.actor.id }, {
+              broadcastCombat({ kind: population.kind, id: bear.actor.id }, {
                 ...victim, hit: result.hit, critical: result.critical,
                 damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth
               }, from);

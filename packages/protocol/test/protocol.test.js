@@ -1,13 +1,32 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { EQUIPMENT_SLOTS, emptyEquipment, encodeEquip, decodeEquip, encodeEquipment, decodeEquipment,
-  encodeObjectDefs, decodeObjectDefs } from '../dist/index.js';
+  encodeObjectDefs, decodeObjectDefs, encodeMobDefeated, decodeMobDefeated } from '../dist/index.js';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
   encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking,
   CombatTargetKind, encodeCombatTarget, decodeCombatTarget, encodeCombatResult, decodeCombatResult, encodeCombatEvent, decodeCombatEvent, encodeCombatHealth, decodeCombatHealth,
   encodeGoldDrops, decodeGoldDrops, encodeProgression, decodeProgression } from '../dist/index.js';
+
+test('mob defeat notifications frame and round-trip with validated gold, names and target kinds', () => {
+  for (const kind of [CombatTargetKind.Npc, CombatTargetKind.Bear, CombatTargetKind.Snake, CombatTargetKind.Scorpion]) {
+    const defeat = { kind, id: 8, name: 'goblin', gold: 0xffffffff };
+    const [message] = new Decoder().push(frame(Opcode.MobDefeated, 1, encodeMobDefeated(defeat)));
+    assert.equal(message.opcode, Opcode.MobDefeated);
+    assert.deepEqual(decodeMobDefeated(message.body), defeat);
+    assert.deepEqual(decodeMobDefeated(encodeMobDefeated({ ...defeat, gold: 0 })), { ...defeat, gold: 0 });
+    for (const invalid of [{ kind: CombatTargetKind.Player }, { gold: -1 }, { gold: 0x100000000 },
+      { gold: 0.5 }, { name: '' }, { name: 'x'.repeat(65) }, { name: 'bad\nname' }, { id: 0 }]) {
+      assert.throws(() => encodeMobDefeated({ ...defeat, ...invalid }));
+    }
+    assert.throws(() => decodeMobDefeated(message.body.subarray(1)));
+    assert.throws(() => decodeMobDefeated(Buffer.concat([message.body, Buffer.from([0])])));
+    const invalid = Buffer.from(message.body);
+    invalid[10] = 0xff;
+    assert.throws(() => decodeMobDefeated(invalid));
+  }
+});
 
 test('equipment requests, snapshots and catalog slots round-trip with strict validation', () => {
   const equipment = { head: 1, hands: 2, torso: 3, trunk: 4, feet: 5 };
@@ -66,13 +85,20 @@ test('combat messages round-trip and reject malformed targets and results', () =
   assert.equal(new Decoder().push(frame(Opcode.CombatResult, 1, encodeCombatResult(result)))[0].opcode, Opcode.CombatResult);
   assert.throws(() => decodeCombatTarget(Buffer.alloc(5)));
   assert.throws(() => decodeCombatTarget(Buffer.alloc(6)));
-  assert.throws(() => encodeCombatTarget({ kind: 4, id: 1 }));
+  for (const kind of [CombatTargetKind.Snake, CombatTargetKind.Scorpion]) {
+    const target = { kind, id: 1 };
+    assert.deepEqual(decodeCombatTarget(encodeCombatTarget(target)), target);
+    const result = { ...target, hit: true, critical: false, damage: 1, health: 3, maxHealth: 4 };
+    assert.deepEqual(decodeCombatResult(encodeCombatResult(result)), result);
+  }
+  assert.throws(() => encodeCombatTarget({ kind: 6, id: 1 }));
+  assert.throws(() => decodeCombatTarget(Buffer.of(6, 0, 0, 0, 1)));
   assert.throws(() => encodeCombatResult({ ...result, hit: false }));
   assert.throws(() => encodeCombatResult({ ...result, health: 11 }));
   const invalid = encodeCombatResult(result);
   invalid[5] = 4;
   assert.throws(() => decodeCombatResult(invalid));
-  const event = { attacker: { kind: CombatTargetKind.Bear, id: 2 }, result, role: 2 };
+  const event = { attacker: { kind: CombatTargetKind.Scorpion, id: 2 }, result, role: 2 };
   assert.deepEqual(decodeCombatEvent(encodeCombatEvent(event)), event);
   assert.equal(new Decoder().push(frame(Opcode.CombatEvent, 1, encodeCombatEvent(event)))[0].opcode, Opcode.CombatEvent);
   assert.throws(() => encodeCombatEvent({ ...event, role: 3 }));
@@ -80,7 +106,8 @@ test('combat messages round-trip and reject malformed targets and results', () =
   const invalidEvent = encodeCombatEvent(event);
   invalidEvent[17] = 3;
   assert.throws(() => decodeCombatEvent(invalidEvent));
-  const health = [{ ...target, health: 4, maxHealth: 10 }, { kind: CombatTargetKind.Bear, id: 2, health: 16, maxHealth: 16 }];
+  const health = [{ ...target, health: 4, maxHealth: 10 }, { kind: CombatTargetKind.Bear, id: 2, health: 16, maxHealth: 16 },
+    { kind: CombatTargetKind.Scorpion, id: 2, health: 4, maxHealth: 4 }];
   assert.deepEqual(decodeCombatHealth(encodeCombatHealth(health)), health);
   assert.equal(new Decoder().push(frame(Opcode.CombatHealth, 1, encodeCombatHealth(health)))[0].opcode, Opcode.CombatHealth);
   assert.throws(() => encodeCombatHealth([health[0], health[0]]));

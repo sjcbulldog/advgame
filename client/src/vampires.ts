@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createPlayerView, type PlayerView, type PlayerMaterials } from './player.js';
+import { createPlayerView, PLAYER_HEIGHT, PLAYER_RADIUS, SMALL_HUMAN_HEIGHT, type PlayerView, type PlayerMaterials } from './player.js';
 import type { ActorData } from './bridge.js';
 
 interface View {
@@ -15,9 +15,15 @@ export class VampireViews {
   private readonly views = new Map<number, View>();
 
   constructor(private readonly scene: THREE.Scene, private readonly materials: PlayerMaterials,
-    private readonly options: { name?: string; vampire?: boolean; smoothing?: number } = {}) {}
+    private readonly options: { name?: string; vampire?: boolean; smoothing?: number; smallHuman?: boolean } = {}) {}
 
   get size(): number { return this.views.size; }
+
+  positions(): { id: number; x: number; y: number; z: number; height: number; radius: number }[] {
+    const height = this.options.smallHuman ? SMALL_HUMAN_HEIGHT : PLAYER_HEIGHT;
+    return [...this.views].map(([id, view]) => ({ id, x: view.model.position.x, y: view.model.position.y, z: view.model.position.z,
+      height, radius: PLAYER_RADIUS * height / PLAYER_HEIGHT }));
+  }
 
   snapshot(actors: ActorData[]): void {
     const wanted = new Set(actors.map(actor => actor.id));
@@ -31,7 +37,7 @@ export class VampireViews {
     for (const actor of actors) {
       let view = this.views.get(actor.id);
       if (!view) {
-        const model = createPlayerView();
+        const model = createPlayerView(this.options.smallHuman ? 'small-human' : 'human');
         model.name = `${this.options.name ?? 'vampire'}-${actor.id}`;
         model.applyMaterials(this.materials);
         // The vampire face is centered in its head panel, unlike the player's.

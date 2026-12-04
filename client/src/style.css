@@ -60,6 +60,14 @@ button span { margin-left: 9px; font-size: 16px; }
 #crosshair::before, #crosshair::after { content: ""; position: absolute; background: white; box-shadow: 0 0 2px black; }
 #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
 #crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
+#hit-confirmation { position: absolute; top: 50%; left: 50%; z-index: 3; width: 32px; height: 32px; transform: translate(-50%, -50%); color: white; pointer-events: none; filter: drop-shadow(0 0 3px black); }
+#hit-confirmation::before, #hit-confirmation::after { content: ""; position: absolute; top: 14px; left: 0; width: 32px; height: 3px; background: currentColor; transform: rotate(45deg); }
+#hit-confirmation::after { transform: rotate(-45deg); }
+#hit-confirmation.critical { color: #f5d76e; }
+#hit-damage { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 23px; font-weight: bold; text-shadow: 0 0 4px black; }
+#hit-confirmation.active { animation: hit-confirmation 0.7s ease-out; }
+@keyframes hit-confirmation { from { opacity: 1; transform: translate(-50%, -50%) scale(1.25); } 60% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { #hit-confirmation.active { animation: none; } }
 #login-form { position: absolute; top: 12px; left: 12px; z-index: 2; display: flex; align-items: end; gap: 16px; flex-wrap: wrap; padding: 12px 16px; background: rgba(16, 24, 43, 0.92); border: 1px solid #49546e; border-radius: 8px; }
 label { display: flex; flex-direction: column; gap: 6px; color: #9aa8c2; font-size: 13px; }
 input { background: #10182b; border: 1px solid #49546e; border-radius: 6px; color: #f3f5ff; padding: 10px; font: inherit; }
@@ -130,6 +138,10 @@ footer { display: flex; align-items: center; min-height: 34px; padding: 4px 12px
 #quest-celebration.celebrating { animation: quest-celebrate 0.5s ease-out; }
 @keyframes quest-celebrate { from { opacity: 0; transform: translateX(-50%) scale(0.7); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
 @media (prefers-reduced-motion: reduce) { #quest-celebration.celebrating { animation: none; } }
+#mob-celebration { position: absolute; top: 42%; left: 50%; transform: translateX(-50%); z-index: 3; max-width: 80%; padding: 18px 32px; border: 2px solid #f5d76e; border-radius: 12px; background: rgba(16, 24, 43, 0.92); color: #f5d76e; font-size: 26px; font-weight: bold; text-align: center; text-shadow: 0 0 10px #dca928; box-shadow: 0 0 32px rgba(245, 215, 110, 0.6); pointer-events: none; }
+#mob-celebration-gold { margin-top: 8px; color: #fff3bd; font-size: 19px; }
+#mob-celebration.celebrating { animation: quest-celebrate 0.5s ease-out; }
+@media (prefers-reduced-motion: reduce) { #mob-celebration.celebrating { animation: none; } }
 #quests { position: absolute; top: 16px; right: 16px; min-width: 200px; max-width: 320px; max-height: calc(100% - 32px); overflow-y: auto; padding: 12px 16px; background: rgba(16, 24, 43, 0.88); border: 1px solid #9c8bff; border-radius: 8px; color: white; }
 #quests h2 { margin: 0 0 8px; font-size: 16px; }
 #quests ul { list-style: none; padding: 0; margin: 0 0 8px; }

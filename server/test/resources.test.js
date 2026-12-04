@@ -18,10 +18,11 @@ test('loads the configured block PNGs using world type IDs', async () => {
   }
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }, { name: 'shopkeeper', type: 'human' },
-      { name: 'bear', type: 'bear' }]);
+      { name: 'snake', type: 'snake' }, { name: 'goblin', type: 'small-human' }, { name: 'scorpion', type: 'scorpion' }]);
   assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch']);
-  assert.equal(entities.find(entity => entity.name === 'bear').mob, true);
-  assert.equal(entities.find(entity => entity.name === 'bear').combat.attack.sides, 6);
+  assert.equal(entities.find(entity => entity.name === 'goblin').mob, true);
+  assert.equal(entities.find(entity => entity.name === 'goblin').combat.maxHealth, 6);
+  assert.equal(entities.find(entity => entity.name === 'goblin').combat.attack.sides, 2);
   assert.equal(entities.find(entity => entity.name === 'shopkeeper').mob, false);
   assert.deepEqual(objects.slice(0, 5).map(object => object.weapon.sides), [8, 6, 3, 4, 4]);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);

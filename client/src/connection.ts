@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { encodeEquip, decodeEquipment, type EquipmentSlot, type ObjectTexture } from '@adv/protocol';
+import { encodeEquip, decodeEquipment, decodeMobDefeated, type EquipmentSlot, type ObjectTexture } from '@adv/protocol';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodePlayerState, decodeWelcome,
   decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
@@ -89,6 +89,14 @@ export class WorldConnection extends EventEmitter {
               if (authenticated) this.emit('bears', decodeActors(message.body));
               continue;
             }
+            if (message.opcode === Opcode.Snakes) {
+              if (authenticated) this.emit('snakes', decodeActors(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.Scorpions) {
+              if (authenticated) this.emit('scorpions', decodeActors(message.body));
+              continue;
+            }
             if (message.opcode === Opcode.Npcs) {
               if (authenticated) this.emit('npcs', decodeNpcs(message.body));
               continue;
@@ -163,6 +171,11 @@ export class WorldConnection extends EventEmitter {
             if (message.opcode === Opcode.CombatResult) {
               if (!authenticated) throw new Error('Unexpected combat result');
               this.emit('combat-result', decodeCombatResult(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.MobDefeated) {
+              const defeat = decodeMobDefeated(message.body);
+              if (authenticated) this.emit('mob-defeated', defeat);
               continue;
             }
             if (message.opcode === Opcode.CombatEvent) {

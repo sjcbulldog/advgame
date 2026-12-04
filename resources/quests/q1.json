@@ -28,6 +28,16 @@
                     ]
                 },
                 {
+                    "id" : 2,
+                    "name" : "Tools Shop",
+                    "contains" : [
+                        { "object": "Simple Shovel", "cost": 5 },
+                        { "object": "Simple Hammer", "cost": 5 },
+                        { "object": "Simple Pick Axe", "cost": 5 },
+                        { "object": "Simple Axe", "cost": 5 }
+                    ]
+                },                
+                {
                     "id" : 1,
                     "name" : "Toby's House"
                 },

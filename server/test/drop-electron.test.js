@@ -52,9 +52,13 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   });
   const textures = await loadTextures();
   textures.blocks.find(block => block.id === 0).equip = 'head';
-  textures.objects = textures.objects.filter(def => def.type === 'hammer');
-  const bearTexture = textures.entities.find(entity => entity.name === 'bear');
-  bearTexture.combat = { ...bearTexture.combat, maxHealth: 1, speed: 0, detectionRange: 0, xp: 30, gold: 3 };
+  textures.objects = ['hammer', 'snowcap'].map(type => textures.objects.find(def => def.type === type));
+  const bearTexture = textures.entities.find(entity => entity.name === 'goblin');
+  bearTexture.combat = { ...bearTexture.combat, maxHealth: 8, speed: 0, detectionRange: 0, xp: 30, gold: 3 };
+  const snakeTexture = textures.entities.find(entity => entity.name === 'snake');
+  snakeTexture.combat = { ...snakeTexture.combat, speed: 0, detectionRange: 0 };
+  const scorpionTexture = textures.entities.find(entity => entity.name === 'scorpion');
+  scorpionTexture.combat = { ...scorpionTexture.combat, speed: 0, detectionRange: 0 };
   const hammer = textures.objects[0].name;
   await writeFile(path.join(directory, 'objects.json'), JSON.stringify({
     nextId: 3, held: { '1': 1 }, objects: [
@@ -64,10 +68,16 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   const journal = await CombatJournal.open(directory);
   const combat = await EntityCombatStore.open(directory, journal);
   const bearSpawns = await BearSpawnStore.open(directory, journal);
+  const snakeSpawns = await BearSpawnStore.open(directory, journal, 'snakes.json');
+  const scorpionSpawns = await BearSpawnStore.open(directory, journal, 'scorpions.json');
   const gold = await GoldStore.open(directory, journal);
   const testBear = bearSpawns.ensure({ rx: 0, rz: 0, x: 2.5, y: 40, z: 0.5, heading: 0 });
   await bearSpawns.save();
-  const objects = await ObjectStore.open(directory, [hammer], ['hammer'], journal);
+  const testSnake = snakeSpawns.ensure({ rx: -1, rz: 0, x: -1.5, y: 40, z: 0.5, heading: 0 });
+  await snakeSpawns.save();
+  const testScorpion = scorpionSpawns.ensure({ rx: 0, rz: 0, x: 0.5, y: 40, z: 2.5, heading: 0 });
+  await scorpionSpawns.save();
+  const objects = await ObjectStore.open(directory, textures.objects.map(def => def.name), textures.objects.map(def => def.type), journal);
   const world = new WorldStore(7);
   world.useJournal(journal, path.join(directory, 'world.adv.gz'));
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
@@ -77,7 +87,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     stock: [{ id: 1, object: 0, label: 'Gift hammer', cost: 0, questRef: 'test-object' }, { id: 2, object: 0, label: 'Gold hammer', cost: 5 },
       { id: 3, object: 0, label: 'Costly hammer', cost: 50 }] });
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name));
-  stats = await PlayerStatsStore.open(directory, Math.random, journal);
+  stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
   world.addTown({ key: 'test-town', x: 10, z: 10, level: 39, width: 5, length: 5, height: 8 });
   const questProgress = await QuestProgress.open(directory, [
     { key: 'test', name: 'Test Quest', steps: [{ type: 'find', target: 'test-town', text: 'Find Test Town' },
@@ -88,7 +98,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   ], journal);
   let roll = 0;
   service = await startServer({
-    world, objects, npcs, stats, questProgress, textures, journal, combat, bearSpawns, gold, saveWorld: () => world.save(path.join(directory, 'world.adv.gz')),
+    world, objects, npcs, stats, questProgress, textures, journal, combat, bearSpawns, snakeSpawns, scorpionSpawns, gold, saveWorld: () => world.save(path.join(directory, 'world.adv.gz')),
     random: () => roll, port: 0,
     authenticate: async () => ({ id: '1', displayName: 'Drop test' }),
     positions: {
@@ -141,7 +151,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async expression => {
-    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
     return result.result.value;
   };
@@ -155,19 +165,75 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
       if (blob.size === ${textures.blocks.find(block => block.id === 28).png.length} && !window.__sandTexture) {
         window.__sandTexture = Array.from(new Uint8Array(await blob.arrayBuffer()));
       }
-      if (blob.size === ${textures.entities.find(entity => entity.name === 'bear').png.length}) {
+      if (blob.size === ${textures.entities.find(entity => entity.name === 'goblin').png.length}) {
         window.__bearTextures.push(Array.from(new Uint8Array(await blob.arrayBuffer())));
       }
       return originalBitmap.call(this, blob, ...args);
     };
     window.__heldFrames = 0;
-    const { BearViews } = await import('../dist/bears.js');
-    const originalBearSnapshot = BearViews.prototype.snapshot;
-    BearViews.prototype.snapshot = function(actors) {
+    window.__combatSounds = [];
+    const { GameAudio } = await import('../dist/audio.js');
+    const originalAudioStart = GameAudio.prototype.start;
+    GameAudio.prototype.start = function() {
+      originalAudioStart.call(this);
+      window.__audioContext = this.context;
+    };
+    const originalCombatSound = GameAudio.prototype.combat;
+    GameAudio.prototype.combat = function(hit) {
+      const sound = { hit, state: this.context?.state, peak: 0 };
+      window.__combatSounds.push(sound);
+      const analyser = hit && this.context && this.effectGain ? this.context.createAnalyser() : undefined;
+      if (analyser) this.effectGain.connect(analyser);
+      originalCombatSound.call(this, hit);
+      if (analyser) {
+        const samples = new Float32Array(analyser.fftSize);
+        const end = performance.now() + 200;
+        const sample = () => {
+          sound.state = this.context.state;
+          analyser.getFloatTimeDomainData(samples);
+          for (const value of samples) sound.peak = Math.max(sound.peak, Math.abs(value));
+          if (performance.now() < end) requestAnimationFrame(sample);
+          else this.effectGain.disconnect(analyser);
+        };
+        requestAnimationFrame(sample);
+      }
+    };
+    const { VampireViews } = await import('../dist/vampires.js');
+    const { Box3 } = await import('three');
+    const { SnakeViews } = await import('../dist/snakes.js');
+    const { ScorpionViews } = await import('../dist/scorpions.js');
+    const originalScorpionSnapshot = ScorpionViews.prototype.snapshot;
+    ScorpionViews.prototype.snapshot = function(actors) {
+      originalScorpionSnapshot.call(this, actors);
+      const scorpion = actors.map(actor => this.scene.getObjectByName('scorpion-' + actor.id)).find(Boolean);
+      if (scorpion) {
+        const bounds = new Box3().setFromObject(scorpion);
+        window.__scorpionHeight = bounds.max.y - bounds.min.y;
+        window.__scorpionRendered = ['head', 'shell-0', 'tail-1', 'stinger'].every(name =>
+          scorpion.getObjectByName(name)?.material?.map?.isCanvasTexture);
+      }
+    };
+    const originalSnakeSnapshot = SnakeViews.prototype.snapshot;
+    SnakeViews.prototype.snapshot = function(actors) {
+      originalSnakeSnapshot.call(this, actors);
+      const snake = actors.map(actor => this.scene.getObjectByName('snake-' + actor.id)).find(Boolean);
+      if (snake) {
+        const bounds = new Box3().setFromObject(snake);
+        window.__snakeHeight = bounds.max.y - bounds.min.y;
+        window.__snakeRendered = ['head-scales', 'segment-0', 'segment-9'].every(name => {
+          const material = snake.getObjectByName(name)?.material;
+          return (Array.isArray(material) ? material : [material]).every(part => part?.map?.isCanvasTexture);
+        });
+      }
+    };
+    const originalBearSnapshot = VampireViews.prototype.snapshot;
+    VampireViews.prototype.snapshot = function(actors) {
       originalBearSnapshot.call(this, actors);
-      const bear = actors.map(actor => this.scene.getObjectByName('bear-' + actor.id)).find(Boolean);
+      const bear = actors.map(actor => this.scene.getObjectByName('goblin-' + actor.id)).find(Boolean);
       if (bear) {
-        const maps = ['head', 'body', 'leg', 'muzzle'].map(name => bear.getObjectByName(name)?.material.map);
+        const bounds = new Box3().setFromObject(bear);
+        window.__goblinHeight = bounds.max.y - bounds.min.y;
+        const maps = ['head', 'left-forearm', 'body', 'left-thigh'].map(name => bear.getObjectByName(name)?.material.map);
         window.__bearRendered = maps.every(map => map?.isCanvasTexture);
         if (window.__bearRendered && !window.__bearPanels) window.__bearPanels = maps.map(map =>
           Array.from(map.image.getContext('2d').getImageData(0, 0, 32, 32).data));
@@ -192,9 +258,14 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     document.querySelector('#inventory-list').childElementCount === 1 &&
     !document.querySelector('#inventory-list').textContent.includes('x2')`));
   await eventually(() => evaluate('window.__bearRendered === true'));
+  await eventually(() => evaluate('window.__snakeRendered === true'));
+  await eventually(() => evaluate('window.__scorpionRendered === true'));
+  assert.ok(await evaluate('window.__scorpionHeight > 0.5 && window.__scorpionHeight < 0.75'));
+  assert.ok((await evaluate('window.__snakeHeight')) < 0.3);
   assert.ok((await evaluate('window.__bearTextures')).some(bytes =>
-    Buffer.from(bytes).equals(Buffer.from(textures.entities.find(entity => entity.name === 'bear').png))));
-  const bearPng = PNG.sync.read(Buffer.from(textures.entities.find(entity => entity.name === 'bear').png));
+    Buffer.from(bytes).equals(Buffer.from(textures.entities.find(entity => entity.name === 'goblin').png))));
+  assert.ok(Math.abs((await evaluate('window.__goblinHeight')) - 1) < 1e-6);
+  const bearPng = PNG.sync.read(Buffer.from(textures.entities.find(entity => entity.name === 'goblin').png));
   const panels = await evaluate('window.__bearPanels');
   for (let panel = 0; panel < 4; panel++) for (let y = 0; y < 32; y++) {
     assert.deepEqual(Buffer.from(panels[panel].slice(y * 128, (y + 1) * 128)),
@@ -330,21 +401,45 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden`));
   await evaluate(`(async () => {
     await window.adv.move({ x: 0.5, y: 40, z: -0.5, heading: 0, walking: false, report: true });
-    document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true }));
     return true;
   })()`);
   await eventually(() => evaluate(`document.querySelector('#npc-dialog').hidden && window.__combatResult?.kind === 2 &&
     window.__combatResult.hit === false`));
+  assert.equal(await evaluate(`document.querySelector('#hit-confirmation').hidden`), true, 'misses must not confirm a hit');
   npcs.setAlive(1, false);
+  roll = 0.6;
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: 628, movementY: 240 })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
+    document.querySelector('#combat-message').textContent === 'Target HP 8/8'`));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
+    window.__combatSounds = [];
+    window.__audioContext.suspend()`);
+  assert.equal(await evaluate('window.__audioContext.state'), 'suspended');
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#hit-confirmation').hidden &&
+    document.querySelector('#hit-damage').textContent === 'Hit! 3 damage'`));
+  assert.equal(combat.ensure(`goblin:${testBear.rx}:${testBear.rz}`, 8).health, 5);
+  assert.equal(await evaluate(`document.querySelector('#hit-confirmation').classList.contains('critical')`), false);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const impactSounds = await evaluate('window.__combatSounds');
+  assert.ok(impactSounds.some(sound => sound.hit && sound.state === 'running' && sound.peak > 0.02),
+    `Expected an audible impact: ${JSON.stringify(impactSounds)}`);
+  assert.equal(await evaluate('window.__combatSounds.filter(sound => sound.hit).length'), 1, 'a confirmed hit plays one impact');
+  await eventually(() => evaluate(`document.querySelector('#hit-confirmation').hidden`));
   roll = 0.99;
   await new Promise(resolve => setTimeout(resolve, 1100));
-  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: 628, movementY: 100 })); true`);
-  await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
-    document.querySelector('#combat-message').textContent === 'Target HP 1/1'`));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
-  await eventually(() => combat.ensure(`bear:${testBear.rx}:${testBear.rz}`, 1).health === 0);
+  await eventually(() => combat.ensure(`goblin:${testBear.rx}:${testBear.rz}`, 8).health === 0);
+  await eventually(() => evaluate(`!document.querySelector('#hit-confirmation').hidden &&
+    document.querySelector('#hit-confirmation').classList.contains('critical') &&
+    document.querySelector('#hit-damage').textContent === 'Critical! 5 damage'`));
   await eventually(() => evaluate(`document.querySelector('#combat-result').textContent.includes('Critical hit') &&
     document.querySelector('#target-health').value === 0`));
+  await eventually(() => evaluate(`!document.querySelector('#mob-celebration').hidden &&
+    document.querySelector('#mob-celebration-title').textContent === 'Goblin defeated!' &&
+    document.querySelector('#mob-celebration-gold').textContent === '3 gold dropped'`));
   assert.equal(stats.progression('1').xp, 30);
   assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 3);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
@@ -356,6 +451,27 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     return stats.get('1').gold === 8;
   });
   await eventually(() => evaluate(`document.querySelector('#stats').textContent.includes('Gold 8')`));
+  await evaluate(`window.adv.move({ x: 0.5, y: 40, z: 0.5, heading: 0, walking: false, report: true });
+    document.dispatchEvent(new MouseEvent('mousemove', { movementX: -1256 })); true`);
+  await eventually(() => evaluate(`document.querySelector('#combat-message').textContent === 'Target HP 4/4'`));
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true })); true`);
+  await eventually(() => combat.ensure(`snake:${testSnake.rx}:${testSnake.rz}`, 4).health === 0);
+  await eventually(() => evaluate('window.__combatResult.kind === 4'));
+  await eventually(() => evaluate(`!document.querySelector('#mob-celebration').hidden &&
+    document.querySelector('#mob-celebration-title').textContent === 'Snake defeated!' &&
+    document.querySelector('#mob-celebration-gold').textContent === '1 gold dropped'`));
+  assert.equal(stats.progression('1').xp, 35);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: -628 })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
+    document.querySelector('#combat-message').textContent === 'Target HP 4/4'`));
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true })); true`);
+  await eventually(() => combat.ensure(`scorpion:${testScorpion.rx}:${testScorpion.rz}`, 4).health === 0);
+  await eventually(() => evaluate('window.__combatResult.kind === 5'));
+  await eventually(() => evaluate(`!document.querySelector('#mob-celebration').hidden &&
+    document.querySelector('#mob-celebration-title').textContent === 'Scorpion defeated!' &&
+    document.querySelector('#mob-celebration-gold').textContent === '1 gold dropped'`));
+  assert.equal(stats.progression('1').xp, 40);
   await questProgress.save();
   const carried = objects.inventory('1').map(item => item.id);
   assert.ok(carried.length);
@@ -381,5 +497,18 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => objects.equipment('1').head === 0);
   await evaluate(`document.querySelector('#tab-blocks').click(); true`);
   await eventually(() => evaluate(`document.querySelector('#inventory-list').textContent.includes('Grass')`));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
+  await service.addInventory('1', 'object', 1);
+  const snowcap = objects.inventory('1').find(item => item.def === 1);
+  await evaluate(`window.adv.hold(${snowcap.id})`);
+  await eventually(() => evaluate(`window.__equipment.hands === ${snowcap.id}`));
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementY: 240 }));
+    document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true }));
+    true`);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.ok(objects.inventory('1').some(item => item.id === snowcap.id), 'Shift-click must not place the held object');
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
+  await eventually(() => !objects.inventory('1').some(item => item.id === snowcap.id));
+  await eventually(() => evaluate('window.__equipment.hands === 0'));
   assert.deepEqual(exceptions, []);
 });

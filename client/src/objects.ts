@@ -83,7 +83,29 @@ export function disposeObjectIcons(icons: Iterable<ObjectIcon>): void {
   for (const icon of icons) { icon.bitmap.close(); for (const face of icon.faces ?? []) face.close(); }
 }
 
-function extrudeIcon(bitmap: ImageBitmap): { geometry: THREE.BufferGeometry; texture: THREE.CanvasTexture } {
+function hammerGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [], uvs: number[] = [];
+  const box = (size: [number, number, number], at: [number, number, number], tile: [number, number, number, number]) => {
+    const part = new THREE.BoxGeometry(...size).toNonIndexed();
+    part.translate(...at);
+    positions.push(...part.getAttribute('position').array);
+    const uv = part.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) {
+      uvs.push((tile[0] + uv.getX(i) * (tile[2] - tile[0])) / 32,
+        1 - (tile[3] - uv.getY(i) * (tile[3] - tile[1])) / 32);
+    }
+    part.dispose();
+  };
+  box([0.09, 0.5, 0.09], [0, -0.1, 0], [15, 12, 17, 28]);
+  box([0.48, 0.18, 0.22], [0, 0.24, 0], [6, 4, 25, 9]);
+  for (const side of [-1, 1]) box([0.08, 0.22, 0.26], [side * 0.28, 0.24, 0], [2, 3, 5, 10]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return geometry;
+}
+
+function extrudeIcon(bitmap: ImageBitmap, type?: string): { geometry: THREE.BufferGeometry; texture: THREE.CanvasTexture } {
   const canvas = document.createElement('canvas');
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -122,9 +144,11 @@ function extrudeIcon(bitmap: ImageBitmap): { geometry: THREE.BufferGeometry; tex
       if (!opaque(x, y + 1)) quad([[left, bottom, -d], [right, bottom, -d], [right, bottom, d], [left, bottom, d]], coords);
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  const geometry = type === 'hammer' ? hammerGeometry() : new THREE.BufferGeometry();
+  if (type !== 'hammer') {
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  }
   geometry.computeVertexNormals();
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -159,7 +183,7 @@ export class ObjectViews {
       if (icon.faces) {
         this.materials.set(def, icon.faces.map(face => new THREE.MeshBasicMaterial({ map: texture(face), transparent: true, alphaTest: 0.02 })));
       } else {
-        const item = extrudeIcon(icon.bitmap);
+        const item = extrudeIcon(icon.bitmap, icon.type);
         this.itemGeometry.set(def, item.geometry);
         this.materials.set(def, new THREE.MeshStandardMaterial({ map: item.texture, transparent: true, alphaTest: 0.1, roughness: 0.8,
           ...(icon.type === 'torch' ? { emissive: 0xffc078, emissiveMap: item.texture, emissiveIntensity: 0.8 } : {}) }));

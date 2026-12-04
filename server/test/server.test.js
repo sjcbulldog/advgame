@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { encodeEquip, decodeEquipment, emptyEquipment } from '@adv/protocol';
+import { decodeMobDefeated } from '@adv/protocol';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
 import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, decodeObjectLabels, decodeStats, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
@@ -15,6 +16,7 @@ import { EntityCombatStore } from '../dist/combat-state.js';
 import { BearSpawnStore } from '../dist/bear-spawns.js';
 import { GoldStore } from '../dist/gold.js';
 import { PlayerPositions } from '../dist/positions.js';
+import { loadTextures } from '../dist/resources.js';
 import { mkdir, mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -192,6 +194,179 @@ test('gold collection is shared across sessions, persisted, and leaves overflow 
   assert.equal(restoredStats.get('1').gold, 0xffffffff);
 });
 
+test('goblins replace saved forest bears with weak combat, persistent deaths, rewards and respawns', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-goblin-combat-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(directory, { recursive: true, force: true }); });
+  const world = new WorldStore(7);
+  for (let x = -2; x <= 5; x++) for (let z = -2; z <= 2; z++) for (let y = 39; y <= 42; y++) {
+    world.setBlock({ x, y, z }, y === 39 ? 0 : EMPTY);
+  }
+  const catalog = await loadTextures();
+  const goblin = catalog.entities.find(entity => entity.name === 'goblin');
+  goblin.combat = { ...goblin.combat, speed: 0, respawnMs: 1000 };
+  catalog.entities.push({ ...goblin, name: 'bear', type: 'bear',
+    combat: { ...goblin.combat, maxHealth: 99 } });
+  catalog.objects = [{ name: 'test sword', type: 'sword', png: Buffer.from([8]),
+    weapon: { dice: 1, sides: 100, ability: 'strength', reach: 2.5, cooldownMs: 100 } },
+    { name: 'loot torch', type: 'torch', png: Buffer.from([8]) }];
+  let journal, combat, bearSpawns, gold, stats, objects;
+  const openStores = async () => {
+    journal = await CombatJournal.open(directory);
+    combat = await EntityCombatStore.open(directory, journal);
+    bearSpawns = await BearSpawnStore.open(directory, journal);
+    gold = await GoldStore.open(directory, journal);
+    stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
+    objects = await ObjectStore.open(directory, ['test sword', 'loot torch'], ['sword', 'torch'], journal);
+  };
+  const waitFor = async (p, opcode) => {
+    for (;;) { const m = await p.next(); if (m.opcode === opcode) return m; }
+  };
+  const connect = async (x = 1.5) => {
+    const p = await peer(service.port);
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    await waitFor(p, Opcode.Welcome);
+    p.socket.write(frame(Opcode.Move, 2, encodePlayerState({ x, y: 40, z: 0.5, heading: 0, walking: false })));
+    p.socket.write(frame(Opcode.GetActors, 3, encodePosition({ x: 0, y: 2, z: 0 })));
+    return p;
+  };
+  const openServer = () => startServer({ world, authenticate: auth, textures: catalog,
+    journal, combat, bearSpawns, gold, stats, objects, random: () => 0.7, lootRandom: () => 0, port: 0 });
+  await openStores();
+  const spawn = bearSpawns.ensure({ rx: 0, rz: 0, x: 2.5, y: 40, z: 0.5, heading: 0 });
+  combat.ensure('bear:0:0', 99);
+  await Promise.all([bearSpawns.save(), combat.save()]);
+  objects.createItem(0, { userId: '1' });
+  objects.setHeld('1', objects.inventory('1')[0].id);
+  await objects.save();
+  service = await openServer();
+  const p = await connect();
+  assert.ok(decodeActors((await waitFor(p, Opcode.Bears)).body).some(actor => actor.id === spawn.id));
+  const entries = decodeCombatHealth((await waitFor(p, Opcode.CombatHealth)).body);
+  assert.deepEqual(entries.find(entry => entry.kind === CombatTargetKind.Bear && entry.id === spawn.id),
+    { kind: CombatTargetKind.Bear, id: spawn.id, health: 6, maxHealth: 6 });
+  const event = decodeCombatEvent((await waitFor(p, Opcode.CombatEvent)).body);
+  assert.equal(event.result.damage, 1, 'a normal goblin hit is much weaker than a bear hit');
+  p.socket.write(frame(Opcode.Attack, 4, encodeCombatTarget({ kind: CombatTargetKind.Bear, id: spawn.id })));
+  assert.equal(decodeCombatResult((await waitFor(p, Opcode.CombatResult)).body).health, 0);
+  assert.deepEqual(decodeMobDefeated((await waitFor(p, Opcode.MobDefeated)).body),
+    { kind: CombatTargetKind.Bear, id: spawn.id, name: 'goblin', gold: goblin.combat.gold });
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 })[0].def, 1, 'random torch drops on the ground');
+  assert.equal(stats.progression('1').xp, goblin.combat.xp);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, goblin.combat.gold);
+  await service.close();
+  service = undefined;
+  await openStores();
+  assert.equal(combat.ensure('goblin:0:0', 6).health, 0);
+  assert.equal(combat.ensure('bear:0:0', 99).health, 99, 'old bear health is not reused');
+  assert.deepEqual(bearSpawns.find(spawn.id), spawn);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }).length, 1, 'random loot survives restart without duplication');
+  service = await openServer();
+  const reconnected = await connect(-2.5);
+  assert.equal(decodeActors((await waitFor(reconnected, Opcode.Bears)).body).some(actor => actor.id === spawn.id), false);
+  const deadline = Date.now() + 3000;
+  while (combat.ensure('goblin:0:0', 6).health === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(combat.ensure('goblin:0:0', 6).health, 6);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 }).length, 1);
+});
+
+for (const [species, kind, opcode, surface] of [
+  ['snake', CombatTargetKind.Snake, Opcode.Snakes, 0],
+  ['scorpion', CombatTargetKind.Scorpion, Opcode.Scorpions, 28]
+]) test(`${species}s wander, attack weakly and persist combat and loot independently of goblins`, { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), `adv-${species}-combat-`));
+  let service;
+  t.after(async () => { await service?.close(); await rm(directory, { recursive: true, force: true }); });
+  const world = new WorldStore(7);
+  for (let x = -12; x <= 8; x++) for (let z = -6; z <= 6; z++) for (let y = 39; y <= 42; y++) {
+    world.setBlock({ x, y, z }, y === 39 ? surface : EMPTY);
+  }
+  const catalog = await loadTextures();
+  const mob = catalog.entities.find(entity => entity.name === species);
+  mob.combat = { ...mob.combat, respawnMs: 1500 };
+  const goblin = catalog.entities.find(entity => entity.name === 'goblin');
+  goblin.combat = { ...goblin.combat, speed: 0, detectionRange: 0 };
+  catalog.objects = [{ name: 'sword', type: 'sword', png: Buffer.from([8]),
+    weapon: { dice: 1, sides: 100, ability: 'strength', reach: 2.5, cooldownMs: 100 } },
+    { name: 'torch', type: 'torch', png: Buffer.from([8]) }];
+  let journal, combat, bearSpawns, mobSpawns, gold, stats, objects;
+  const openStores = async () => {
+    journal = await CombatJournal.open(directory);
+    combat = await EntityCombatStore.open(directory, journal);
+    bearSpawns = await BearSpawnStore.open(directory, journal);
+    mobSpawns = await BearSpawnStore.open(directory, journal, `${species}s.json`);
+    gold = await GoldStore.open(directory, journal);
+    stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
+    objects = await ObjectStore.open(directory, ['sword', 'torch'], ['sword', 'torch'], journal);
+  };
+  const waitFor = async (p, opcode) => {
+    for (;;) { const message = await p.next(); if (message.opcode === opcode) return message; }
+  };
+  const snapshot = async p => {
+    p.socket.write(frame(Opcode.GetActors, 3, encodePosition({ x: 0, y: 2, z: 0 })));
+    return decodeActors((await waitFor(p, opcode)).body);
+  };
+  const connect = async () => {
+    const p = await peer(service.port);
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    await waitFor(p, Opcode.Welcome);
+    p.socket.write(frame(Opcode.Move, 2, encodePlayerState({ x: -10.5, y: 40, z: 0.5, heading: 0, walking: false })));
+    return p;
+  };
+  const openServer = () => startServer({ world, authenticate: auth, textures: catalog,
+    journal, combat, bearSpawns, [`${species}Spawns`]: mobSpawns, gold, stats, objects, random: () => 0.7, lootRandom: () => 0, port: 0 });
+  await openStores();
+  const spawn = mobSpawns.ensure({ rx: 0, rz: 0, x: 2.5, y: 40, z: 0.5, heading: 0 });
+  const forestSpawn = bearSpawns.ensure({ rx: 0, rz: 0, x: 6.5, y: 40, z: 0.5, heading: 0 });
+  assert.equal(spawn.id, forestSpawn.id, 'IDs may overlap because species have separate combat kinds');
+  await Promise.all([mobSpawns.save(), bearSpawns.save()]);
+  objects.createItem(0, { userId: '1' });
+  objects.setHeld('1', objects.inventory('1')[0].id);
+  await objects.save();
+  service = await openServer();
+  const p = await connect();
+  let actor = (await snapshot(p)).find(actor => actor.id === spawn.id);
+  assert.ok(actor);
+  const deadline = Date.now() + 4000;
+  while (Math.hypot(actor.x - spawn.x, actor.z - spawn.z) < 0.1 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    actor = (await snapshot(p)).find(actor => actor.id === spawn.id);
+  }
+  assert.ok(Math.hypot(actor.x - spawn.x, actor.z - spawn.z) >= 0.1, `${species}s move even without a nearby enemy`);
+  mob.combat.speed = 0;
+  actor = (await snapshot(p)).find(actor => actor.id === spawn.id);
+  p.socket.write(frame(Opcode.Move, 2, encodePlayerState({ x: actor.x - 0.5, y: 40, z: actor.z, heading: 0, walking: false })));
+  const attack = decodeCombatEvent((await waitFor(p, Opcode.CombatEvent)).body);
+  assert.deepEqual(attack.attacker, { kind, id: spawn.id });
+  assert.equal(attack.result.damage, 1);
+  p.socket.write(frame(Opcode.Move, 2, encodePlayerState({ x: actor.x - 2, y: 40, z: actor.z, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.Attack, 4, encodeCombatTarget({ kind, id: spawn.id })));
+  assert.equal(decodeCombatResult((await waitFor(p, Opcode.CombatResult)).body).health, 0);
+  assert.deepEqual(decodeMobDefeated((await waitFor(p, Opcode.MobDefeated)).body),
+    { kind, id: spawn.id, name: species, gold: 1 });
+  assert.equal(combat.ensure('goblin:0:0', 6).health, 6);
+  assert.equal(stats.progression('1').xp, 5);
+  await service.close();
+  service = undefined;
+  await openStores();
+  assert.deepEqual(mobSpawns.find(spawn.id), spawn);
+  assert.deepEqual(bearSpawns.find(forestSpawn.id), forestSpawn);
+  assert.equal(combat.ensure(`${species}:0:0`, 4).health, 0);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 1);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }).length, 1);
+  service = await openServer();
+  const reconnected = await connect();
+  assert.ok(!(await snapshot(reconnected)).some(actor => actor.id === spawn.id));
+  const respawnDeadline = Date.now() + 4000;
+  while (combat.ensure(`${species}:0:0`, 4).health === 0 && Date.now() < respawnDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await snapshot(reconnected);
+  }
+  assert.equal(combat.ensure(`${species}:0:0`, 4).health, 4);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 }).length, 1);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }).length, 1);
+});
+
 test('bear death shares XP, saves one gold drop, survives restart and respawns', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-bear-combat-'));
   let service;
@@ -239,12 +414,18 @@ test('bear death shares XP, saves one gold drop, survives restart and respawns',
   alice.socket.destroy();
   const bob = await connect('bob');
   await waitFor(bob, Opcode.Bears);
+  const observer = await connect('bob');
+  await waitFor(observer, Opcode.Bears);
+  observer.socket.write(frame(Opcode.GetRegion, 7, encodePosition({ x: 0, y: 2, z: 0 })));
+  await waitFor(observer, Opcode.Region);
   bob.socket.write(frame(Opcode.GetActors, 3, encodePosition({ x: 0, y: 2, z: 0 })));
   const health = decodeCombatHealth((await waitFor(bob, Opcode.CombatHealth)).body);
   assert.deepEqual(health.find(entry => entry.kind === CombatTargetKind.Bear && entry.id === spawn.id),
     { kind: CombatTargetKind.Bear, id: spawn.id, health: 4, maxHealth: 9 });
   bob.socket.write(attack);
   assert.equal(decodeCombatResult((await waitFor(bob, Opcode.CombatResult)).body).health, 0);
+  assert.equal(decodeMobDefeated((await waitFor(bob, Opcode.MobDefeated)).body).gold, 7);
+  assert.equal(decodeMobDefeated((await waitFor(observer, Opcode.MobDefeated)).body).gold, 7, 'every session of a contributor is notified');
   assert.equal(stats.progression('1').xp, 6);
   assert.equal(stats.progression('2').xp, 5);
   assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 7);
@@ -316,6 +497,8 @@ test('NPC death drops stock and gifts, survives restart, and restores only non-d
   let combat = await EntityCombatStore.open(directory, journal);
   let objects = await ObjectStore.open(directory, ['sword'], ['sword'], journal);
   let stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
+  let gold = await GoldStore.open(directory, journal);
+  let purseRolls = 0;
   const filename = path.join(directory, 'world.adv.gz');
   let world = new WorldStore(7);
   world.useJournal(journal, filename);
@@ -338,11 +521,13 @@ test('NPC death drops stock and gifts, survives restart, and restores only non-d
     objects: [{ name: 'sword', type: 'sword', png: Buffer.from([9]) }] };
   const open = async () => {
     const npcs = new Npcs(world, name => catalog.entities.findIndex(entity => entity.name === name), type => type !== EMPTY);
-    service = await startServer({ world, npcs, combat, objects, stats, journal, saveWorld: () => world.save(filename),
-      authenticate: auth, textures: catalog, random: () => 0.99, port: 0 });
+    service = await startServer({ world, npcs, combat, objects, stats, gold, journal, saveWorld: () => world.save(filename),
+      authenticate: auth, textures: catalog, random: () => 0.99, lootRandom: () => ++purseRolls === 1 ? 0.4 : 0.8, port: 0 });
     return npcs;
   };
   let npcs = await open();
+  assert.equal(home.gold, 5);
+  assert.equal((await WorldStore.load(filename, 7)).npcHomes[0].gold, 5, 'starting gold is saved before clients connect');
   const p = await peer(service.port);
   const waitFor = async (socket, opcode, predicate = () => true) => {
     for (;;) { const message = await socket.next(); if (message.opcode === opcode && predicate(message.body)) return message; }
@@ -366,6 +551,8 @@ test('NPC death drops stock and gifts, survives restart, and restores only non-d
   assert.ok(objects.hasQuestRef('quest-sword'));
   assert.ok(objects.hasQuestRef('gift-ref'));
   assert.equal(objects.near({ x: 0, y: 2, z: 0 }, 1).length, 3);
+  assert.equal(home.gold, 0);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 5);
   assert.equal(stats.get('1').gold, before.gold);
   assert.deepEqual(stats.progression('1'), { xp: 0, level: 1 });
   p.socket.write(Buffer.concat([
@@ -384,20 +571,26 @@ test('NPC death drops stock and gifts, survives restart, and restores only non-d
   combat = await EntityCombatStore.open(directory, journal);
   objects = await ObjectStore.open(directory, ['sword'], ['sword'], journal);
   stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
+  gold = await GoldStore.open(directory, journal);
   world = await WorldStore.load(filename, 7);
   world.useJournal(journal, filename);
   npcs = await open();
+  assert.equal(purseRolls, 1, 'restarting a dead NPC never rerolls its purse');
+  assert.equal(world.npcHomes[0].gold, 0);
   assert.deepEqual(npcs.actors(), [], 'the dead NPC remains absent after restart');
   assert.equal(combat.ensure(npcCombatKey(world.npcHomes[0]), 1).health, 0);
   const deadline = Date.now() + 5000;
   while (npcs.actors().length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(npcs.actors().length, 1);
+  assert.equal(world.npcHomes[0].gold, 9);
+  assert.equal(purseRolls, 2);
   assert.deepEqual(world.npcHomes[0].stock.map(item => item.label), ['Ordinary']);
   assert.ok(objects.hasQuestRef('quest-sword'));
   assert.equal(combat.ensure(npcCombatKey(world.npcHomes[0]), 1).health, 1);
   await service.close();
   service = undefined;
   const savedWorld = await WorldStore.load(filename, 7);
+  assert.equal(savedWorld.npcHomes[0].gold, 9);
   assert.deepEqual(savedWorld.npcHomes[0].stock.map(item => item.label), ['Ordinary']);
 });
 
@@ -477,7 +670,7 @@ test('a configured mob NPC attacks unprovoked and awards XP and gold on death', 
   const catalog = { ...textures, entities: textures.entities.map(entity => entity.name === 'vampire' ? { ...entity, combat: mob } : entity) };
   const npcs = new Npcs(world, name => catalog.entities.findIndex(entity => entity.name === name), type => type !== EMPTY);
   const service = await startServer({ world, npcs, combat, objects, stats, gold, journal, saveWorld: () => world.save(filename),
-    authenticate: auth, textures: catalog, random: () => 0.99, port: 0 });
+    authenticate: auth, textures: catalog, random: () => 0.99, lootRandom: () => 0.4, port: 0 });
   t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
   const p = await peer(service.port);
   const waitFor = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m; } };
@@ -491,7 +684,8 @@ test('a configured mob NPC attacks unprovoked and awards XP and gold on death', 
   p.socket.write(frame(Opcode.Attack, 3, encodeCombatTarget({ kind: CombatTargetKind.Npc, id: 1 })));
   assert.equal(decodeCombatResult((await waitFor(Opcode.CombatResult)).body).health, 0);
   assert.equal(stats.progression('1').xp, 20);
-  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 4);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 9);
+  assert.equal(decodeMobDefeated((await waitFor(Opcode.MobDefeated)).body).gold, 9);
 });
 
 test('player attacks enforce weapon, loaded line of sight and shared cooldown, and persist death', { timeout: 10000 }, async t => {

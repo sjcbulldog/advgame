@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { encodeObjectDefs, encodeEquipment, emptyEquipment, decodeEquip } from '@adv/protocol';
+import { encodeObjectDefs, encodeEquipment, emptyEquipment, decodeEquip, encodeMobDefeated } from '@adv/protocol';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import * as THREE from 'three';
@@ -167,9 +167,13 @@ test('main-process streaming deduplicates requests and loads only new regions af
         } else if (message.opcode === Opcode.GetActors) {
           socket.write(frame(Opcode.Actors, message.id, encodeActors([{ id: 1, x: 17, y: 5, z: 0, heading: 0, walking: true }])));
           socket.write(frame(Opcode.Bears, 1, encodeActors([{ id: 2, x: 17, y: 5, z: 1, heading: 0, walking: false }])));
+          socket.write(frame(Opcode.Snakes, 1, encodeActors([{ id: 2, x: 18, y: 5, z: 1, heading: 0, walking: true }])));
+          socket.write(frame(Opcode.Scorpions, 1, encodeActors([{ id: 2, x: 19, y: 5, z: 1, heading: 0, walking: true }])));
         } else if (message.opcode === Opcode.Equip) {
           const { slot, item } = decodeEquip(message.body);
           socket.write(frame(Opcode.Equipment, message.id, encodeEquipment({ ...emptyEquipment(), [slot]: item })));
+        } else if (message.opcode === Opcode.Attack) {
+          socket.write(frame(Opcode.MobDefeated, 1, encodeMobDefeated({ kind: 3, id: 2, name: 'goblin', gold: 3 })));
         } else {
           const p = decodePosition(message.body);
           requested.push(p);
@@ -202,6 +206,8 @@ test('main-process streaming deduplicates requests and loads only new regions af
   assert.equal(login.entities[0].type, 'human');
   assert.deepEqual([...login.entities[0].png], [4, 5]);
   const bearsReceived = once(connection, 'bears');
+  const snakesReceived = once(connection, 'snakes');
+  const scorpionsReceived = once(connection, 'scorpions');
   assert.throws(() => connection.move({ x: NaN, y: 0, z: 0 }));
   let count = 0;
   let loaded;
@@ -222,5 +228,12 @@ test('main-process streaming deduplicates requests and loads only new regions af
   assert.equal(actors[0].id, 1);
   const [bears] = await bearsReceived;
   assert.equal(bears[0].id, 2);
+  const [snakes] = await snakesReceived;
+  assert.deepEqual(snakes, [{ id: 2, x: 18, y: 5, z: 1, heading: 0, walking: true }]);
+  const [scorpions] = await scorpionsReceived;
+  assert.deepEqual(scorpions, [{ id: 2, x: 19, y: 5, z: 1, heading: 0, walking: true }]);
+  const defeated = once(connection, 'mob-defeated');
+  connection.attack({ kind: 3, id: 2 });
+  assert.deepEqual((await defeated)[0], { kind: 3, id: 2, name: 'goblin', gold: 3 });
   assert.equal(requested.length, 150);
 });

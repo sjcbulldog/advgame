@@ -29,8 +29,8 @@ export class BearSpawnStore {
 
   get canAdd(): boolean { return this.spawns.size < LIMIT && this.nextId <= 0xffffffff; }
 
-  static async open(directory: string, journal?: CombatJournal): Promise<BearSpawnStore> {
-    const store = new BearSpawnStore(path.join(directory, 'bears.json'), journal);
+  static async open(directory: string, journal?: CombatJournal, file: 'bears.json' | 'snakes.json' | 'scorpions.json' = 'bears.json'): Promise<BearSpawnStore> {
+    const store = new BearSpawnStore(path.join(directory, file), journal);
     try {
       const data: unknown = JSON.parse(await readFile(store.filename, 'utf8'));
       const saved = data as { version?: unknown; nextId?: unknown; spawns?: unknown } | null;
@@ -86,7 +86,7 @@ export class BearSpawnStore {
 
   save(): Promise<void> {
     const snapshot = JSON.stringify({ version: 1, nextId: this.nextId, spawns: [...this.spawns.values()] });
-    if (this.journal) return this.writing = this.journal.write({ file: 'bears.json', data: Buffer.from(snapshot) });
+    if (this.journal) return this.writing = this.journal.write({ file: path.basename(this.filename), data: Buffer.from(snapshot) });
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filename), { recursive: true });
       const temporary = `${this.filename}.tmp`;

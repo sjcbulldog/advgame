@@ -19,6 +19,7 @@ export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLA
 export const AMETHYST = 31, CRYSTAL = 32;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
+const FOREST_TREE_SPACING = 24;
 
 export const MOUNTAIN_HEIGHT = 26;
 export const LAKE_DEPTH = 9;
@@ -88,15 +89,27 @@ function desertZone(x: number, z: number, seed: number): boolean {
 // Forests and open fields are broad zones; elsewhere trees are scattered.
 function treeSpacing(x: number, z: number, seed: number): number {
   const zone = (Math.sin((x + seed % 389) / 33) + Math.cos((z - seed % 439) / 29) + Math.sin((x + z) / 53)) / 3;
-  if (zone > 0.2) return 12;
+  if (zone > 0.2) return FOREST_TREE_SPACING;
   if (zone < -0.05) return 0;
   return 70;
 }
 
 export function isForest(x: number, z: number, seed: number): boolean {
   const ground = terrainHeight(x, z, seed);
-  return treeSpacing(x, z, seed) === 12 && ground > WATER_LEVEL && ground <= MAX_TREE_GROUND &&
+  return treeSpacing(x, z, seed) === FOREST_TREE_SPACING && ground > WATER_LEVEL && ground <= MAX_TREE_GROUND &&
     !desertZone(x, z, seed) && !nearBuilding(x, z, seed, baseHeight);
+}
+
+export function isGrassland(x: number, z: number, seed: number): boolean {
+  const ground = terrainHeight(x, z, seed);
+  return treeSpacing(x, z, seed) !== FOREST_TREE_SPACING && ground > WATER_LEVEL && ground <= MAX_TREE_GROUND &&
+    !desertZone(x, z, seed) && !nearBuilding(x, z, seed, baseHeight);
+}
+
+export function isDesert(x: number, z: number, seed: number): boolean {
+  const ground = terrainHeight(x, z, seed);
+  return ground > WATER_LEVEL && ground <= MAX_TREE_GROUND &&
+    desertZone(x, z, seed) && !nearBuilding(x, z, seed, baseHeight);
 }
 
 function treeHash(x: number, z: number, seed: number): number {
@@ -250,6 +263,7 @@ export interface NpcHome {
   stock?: NpcStock[];
   initialStock?: NpcStock[];
   abilities?: Abilities;
+  gold?: number;
 }
 
 const MAX_NPC_HOMES = 256;
@@ -274,6 +288,7 @@ function validNpcHome(home: unknown): home is NpcHome {
     [h.y, h.minX, h.maxX, h.minZ, h.maxZ, h.spawnX, h.spawnZ].every(v => Number.isInteger(v) && Math.abs(v) <= 1_000_000) &&
     h.minX <= h.spawnX && h.spawnX <= h.maxX && h.minZ <= h.spawnZ && h.spawnZ <= h.maxZ &&
     (h.abilities === undefined || validAbilities(h.abilities)) &&
+    (h.gold === undefined || (Number.isInteger(h.gold) && h.gold >= 0 && h.gold <= 10)) &&
     (h.gives === undefined || validItem(h.gives)) &&
     (h.stock === undefined || (h.gives === undefined && validStock(h.stock))) &&
     (h.initialStock === undefined || validStock(h.initialStock));

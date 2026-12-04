@@ -88,3 +88,33 @@ test('vampire views interpolate snapshots, animate walking and dispose disappear
   assert.ok(disposed);
   material.dispose();
 });
+
+test('small-human goblins are one block tall with animated humanoid limbs and matching pick bounds', () => {
+  const scene = new THREE.Scene();
+  const material = new THREE.MeshStandardMaterial();
+  const views = new VampireViews(scene, { head: material, arms: material, body: material, legs: material },
+    { name: 'goblin', vampire: false, smallHuman: true });
+  const actor = { id: 2, x: 0.5, y: 4, z: 0.5, heading: 0, walking: false };
+  views.snapshot([actor]);
+  const model = scene.getObjectByName('goblin-2');
+  const bounds = new THREE.Box3().setFromObject(model);
+  assert.ok(Math.abs(bounds.min.y - 4) < 1e-6);
+  assert.ok(Math.abs(bounds.max.y - 5) < 1e-6);
+  const pick = views.positions()[0];
+  assert.equal(pick.height, 1);
+  assert.ok(pick.radius < 0.25);
+  const leg = model.getObjectByName('left-thigh'), arm = model.getObjectByName('right-upper-arm');
+  const idleLeg = leg.quaternion.clone(), idleArm = arm.quaternion.clone();
+  views.snapshot([{ ...actor, x: 1.5, walking: true }]);
+  views.attack(2);
+  views.update(0.15);
+  assert.notDeepEqual(leg.quaternion, idleLeg);
+  assert.notDeepEqual(arm.quaternion, idleArm);
+  assert.ok(model.position.x > actor.x && model.position.x < 1.5);
+  let disposed = false;
+  leg.geometry.addEventListener('dispose', () => { disposed = true; });
+  views.dispose();
+  assert.equal(scene.children.length, 0);
+  assert.equal(disposed, true);
+  material.dispose();
+});

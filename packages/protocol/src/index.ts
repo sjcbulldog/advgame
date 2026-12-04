@@ -8,8 +8,8 @@ export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 14;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth, Equip, Equipment }
+export const VERSION = 17;
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth, Equip, Equipment, MobDefeated, Snakes, Scorpions }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -70,7 +70,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Equipment);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Scorpions);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -661,7 +661,7 @@ export function decodeEquipment(body: Buffer): Equipment {
   return equipment;
 }
 
-export enum CombatTargetKind { Player = 1, Npc, Bear }
+export enum CombatTargetKind { Player = 1, Npc, Bear, Snake, Scorpion }
 export interface CombatTarget { kind: CombatTargetKind; id: number }
 export interface CombatResult extends CombatTarget {
   hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number;
@@ -672,15 +672,36 @@ export interface CombatEvent {
   role: 0 | 1 | 2;
 }
 export interface CombatHealth extends CombatTarget { health: number; maxHealth: number }
+export interface MobDefeated extends CombatTarget { name: string; gold: number }
+
+export function encodeMobDefeated(defeat: MobDefeated): Buffer {
+  requireValid(defeat && defeat.kind !== CombatTargetKind.Player &&
+    typeof defeat.name === 'string' && /^[a-zA-Z0-9_ -]{1,64}$/.test(defeat.name) &&
+    Number.isInteger(defeat.gold) && defeat.gold >= 0 && defeat.gold <= 0xffffffff);
+  const body = Buffer.alloc(10 + defeat.name.length);
+  encodeCombatTarget(defeat).copy(body);
+  body.writeUInt32BE(defeat.gold, 5);
+  body[9] = defeat.name.length;
+  body.write(defeat.name, 10, 'ascii');
+  return body;
+}
+
+export function decodeMobDefeated(body: Buffer): MobDefeated {
+  requireValid(body.length >= 11 && body.length === 10 + body[9]);
+  const defeat = { ...decodeCombatTarget(body.subarray(0, 5)), gold: body.readUInt32BE(5),
+    name: utf8.decode(body.subarray(10)) };
+  encodeMobDefeated(defeat);
+  return defeat;
+}
 
 export function encodeCombatTarget(target: CombatTarget): Buffer {
-  requireValid(Number.isInteger(target.kind) && target.kind >= CombatTargetKind.Player && target.kind <= CombatTargetKind.Bear &&
+  requireValid(Number.isInteger(target.kind) && target.kind >= CombatTargetKind.Player && target.kind <= CombatTargetKind.Scorpion &&
     Number.isInteger(target.id) && target.id > 0 && target.id <= 0xffffffff);
   return Buffer.concat([Buffer.from([target.kind]), encodeHold(target.id)]);
 }
 
 export function decodeCombatTarget(body: Buffer): CombatTarget {
-  requireValid(body.length === 5 && body[0] >= CombatTargetKind.Player && body[0] <= CombatTargetKind.Bear);
+  requireValid(body.length === 5 && body[0] >= CombatTargetKind.Player && body[0] <= CombatTargetKind.Scorpion);
   const id = body.readUInt32BE(1);
   requireValid(id > 0);
   return { kind: body[0], id };

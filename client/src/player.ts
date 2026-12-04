@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const PLAYER_HEIGHT = 1.8;
 export const PLAYER_RADIUS = 0.35;
+export const SMALL_HUMAN_HEIGHT = 1;
 
 const up = new THREE.Vector3(0, 1, 0);
 
@@ -150,6 +151,8 @@ export class PlayerView extends THREE.Group {
   }
 }
 
-export function createPlayerView(): PlayerView {
-  return new PlayerView();
+export function createPlayerView(type: 'human' | 'small-human' = 'human'): PlayerView {
+  const view = new PlayerView();
+  if (type === 'small-human') view.scale.setScalar(SMALL_HUMAN_HEIGHT / PLAYER_HEIGHT);
+  return view;
 }

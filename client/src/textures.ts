@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { BlockTextureData, EntityTextureData } from './bridge.js';
 import type { PlayerMaterials } from './player.js';
 import type { BearMaterials } from './bears.js';
+import type { SnakeMaterials } from './snakes.js';
+import type { ScorpionMaterials } from './scorpions.js';
 
 export interface TextureAtlas {
   material: THREE.MeshStandardMaterial;
@@ -85,6 +87,30 @@ export async function createPlayerMaterials(entity: EntityTextureData): Promise<
 export async function createBearMaterials(entity: EntityTextureData): Promise<BearMaterials> {
   const [head, body, legs, muzzle] = await createEntityMaterials(entity);
   return { head, body, legs, muzzle };
+}
+
+export async function createSnakeMaterials(entity: EntityTextureData): Promise<SnakeMaterials> {
+  const [head, body, belly, tail] = await createEntityMaterials(entity);
+  return { head, body, belly, tail };
+}
+
+export function disposeSnakeMaterials(materials: SnakeMaterials): void {
+  for (const material of Object.values(materials)) {
+    material.map?.dispose();
+    material.dispose();
+  }
+}
+
+export async function createScorpionMaterials(entity: EntityTextureData): Promise<ScorpionMaterials> {
+  const [shell, legs, claws, tail] = await createEntityMaterials(entity);
+  return { shell, legs, claws, tail };
+}
+
+export function disposeScorpionMaterials(materials: ScorpionMaterials): void {
+  for (const material of Object.values(materials)) {
+    material.map?.dispose();
+    material.dispose();
+  }
 }
 
 export function disposeBearMaterials(materials: BearMaterials): void {

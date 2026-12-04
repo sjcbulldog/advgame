@@ -65,6 +65,13 @@ Left/Right arrows remain turn aliases at 90 degrees/second. Up/Down
 arrows and Q/E no longer move vertically. Press Space to jump up to 1.5 blocks;
 release and press again after landing to jump again.
 
+Hold Shift while left-clicking to use only the combat action with your held item,
+without mining, placing items, or opening the sign editor. Non-weapons do not
+become weapons; empty hands still use fists.
+Confirmed hits display a crosshair hit marker and damage text with an impact
+sound; critical hits appear in gold. Misses do not show a hit marker. Impact
+sounds remain enabled when music is turned off.
+
 Right-click an NPC to see its available items and gold prices; unaffordable items are disabled.
 Use its Give tab to hand over an inventory item. Gifts remain with the NPC and can be
 taken back for free.
@@ -77,9 +84,24 @@ target. When its location is unknown, the HUD says so. Completing a step display
 celebration; completed quests are disabled in the list. Quest progress is
 per player and is retained when switching quests or reconnecting.
 
-Bears use the server-provided bear entity texture, spawn in clear forest areas,
-and pursue nearby players. Left-click a bear to attack; gold drops are collected
-automatically nearby. Bear positions and deaths are shared by clients.
+Goblins use the server-provided `small-human` texture and stand one block tall.
+They replace forest bears and are weak opponents with 6 HP and low-damage attacks.
+They spawn in clear forest areas and pursue nearby players. Aim down and left-click
+a goblin to attack; gold drops are collected
+automatically nearby. Mob positions and deaths are shared by clients. Defeating a
+mob displays a celebration with the amount of gold dropped, not automatically
+credited. Mobs can also drop a random tool or torch, while NPCs drop their stock,
+gifts, and carried gold. The hammer has a solid transverse metal head and wooden
+handle, both when held and floating in the world.
+
+Snakes inhabit open grassy clearings alongside the forest goblin population.
+Their low, textured bodies slither as they move, with a bite lunge and hit reaction.
+They are weak opponents with 4 HP; aim close to the ground to attack them.
+Snake combat, gold/item drops, and defeat celebrations work like other mobs.
+
+Desert scorpions crawl over sandy ground on eight animated legs, with pincers
+and a raised, striking tail. They are weak 4-HP opponents; aim down to attack.
+They coexist with snakes and goblins and use the same loot and celebration rules.
 
 Walking plays footsteps based on the surface under the player's feet, including
 grass, dirt, stone, wood, sand, snow, leaves, and glass; wading through water

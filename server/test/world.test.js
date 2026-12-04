@@ -4,7 +4,8 @@ import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { WorldStore, generateRegion, terrainHeight, isTrunk, isForest, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
-import { forestBears } from '../dist/bears.js';
+import { forestBears, grassSnakes, desertScorpions } from '../dist/bears.js';
+import { isGrassland, isDesert } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
 
 test('forest bears spawn deterministically on loaded, clear grass without generating terrain', () => {
@@ -33,6 +34,91 @@ test('forest bears spawn deterministically on loaded, clear grass without genera
   world.setBlock({ x, y: bear.y, z }, 2);
   assert.ok(!forestBears(world, center).some(other => other.x === bear.x && other.z === bear.z));
   assert.deepEqual(forestBears(world, { ...center, y: 10 }), []);
+});
+
+test('forest goblins require only a single clear block and never generate missing terrain', () => {
+  const world = new WorldStore(42), center = { x: 0, y: 0, z: 0 };
+  assert.deepEqual(forestBears(world, center, 2, true), []);
+  assert.equal(world.size, 0);
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) world.getRegion({ x, y: 0, z });
+  const before = world.size;
+  const goblins = forestBears(world, center, 2, true);
+  assert.ok(goblins.length > 0);
+  assert.deepEqual(forestBears(world, center, 2, true), goblins);
+  const goblin = goblins[0], x = Math.floor(goblin.x), z = Math.floor(goblin.z);
+  assert.equal(world.getLoadedBlock({ x, y: goblin.y - 1, z }), 0);
+  world.setBlock({ x, y: goblin.y + 1, z }, 2);
+  assert.ok(forestBears(world, center, 2, true).some(other => other.x === goblin.x && other.z === goblin.z));
+  assert.ok(!forestBears(world, center).some(other => other.x === goblin.x && other.z === goblin.z));
+  world.setBlock({ x, y: goblin.y, z }, 2);
+  assert.ok(!forestBears(world, center, 2, true).some(other => other.x === goblin.x && other.z === goblin.z));
+  assert.equal(world.size, before);
+});
+
+test('snakes spawn deterministically on open loaded grass, not in forests, water or obstructions', () => {
+  const world = new WorldStore(42), center = { x: 0, y: 0, z: 0 };
+  assert.deepEqual(grassSnakes(world, center, 4), []);
+  assert.equal(world.size, 0);
+  for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.getRegion({ x, y: 0, z });
+  const before = world.size;
+  const snakes = grassSnakes(world, center, 4);
+  assert.ok(snakes.length > 0);
+  assert.deepEqual(grassSnakes(world, center, 4), snakes);
+  assert.equal(new Set(snakes.map(snake => snake.id)).size, snakes.length);
+  for (const snake of snakes) {
+    const x = Math.floor(snake.x), z = Math.floor(snake.z);
+    assert.ok(isGrassland(x, z, world.seed));
+    assert.equal(isForest(x, z, world.seed), false);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      assert.equal(world.getLoadedBlock({ x: x + dx, y: snake.y - 1, z: z + dz }), 0);
+      assert.equal(world.getLoadedBlock({ x: x + dx, y: snake.y, z: z + dz }), EMPTY);
+    }
+  }
+  const snake = snakes[0], x = Math.floor(snake.x), z = Math.floor(snake.z);
+  const samePosition = other => other.x === snake.x && other.z === snake.z;
+  world.setBlock({ x, y: snake.y, z }, 2);
+  assert.ok(!grassSnakes(world, center, 4).some(samePosition));
+  world.setBlock({ x, y: snake.y, z }, EMPTY);
+  world.setBlock({ x, y: snake.y - 1, z }, WATER);
+  assert.ok(!grassSnakes(world, center, 4).some(samePosition));
+  assert.deepEqual(grassSnakes(world, { ...center, y: 10 }, 4), []);
+  assert.equal(world.size, before);
+});
+
+test('scorpions spawn only on clear loaded desert sand without generating terrain', () => {
+  for (const [seed, x, z] of [[42, -3, 3], [12345, 2, 5]]) {
+    const world = new WorldStore(seed), center = { x, y: 0, z };
+    assert.deepEqual(desertScorpions(world, center), []);
+    assert.equal(world.size, 0);
+    for (let rx = x - 2; rx <= x + 2; rx++) for (let rz = z - 2; rz <= z + 2; rz++) {
+      world.getRegion({ x: rx, y: 0, z: rz });
+    }
+    const size = world.size, scorpions = desertScorpions(world, center);
+    assert.ok(scorpions.length > 0);
+    assert.deepEqual(desertScorpions(world, center), scorpions);
+    assert.equal(new Set(scorpions.map(actor => actor.id)).size, scorpions.length);
+    for (const scorpion of scorpions) {
+      const x = Math.floor(scorpion.x), z = Math.floor(scorpion.z);
+      assert.equal(isDesert(x, z, seed), true);
+      assert.equal(isForest(x, z, seed), false);
+      assert.equal(isGrassland(x, z, seed), false);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        assert.equal(world.getLoadedBlock({ x: x + dx, y: scorpion.y - 1, z: z + dz }), SAND);
+        assert.equal(world.getLoadedBlock({ x: x + dx, y: scorpion.y, z: z + dz }), EMPTY);
+      }
+    }
+    const scorpion = scorpions[0], cell = { x: Math.floor(scorpion.x), y: scorpion.y, z: Math.floor(scorpion.z) };
+    const samePosition = actor => actor.x === scorpion.x && actor.z === scorpion.z;
+    world.setBlock(cell, 2);
+    assert.ok(!desertScorpions(world, center).some(samePosition));
+    world.setBlock(cell, EMPTY);
+    for (const surface of [0, WATER, 2]) {
+      world.setBlock({ ...cell, y: cell.y - 1 }, surface);
+      assert.ok(!desertScorpions(world, center).some(samePosition));
+    }
+    assert.deepEqual(desertScorpions(world, { ...center, y: 10 }), []);
+    assert.equal(world.size, size);
+  }
 });
 
 test('house generation picks between the configured house types', () => {
@@ -115,6 +201,24 @@ test('lakes are filled with water up to the water level over a dirt bed, and spa
   for (let y = top + 1; y <= WATER_LEVEL; y++) assert.equal(block(y), WATER);
   assert.equal(block(WATER_LEVEL + 1), EMPTY);
   for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) assert.ok(terrainHeight(x, z, seed) >= WATER_LEVEL);
+});
+
+test('forest tree density is halved without changing forest zones or scattered trees', () => {
+  let forestColumns = 0, forestTrees = 0, scatteredTrees = 0;
+  for (const seed of [42, 99, 12345]) {
+    for (let x = -128; x <= 128; x++) for (let z = -128; z <= 128; z++) {
+      const forest = isForest(x, z, seed);
+      if (forest) forestColumns++;
+      if (isTrunk(x, z, seed)) {
+        if (forest) forestTrees++;
+        else scatteredTrees++;
+      }
+    }
+  }
+  // The same area previously contained 2,139 forest trees and 216 scattered trees.
+  assert.ok(Math.abs(forestTrees / 2139 - 0.5) < 0.05, `expected half the forest trees, got ${forestTrees}`);
+  assert.equal(forestColumns, 25797, 'forest boundaries and eligible terrain are unchanged');
+  assert.equal(scatteredTrees, 216, 'non-forest tree density is unchanged');
 });
 
 test('trees are generated with trunks on grass, leaves above, and match across region borders', () => {

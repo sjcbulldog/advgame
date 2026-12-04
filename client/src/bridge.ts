@@ -14,10 +14,11 @@ export interface ProgressionData { xp: number; level: number }
 export interface InventoryData { id: number; def: number }
 export interface EntityTextureData { name: string; type: string; png: Uint8Array; equip?: EquipmentSlot }
 export interface ActorData extends WorldPosition { id: number; heading: number; walking: boolean }
-export interface CombatTargetData { kind: 1 | 2 | 3; id: number }
+export interface CombatTargetData { kind: 1 | 2 | 3 | 4 | 5; id: number }
 export interface CombatResultData extends CombatTargetData { hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number }
 export interface CombatEventData { attacker: CombatTargetData; result: CombatResultData; role: 0 | 1 | 2 }
 export interface CombatHealthData extends CombatTargetData { health: number; maxHealth: number }
+export interface MobDefeatedData extends CombatTargetData { name: string; gold: number }
 export interface NpcData extends ActorData { entity: number }
 // A sign's (x, y, z) is its bottom-left empty cell; face is its outward normal (0 +z, 1 +x, 2 -z, 3 -x).
 export interface SignData extends WorldPosition { id: number; face: number; width: number; height: number; text: string }
@@ -61,6 +62,8 @@ export interface AdvBridge {
   onRegion(callback: (region: RegionData) => void): () => void;
   onActors(callback: (actors: ActorData[]) => void): () => void;
   onBears(callback: (actors: ActorData[]) => void): () => void;
+  onSnakes(callback: (actors: ActorData[]) => void): () => void;
+  onScorpions(callback: (actors: ActorData[]) => void): () => void;
   onPlayers(callback: (players: ActorData[]) => void): () => void;
   onNpcs(callback: (npcs: NpcData[]) => void): () => void;
   onSigns(callback: (signs: SignData[]) => void): () => void;
@@ -80,6 +83,7 @@ export interface AdvBridge {
   onCombatResult(callback: (result: CombatResultData) => void): () => void;
   onCombatEvent(callback: (event: CombatEventData) => void): () => void;
   onCombatHealth(callback: (health: CombatHealthData[]) => void): () => void;
+  onMobDefeated(callback: (defeat: MobDefeatedData) => void): () => void;
   onRespawn(callback: (position: WorldPosition & { heading: number }) => void): () => void;
   onRespawnFailed(callback: (message: string) => void): () => void;
   onStatus(callback: (message: string) => void): () => void;

@@ -126,14 +126,36 @@
             }
         },
         {
-            "name" : "bear",
-            "type" : "bear",
-            "image" : "textures/bear.png",
+            "name" : "snake",
+            "type" : "snake",
+            "image" : "textures/snake.png",
             "mob" : true,
             "combat" : {
-                "abilities": { "strength": 16, "dexterity": 10, "constitution": 14, "intelligence": 3, "wisdom": 12, "charisma": 6 },
-                "maxHealth": 16, "attack": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2, "cooldownMs": 1500 },
-                "speed": 2, "detectionRange": 12, "respawnMs": 120000, "xp": 30, "gold": 3
+                "abilities": { "strength": 6, "dexterity": 10, "constitution": 8, "intelligence": 2, "wisdom": 8, "charisma": 2 },
+                "maxHealth": 4, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
+                "speed": 1, "detectionRange": 4, "respawnMs": 120000, "xp": 5, "gold": 1
+            }
+        },
+        {
+            "name" : "goblin",
+            "type" : "small-human",
+            "image" : "textures/goblin.png",
+            "mob" : true,
+            "combat" : {
+                "abilities": { "strength": 8, "dexterity": 10, "constitution": 8, "intelligence": 8, "wisdom": 8, "charisma": 6 },
+                "maxHealth": 6, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 1800 },
+                "speed": 1.4, "detectionRange": 6, "respawnMs": 120000, "xp": 10, "gold": 1
+            }
+        },
+        {
+            "name" : "scorpion",
+            "type" : "scorpion",
+            "image" : "textures/scorpion.png",
+            "mob" : true,
+            "combat" : {
+                "abilities": { "strength": 6, "dexterity": 10, "constitution": 8, "intelligence": 2, "wisdom": 8, "charisma": 2 },
+                "maxHealth": 4, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
+                "speed": 1, "detectionRange": 4, "respawnMs": 120000, "xp": 5, "gold": 1
             }
         }
     ],
@@ -196,7 +218,8 @@
             "name" : "Torch",
             "type" : "torch",
             "equip" : "hands",
-            "image" : "textures/torch.png"
+            "image" : "textures/torch.png",
+            "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 500 }            
         }
     ],
     "buildings" : [
@@ -252,6 +275,7 @@
         }
     ],
     "quests" : [
-        "quests/q1.json"
+        "quests/q1.json",
+        "quests/q2.json"
     ]
 }

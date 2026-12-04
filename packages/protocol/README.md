@@ -12,7 +12,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
-| Version | 1 | 14 |
+| Version | 1 | 17 |
 | Opcode | 1 | Message type below |
 | Request ID | 4 | Unsigned, nonzero; response echoes the request |
 | Body | Variable | Opcode-specific payload |
@@ -40,12 +40,12 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 37 SelectQuest | Client to server | u8 quest ID |
 | 38 GiveNpcItem | Client to server | u32 NPC ID, u32 carried object ID |
 | 32 EndTalk | Either direction | u32 NPC ID; the server also sends this when a conversation is forcibly closed |
-| 39 Bears | Server to client | Bear snapshot in the same format as Actors, sent after each GetActors response |
+| 39 Bears | Server to client | Forest mob snapshot (goblins by default) in the same format as Actors, sent after each GetActors response; legacy opcode name retained |
 | 40 Respawn | Client to server | Empty; requests respawn while dead |
 | 41 Respawned | Server to client | PlayerState (f64 x/y/z, f32 heading, u8 walking); sent to every session of the account |
 | 42 RespawnReady | Client to server | Empty; acknowledges the new position before actions resume |
 | 43 RespawnFailed | Server to client | UTF-8 error, at most 256 bytes |
-| 44 Attack | Client to server | u8 target kind (1 player, 2 NPC, 3 bear), u32 actor ID |
+| 44 Attack | Client to server | u8 target kind (1 player, 2 NPC, 3 forest mob, 4 snake, 5 scorpion), u32 actor ID |
 | 45 CombatResult | Server to client | u8 target kind, u32 actor ID, u8 flags (hit 1, critical 2), u16 damage, u16 remaining HP, u16 max HP |
 | 46 GoldDrops | Server to client | u16 count; per drop u32 ID, i32 x/y/z and u32 gold amount |
 | 47 Progression | Server to client | u32 XP and u16 level |
@@ -53,6 +53,16 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 49 CombatHealth | Server to client | u16 count (at most 256); per actor u8 kind, u32 ID, u16 HP, u16 max HP; nearby health snapshot after GetActors |
 | 50 Equip | Client to server | u8 slot index (0 head, 1 hands, 2 torso, 3 trunk, 4 feet), u32 owned item ID; 0 unequips the slot |
 | 51 Equipment | Server to client | Five u32 item IDs in head/hands/torso/trunk/feet order; 0 means empty. Sent at login and on changes to every session of the account |
+| 52 MobDefeated | Server to client | u8 target kind (2 NPC, 3 forest mob, 4 snake, 5 scorpion), u32 actor ID, u32 gold dropped, u8 name length, ASCII entity name (1-64 letters, digits, spaces, underscores, or hyphens) |
+| 53 Snakes | Server to client | Grassland snake snapshot in the same format as Actors, sent after each GetActors response |
+| 54 Scorpions | Server to client | Desert scorpion snapshot in the same format as Actors, sent after each GetActors response |
+
+Actor IDs are scoped by target kind; snakes, scorpions, and forest mobs may share a numeric ID.
+
+MobDefeated is sent after the kill and loot are committed, to every online session
+of each damage contributor. It triggers a celebration reporting gold physically
+dropped, not gold credited to the player. Gold still requires nearby pickup.
+Neutral NPC and player deaths do not send this notification.
 
 Catalog equipment-slot codes are 0 for omitted (defaults to hands), or 1-5 for
 head/hands/torso/trunk/feet. Unknown slot codes and duplicate nonzero equipment
@@ -65,7 +75,7 @@ Login names contain 1-64 UTF-8 bytes and passwords 1-256 bytes; malformed UTF-8 
 rejected. Failed logins receive Error followed by connection close. Unsupported
 versions, malformed messages, and request flooding close the connection.
 Region-unavailable errors carry the failed request ID. The client requests and
-validates block and entity textures before requesting regions; protocol version 14
+validates block and entity textures before requesting regions; protocol version 17
 is required by both client and server. Block catalogs contain 1-64 unique IDs.
 Entity catalogs contain 1-64 uniquely named entities; names and types contain
 1-64 ASCII letters, digits, underscores, or hyphens. Each PNG is at most 65536
@@ -73,7 +83,7 @@ bytes and each complete frame must fit the frame size limit.
 
 Actor snapshots contain at most 128 vampires within two regions of the viewing
 center. Clients poll twice per second and interpolate between snapshots. Actor
-requests require login; client and server must both be rebuilt for version 14.
+requests require login; client and server must both be rebuilt for version 17.
 
 Region coordinates are integers in [-65535, 65535], with world origin
 `(x * 16, y * 16, z * 16)`. Negative block positions map to regions with floor

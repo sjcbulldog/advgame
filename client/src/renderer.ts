@@ -7,6 +7,10 @@ import { GroundedPlayer } from './grounded-player.js';
 import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { BearViews, type BearMaterials } from './bears.js';
+import { SnakeViews, type SnakeMaterials } from './snakes.js';
+import { createSnakeMaterials, disposeSnakeMaterials } from './textures.js';
+import { ScorpionViews, type ScorpionMaterials } from './scorpions.js';
+import { createScorpionMaterials, disposeScorpionMaterials } from './textures.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, createBearMaterials, disposeBearMaterials, type TextureAtlas } from './textures.js';
 import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
@@ -38,6 +42,9 @@ const combatResult = document.getElementById('combat-result');
 const combatMessage = document.getElementById('combat-message');
 const targetHealth = document.querySelector<HTMLProgressElement>('#target-health');
 const damageFlash = document.getElementById('damage-flash');
+const hitConfirmation = document.getElementById('hit-confirmation');
+const hitDamage = document.getElementById('hit-damage');
+let hitConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
 let combatResultTimer: ReturnType<typeof setTimeout> | undefined;
 let combatFeedbackUntil = 0;
 let lastTargetUpdate = 0;
@@ -103,8 +110,14 @@ let atlas: TextureAtlas | undefined;
 let playerMaterials: PlayerMaterials | undefined;
 let vampireMaterials: PlayerMaterials | undefined;
 let bearMaterials: BearMaterials | undefined;
+let goblinMaterials: PlayerMaterials | undefined;
 let vampires: VampireViews | undefined;
-let bears: BearViews | undefined;
+let bears: BearViews | VampireViews | undefined;
+let snakes: SnakeViews | undefined;
+let snakeMaterials: SnakeMaterials | undefined;
+let scorpions: ScorpionViews | undefined;
+let scorpionMaterials: ScorpionMaterials | undefined;
+let forestName = 'goblins';
 let otherPlayers: VampireViews | undefined;
 // Server-controlled characters (shopkeepers and the like), one set of views per entity skin.
 const npcGroups = new Map<number, { materials: PlayerMaterials; views: VampireViews }>();
@@ -127,7 +140,8 @@ async function loadNpcGroup(entity: number): Promise<void> {
   try {
     const materials = await createPlayerMaterials(texture);
     if (!connected || generation !== connectionGeneration) { disposePlayerMaterials(materials); return; }
-    npcGroups.set(entity, { materials, views: new VampireViews(scene, materials, { name: texture.name, vampire: false, smoothing: 0.25 }) });
+    npcGroups.set(entity, { materials, views: new VampireViews(scene, materials,
+      { name: texture.name, vampire: false, smoothing: 0.25, smallHuman: texture.type === 'small-human' }) });
     applyNpcs();
   } catch { /* The NPC stays invisible if its skin cannot be loaded. */ } finally { npcLoading.delete(entity); }
 }
@@ -159,12 +173,33 @@ let questData: QuestData[] = [];
 let questSnapshotReceived = false;
 let celebrationTimer: ReturnType<typeof setTimeout> | undefined;
 const celebrations: { completed: boolean; steps: string[] }[] = [];
+const mobCelebration = document.getElementById('mob-celebration')!;
+const mobCelebrationTitle = document.getElementById('mob-celebration-title')!;
+const mobCelebrationGold = document.getElementById('mob-celebration-gold')!;
+const mobCelebrations: { name: string; gold: number }[] = [];
+let mobCelebrationTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showMobCelebration(): void {
+  const defeat = mobCelebrations.shift();
+  if (!defeat) { mobCelebrationTimer = undefined; mobCelebration.hidden = true; return; }
+  mobCelebrationTitle.textContent = `${defeat.name[0].toUpperCase()}${defeat.name.slice(1)} defeated!`;
+  mobCelebrationGold.textContent = `${defeat.gold} gold dropped`;
+  mobCelebration.hidden = false;
+  mobCelebration.classList.remove('celebrating');
+  void mobCelebration.offsetWidth;
+  mobCelebration.classList.add('celebrating');
+  mobCelebrationTimer = setTimeout(showMobCelebration, 4000);
+}
 
 function clearCelebrations(): void {
   clearTimeout(celebrationTimer);
   celebrationTimer = undefined;
   celebrations.length = 0;
   questCelebration!.hidden = true;
+  clearTimeout(mobCelebrationTimer);
+  mobCelebrationTimer = undefined;
+  mobCelebrations.length = 0;
+  mobCelebration.hidden = true;
 }
 
 function showCelebration(): void {
@@ -467,6 +502,9 @@ form.addEventListener('submit', async event => {
     let loadedPlayer: PlayerMaterials;
     let loadedVampire: PlayerMaterials | undefined;
     let loadedBear: BearMaterials | undefined;
+    let loadedGoblin: PlayerMaterials | undefined;
+    let loadedSnake: SnakeMaterials | undefined;
+    let loadedScorpion: ScorpionMaterials | undefined;
     try {
       const entity = result.entities.find(item => item.name === 'player' && item.type === 'human');
       if (!entity) throw new Error('Missing human player texture');
@@ -474,11 +512,21 @@ form.addEventListener('submit', async event => {
       try {
         const vampire = result.entities.find(item => item.name === 'vampire' && item.type === 'human');
         if (vampire) loadedVampire = await createPlayerMaterials(vampire);
+        const goblin = result.entities.find(item => item.name === 'goblin' && item.type === 'small-human');
         const bear = result.entities.find(item => item.name === 'bear' && item.type === 'bear');
-        if (bear) loadedBear = await createBearMaterials(bear);
+        if (goblin) loadedGoblin = await createPlayerMaterials(goblin);
+        else if (bear) loadedBear = await createBearMaterials(bear);
+        const snake = result.entities.find(item => item.name === 'snake' && item.type === 'snake');
+        if (snake) loadedSnake = await createSnakeMaterials(snake);
+        const scorpion = result.entities.find(item => item.name === 'scorpion' && item.type === 'scorpion');
+        if (scorpion) loadedScorpion = await createScorpionMaterials(scorpion);
       } catch (error) {
         disposePlayerMaterials(loadedPlayer);
         if (loadedVampire) disposePlayerMaterials(loadedVampire);
+        if (loadedBear) disposeBearMaterials(loadedBear);
+        if (loadedGoblin) disposePlayerMaterials(loadedGoblin);
+        if (loadedSnake) disposeSnakeMaterials(loadedSnake);
+        if (loadedScorpion) disposeScorpionMaterials(loadedScorpion);
         throw error;
       }
     } catch (error) {
@@ -490,6 +538,9 @@ form.addEventListener('submit', async event => {
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
       if (loadedBear) disposeBearMaterials(loadedBear);
+      if (loadedGoblin) disposePlayerMaterials(loadedGoblin);
+      if (loadedSnake) disposeSnakeMaterials(loadedSnake);
+      if (loadedScorpion) disposeScorpionMaterials(loadedScorpion);
       return;
     }
     const loadedIcons = new Map<number, ObjectIcon>();
@@ -502,6 +553,9 @@ form.addEventListener('submit', async event => {
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
       if (loadedBear) disposeBearMaterials(loadedBear);
+      if (loadedGoblin) disposePlayerMaterials(loadedGoblin);
+      if (loadedSnake) disposeSnakeMaterials(loadedSnake);
+      if (loadedScorpion) disposeScorpionMaterials(loadedScorpion);
       throw error;
     }
     if (generation !== connectionGeneration) {
@@ -510,6 +564,9 @@ form.addEventListener('submit', async event => {
       disposePlayerMaterials(loadedPlayer);
       if (loadedVampire) disposePlayerMaterials(loadedVampire);
       if (loadedBear) disposeBearMaterials(loadedBear);
+      if (loadedGoblin) disposePlayerMaterials(loadedGoblin);
+      if (loadedSnake) disposeSnakeMaterials(loadedSnake);
+      if (loadedScorpion) disposeScorpionMaterials(loadedScorpion);
       return;
     }
     atlas = loadedAtlas;
@@ -531,9 +588,16 @@ form.addEventListener('submit', async event => {
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
     bearMaterials = loadedBear;
+    goblinMaterials = loadedGoblin;
+    snakeMaterials = loadedSnake;
+    scorpionMaterials = loadedScorpion;
     entityTextures = result.entities;
     if (loadedVampire) vampires = new VampireViews(scene, loadedVampire);
     if (loadedBear) bears = new BearViews(scene, loadedBear);
+    if (loadedGoblin) bears = new VampireViews(scene, loadedGoblin, { name: 'goblin', vampire: false, smallHuman: true });
+    forestName = loadedGoblin ? 'goblins' : 'bears';
+    if (loadedSnake) snakes = new SnakeViews(scene, loadedSnake);
+    if (loadedScorpion) scorpions = new ScorpionViews(scene, loadedScorpion);
     otherPlayers = new VampireViews(scene, loadedPlayer, { name: 'player', vampire: false, smoothing: 0.25 });
     playerView.applyMaterials(loadedPlayer);
     connected = true;
@@ -587,6 +651,7 @@ respawnButton.addEventListener('click', () => {
 });
 function applyRespawn(next: WorldPosition & { heading: number }): void {
   if (!connected) { pendingRespawn = next; return; }
+  clearHitConfirmation();
   pendingRespawn = undefined;
   keys.clear();
   Object.assign(position, { x: next.x, y: next.y, z: next.z });
@@ -639,6 +704,7 @@ window.adv.onStats(stats => {
     questStep.hidden = true;
     questDirection.hidden = true;
     clearCelebrations();
+    clearHitConfirmation();
     closeNpcDialog();
     closeSignForm();
     document.exitPointerLock();
@@ -666,6 +732,7 @@ window.adv.onStatus(message => {
     questStep.hidden = true;
     questDirection.hidden = true;
     clearCelebrations();
+    clearHitConfirmation();
     questData = [];
     questSnapshotReceived = false;
     currentStats = undefined;
@@ -697,7 +764,14 @@ window.adv.onStatus(message => {
     vampires = undefined;
     bears?.dispose();
     bears = undefined;
+    snakes?.dispose();
+    snakes = undefined;
+    if (snakeMaterials) { disposeSnakeMaterials(snakeMaterials); snakeMaterials = undefined; }
+    scorpions?.dispose();
+    scorpions = undefined;
+    if (scorpionMaterials) { disposeScorpionMaterials(scorpionMaterials); scorpionMaterials = undefined; }
     if (bearMaterials) { disposeBearMaterials(bearMaterials); bearMaterials = undefined; }
+    if (goblinMaterials) { disposePlayerMaterials(goblinMaterials); goblinMaterials = undefined; }
     otherPlayers?.dispose();
     otherPlayers = undefined;
     clearNpcs();
@@ -722,6 +796,12 @@ window.adv.onActors(actors => {
 });
 window.adv.onBears(actors => {
   if (connected) bears?.snapshot(actors);
+});
+window.adv.onSnakes(actors => {
+  if (connected) snakes?.snapshot(actors);
+});
+window.adv.onScorpions(actors => {
+  if (connected) scorpions?.snapshot(actors);
 });
 window.adv.onQuests(quests => {
   if (questSnapshotReceived) {
@@ -811,9 +891,29 @@ window.adv.onPlayers(players => {
 });
 const animateCombatant = (target: CombatTargetData, action: 'hit' | 'attack') => {
   if (target.kind === 3) bears?.[action](target.id);
+  else if (target.kind === 4) snakes?.[action](target.id);
+  else if (target.kind === 5) scorpions?.[action](target.id);
   else if (target.kind === 1) otherPlayers?.[action](target.id);
   else if (target.kind === 2) for (const group of npcGroups.values()) group.views[action](target.id);
 };
+function clearHitConfirmation(): void {
+  clearTimeout(hitConfirmationTimer);
+  hitConfirmationTimer = undefined;
+  if (hitConfirmation) {
+    hitConfirmation.hidden = true;
+    hitConfirmation.classList.remove('active', 'critical');
+  }
+}
+function showHitConfirmation(result: CombatResultData): void {
+  clearHitConfirmation();
+  if (!result.hit || !hitConfirmation || !hitDamage || deathScreen?.hidden === false) return;
+  hitDamage.textContent = `${result.critical ? 'Critical!' : 'Hit!'} ${result.damage} damage`;
+  hitConfirmation.classList.toggle('critical', result.critical);
+  hitConfirmation.hidden = false;
+  void hitConfirmation.offsetWidth;
+  hitConfirmation.classList.add('active');
+  hitConfirmationTimer = setTimeout(clearHitConfirmation, 700);
+}
 const showCombatResult = (result: CombatResultData, victim = false) => {
   if (!connected || !combatResult || !combatMessage || !targetHealth) return;
   combatMessage.textContent = `${victim ? (result.hit ? `Damage taken: ${result.damage}` : 'Attack missed you') :
@@ -829,6 +929,7 @@ window.adv.onCombatResult(result => {
   if (!connected) return;
   combatHealth.set(`${result.kind}:${result.id}`, result);
   showCombatResult(result);
+  showHitConfirmation(result);
   audio.combat(result.hit);
   if (result.hit) animateCombatant(result, 'hit');
 });
@@ -840,12 +941,18 @@ window.adv.onCombatEvent(event => {
   if (event.role === 1) {
     heldView?.swing();
     showCombatResult(event.result);
+    showHitConfirmation(event.result);
   } else if (event.role === 2) showCombatResult(event.result, true);
   if (event.role !== 2 || !event.result.hit) audio.combat(event.result.hit);
 });
 window.adv.onCombatHealth(entries => {
   combatHealth.clear();
   for (const entry of entries) combatHealth.set(`${entry.kind}:${entry.id}`, entry);
+});
+window.adv.onMobDefeated(defeat => {
+  if (!connected) return;
+  if (mobCelebrations.length < 32) mobCelebrations.push(defeat);
+  if (!mobCelebrationTimer) showMobCelebration();
 });
 
 function updateTargetHealth(): void {
@@ -856,9 +963,11 @@ function updateTargetHealth(): void {
     return type === 5 ? EMPTY : type;
   };
   const targets = [
-    { kind: 2, hit: pickNpc(position, heading, pitch, REACH, latestNpcs) },
+    { kind: 2, hit: pickNpc(position, heading, pitch, REACH, [...npcGroups.values()].flatMap(group => group.views.positions())) },
     { kind: 1, hit: pickNpc(position, heading, pitch, REACH, latestPlayers) },
-    { kind: 3, hit: pickBear(position, heading, pitch, REACH, bears?.positions() ?? []) }
+    { kind: 3, hit: pickBear(position, heading, pitch, REACH, bears?.positions() ?? []) },
+    { kind: 4, hit: pickNpc(position, heading, pitch, REACH, snakes?.positions() ?? []) },
+    { kind: 5, hit: pickNpc(position, heading, pitch, REACH, scorpions?.positions() ?? []) }
   ].filter(entry => entry.hit).sort((a, b) => a.hit!.distance - b.hit!.distance);
   const nearest = targets[0];
   const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
@@ -914,9 +1023,23 @@ document.addEventListener('mousemove', event => {
 tabObjects.addEventListener('click', () => { inventoryTab = 'objects'; renderInventory(); });
 tabBlocks.addEventListener('click', () => { inventoryTab = 'blocks'; renderInventory(); });
 tabEquipped.addEventListener('click', () => { inventoryTab = 'equipped'; renderInventory(); });
+function pickGroundMob(): ({ id: number; distance: number; kind: 3 | 4 | 5 }) | undefined {
+  let nearest: { id: number; distance: number; kind: 3 | 4 | 5 } | undefined;
+  const populations = [
+    { kind: 3 as const, hit: pickBear(position, heading, pitch, REACH, bears?.positions() ?? []) },
+    { kind: 4 as const, hit: pickNpc(position, heading, pitch, REACH, snakes?.positions() ?? []) },
+    { kind: 5 as const, hit: pickNpc(position, heading, pitch, REACH, scorpions?.positions() ?? []) }
+  ];
+  for (const { kind, hit } of populations) {
+    if (hit && (!nearest || hit.distance < nearest.distance)) nearest = { ...hit, kind };
+  }
+  return nearest;
+}
+
 renderer.domElement.addEventListener('mousedown', event => {
   if (event.button !== 0 && event.button !== 2) return;
   if (!connected || !player.spawned || document.pointerLockElement !== renderer.domElement) return;
+  audio.start();
   const aim = (x: number, y: number, z: number) => {
     const type = terrain.getBlock(x, y, z);
     return type === 5 ? EMPTY : type;
@@ -924,9 +1047,9 @@ renderer.domElement.addEventListener('mousedown', event => {
   const held = inventory.find(item => item.id === heldId);
   const isPlaceableHeld = held !== undefined && placeableDefs.has(held.def);
   const npcFace = targetFace(position, heading, pitch, REACH, aim, EMPTY);
-  const npc = pickNpc(position, heading, pitch, REACH, latestNpcs);
+  const npc = pickNpc(position, heading, pitch, REACH, [...npcGroups.values()].flatMap(group => group.views.positions()));
   const other = pickNpc(position, heading, pitch, REACH, latestPlayers);
-  const bear = pickBear(position, heading, pitch, REACH, bears?.positions() ?? []);
+  const bear = pickGroundMob();
   const sign = pickSign(position, heading, pitch, REACH, signViews?.signs ?? []);
   if (event.button === 2) {
     if (npc && (!other || npc.distance <= other.distance) && (!bear || npc.distance <= bear.distance) &&
@@ -959,9 +1082,10 @@ renderer.domElement.addEventListener('mousedown', event => {
   }
   if (bear && (!npc || bear.distance < npc.distance) && (!other || bear.distance < other.distance) &&
       (!sign || bear.distance <= sign.distance) && (!npcFace || bear.distance <= npcFace.distance)) {
-    void window.adv.attack({ kind: 3, id: bear.id }).catch(() => undefined);
+    void window.adv.attack({ kind: bear.kind, id: bear.id }).catch(() => undefined);
     return;
   }
+  if (event.shiftKey) return;
   // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
   const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
   if (heldId === undefined) return;
@@ -1187,6 +1311,8 @@ renderer.setAnimationLoop((time) => {
     if (time - lastTargetUpdate >= 150) { lastTargetUpdate = time; updateTargetHealth(); }
     vampires?.update(dt);
     bears?.update(dt);
+    snakes?.update(dt);
+    scorpions?.update(dt);
     otherPlayers?.update(dt);
     for (const group of npcGroups.values()) group.views.update(dt);
     doorViews?.update(dt);
@@ -1254,7 +1380,7 @@ renderer.setAnimationLoop((time) => {
   }
   const movement = !player.spawned ? 'Loading ground' : player.stepping ? 'Stepping' :
     player.grounded ? 'Grounded' : player.rising ? 'Jumping' : 'Falling';
-  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires | ${bears?.size ?? 0} bears`;
+  coordinates.textContent = `X ${position.x.toFixed(1)}  Y ${position.y.toFixed(1)}  Z ${position.z.toFixed(1)} | ${regions.size} regions | ${movement} | ${vampires?.size ?? 0} vampires | ${bears?.size ?? 0} ${forestName} | ${snakes?.size ?? 0} snakes | ${scorpions?.size ?? 0} scorpions`;
   renderer.render(scene, camera);
   if (connected && player.spawned && heldView?.visible) {
     heldView.update(camera, dt);
