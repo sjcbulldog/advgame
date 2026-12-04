@@ -10,6 +10,7 @@ export class HeldItemView {
   private readonly hand: THREE.Mesh;
   private item?: THREE.Mesh;
   private def?: number;
+  private torch = false;
   private swingTime = SWING_SECONDS;
 
   constructor(private readonly scene: THREE.Scene, private readonly objects: ObjectViews, armMaterial: THREE.Material) {
@@ -28,10 +29,11 @@ export class HeldItemView {
     this.scene.add(this.root);
   }
 
-  setItem(def?: number): void {
-    if (def === this.def && this.item) return;
+  setItem(def?: number, torch = false): void {
+    if (def === this.def && torch === this.torch && this.item) return;
     if (this.item) this.grip.remove(this.item);
     this.def = def;
+    this.torch = torch;
     this.item = def === undefined ? undefined : this.objects.createMesh(def);
     this.root.visible = this.item !== undefined;
     this.swingTime = SWING_SECONDS;
@@ -42,7 +44,7 @@ export class HeldItemView {
       this.item.position.set(0, 0.1, -0.1);
     } else {
       this.item.position.set(0, 0.24, -0.17);
-      this.item.rotation.set(-0.65, 0, Math.PI / 4);
+      this.item.rotation.set(torch ? -0.1 : -0.65, 0, torch ? -0.12 : Math.PI / 4);
     }
     this.grip.add(this.item);
   }

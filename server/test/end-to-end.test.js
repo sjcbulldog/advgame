@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../dist/database.js';
 import { WorldStore } from '../dist/world.js';
+import { EMPTY } from '@adv/protocol';
 
 async function eventually(fn, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -31,6 +32,60 @@ async function unusedPort() {
   return port;
 }
 
+test('addinv console command validates syntax and grants persistent blocks and objects by login', {
+  skip: !process.env.ADV_DB_PASSWORD,
+  timeout: 30000
+}, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-addinv-console-'));
+  const serverDirectory = path.join(directory, 'server');
+  await mkdir(serverDirectory);
+  const database = await openDatabase();
+  const login = `inv-${randomUUID()}`;
+  let child;
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, 'exit');
+      child.kill();
+      await exit;
+    }
+    await database.pool.execute('DELETE FROM users WHERE login = ?', [login]);
+    await database.pool.end();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await database.addUser(login, randomUUID(), 'Inventory test');
+  const user = await database.findUser(login);
+  child = spawn(process.execPath, [fileURLToPath(new URL('../dist/main.js', import.meta.url)), '--seed', '24'], {
+    cwd: serverDirectory, env: { ...process.env, ADV_PORT: String(await unusedPort()) }, stdio: ['pipe', 'pipe', 'pipe']
+  });
+  let output = '';
+  child.stdout.on('data', data => output += data);
+  child.stderr.on('data', data => output += data);
+  const wait = text => eventually(() => {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`advserve exited: ${output}`);
+    return output.includes(text);
+  });
+  await wait('advserve listening');
+  child.stdin.write(`addinv object ${login}\n`);
+  await wait('Usage: addinv');
+  child.stdin.write(`addinv object ${login} 999\n`);
+  await wait('Unknown block or object ID');
+  child.stdin.write(`addinv block missing-${randomUUID()} 0\n`);
+  await wait('Unknown player');
+  child.stdin.write(`addinv block ${login} 0\n`);
+  await wait(`Added block 0 to "${login}"`);
+  child.stdin.write(`addinv object ${login} 8\n`);
+  await wait(`Added object 8 to "${login}"`);
+  const saved = JSON.parse(await readFile(path.join(directory, 'world', 'objects.json'), 'utf8'));
+  const items = saved.objects.filter(item => item.userId === user.id);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].block, 0);
+  assert.equal(items[1].name, 'Torch');
+  const exit = once(child, 'exit');
+  child.stdin.write('quit\n');
+  await exit;
+  assert.equal(child.exitCode, 0, output);
+});
+
 test('Electron logs in through main, streams on movement, blocks renderer networking, and server restores its save', {
   skip: !process.env.ADV_ELECTRON_TEST || !process.env.ADV_DB_PASSWORD,
   timeout: 90000
@@ -43,6 +98,8 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   const clientRoot = fileURLToPath(new URL('../../client/', import.meta.url));
   const requireClient = createRequire(new URL('../../client/package.json', import.meta.url));
   const port = await unusedPort();
+  // Keep the movement test's spawn path walkable and outside nearby bear detection.
+  const seed = 24;
   const database = await openDatabase();
   const login = `e2e-${randomUUID()}`;
   const password = randomUUID();
@@ -62,7 +119,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     await rm(directory, { recursive: true, force: true });
   });
   async function boot() {
-    const child = spawn(process.execPath, [path.join(serverRoot, 'dist', 'main.js'), '--seed', '42'], {
+    const child = spawn(process.execPath, [path.join(serverRoot, 'dist', 'main.js'), '--seed', String(seed)], {
       cwd: serverDirectory,
       env: { ...process.env, ADV_PORT: String(port) },
       stdio: ['pipe', 'pipe', 'pipe']
@@ -85,6 +142,11 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     }
     assert.equal(child.exitCode, 0);
   }
+  const fixture = new WorldStore(seed);
+  for (let x = -4; x <= 32; x++) for (let z = -8; z <= 8; z++) for (let y = 6; y <= 16; y++) {
+    fixture.setBlock({ x, y, z }, y === 6 ? 0 : EMPTY);
+  }
+  await fixture.save(worldFile);
   const service = await boot();
   service.child.stdin.write(`adduser ${login}\n`);
   await eventually(() => service.output().includes('Display Name: '));
@@ -234,14 +296,20 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     }, 10); true`);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Jumping")'));
-  await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Grounded")'));
+  try { await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Grounded")')); }
+  catch (error) {
+    throw new Error(`${error.message}: ${await evaluate('document.querySelector("#coordinates").textContent')}; death=${await evaluate('!document.querySelector("#death").hidden')}; exceptions=${exceptions.join(',')}`);
+  }
   await new Promise(resolve => setTimeout(resolve, 200));
   const heights = await evaluate('clearInterval(window.__watchJump); window.__jumpHeights');
   assert.ok(Math.max(...heights) >= initialY + 1.4 && Math.max(...heights) <= initialY + 1.6);
   assert.equal(heights.at(-1), initialY);
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68 });
-  await eventually(() => evaluate('Number(document.querySelector("#coordinates").textContent.match(/X ([-\\d.]+)/)[1]) >= 18'));
+  try { await eventually(() => evaluate('Number(document.querySelector("#coordinates").textContent.match(/X ([-\\d.]+)/)[1]) >= 18')); }
+  catch (error) {
+    throw new Error(`${error.message}: ${await evaluate('document.querySelector("#coordinates").textContent')}; death=${await evaluate('!document.querySelector("#death").hidden')}; exceptions=${exceptions.join(',')}`);
+  }
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68 });
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("125 regions")'));
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Grounded")'));
@@ -253,8 +321,14 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   ws.close();
   await quit(service.child);
   const saved = await WorldStore.load(worldFile, 0);
-  assert.equal(saved.seed, 42);
+  assert.equal(saved.seed, seed);
   assert.ok(saved.size >= 150);
+  assert.equal(saved.hasQuestInit(JSON.stringify(['quests/q1.json', 1])), true);
+  const savedObjects = JSON.parse(await readFile(path.join(directory, 'world', 'objects.json'), 'utf8'));
+  const caveItems = savedObjects.objects.filter(item => item.questRef === JSON.stringify(['quests/q1.json', 1]));
+  assert.equal(caveItems.length, 1);
+  assert.equal(saved.getBlock(caveItems[0]), EMPTY);
+  assert.notEqual(saved.getBlock({ ...caveItems[0], y: caveItems[0].y - 1 }), EMPTY);
   const restarted = await boot();
   assert.ok(restarted.output().includes(`${saved.size} regions restored`));
   await quit(restarted.child);

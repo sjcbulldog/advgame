@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { REGION_SIZE, REGION_VOLUME, EMPTY, type Position, type Region } from '@adv/world';
 
 export { REGION_SIZE, REGION_VOLUME, EMPTY, type Position, type Region };
+export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal } from '@adv/world';
 export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;

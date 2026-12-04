@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { QuestProgress } from '../dist/quest-progress.js';
@@ -12,7 +12,7 @@ test('quest selection, ordered steps, specific item ownership and per-player per
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-progress-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const definitions = [
-    { key: 'a', name: 'A', steps: [{ type: 'find-town', target: 'town', text: 'Find town' },
+    { key: 'a', name: 'A', steps: [{ type: 'find', target: 'town', text: 'Find town' },
       { type: 'get-object', target: 'quest-item', text: 'Get sword' }] },
     { key: 'b', name: 'B', steps: [{ type: 'get-object', target: 'other-item', text: 'Get other' }] }
   ];
@@ -56,13 +56,67 @@ test('quest selection, ordered steps, specific item ownership and per-player per
   assert.equal((await WorldStore.load(path.join(dir, 'world.gz'), 0)).getTown('town').x, 10);
 });
 
+test('all predecessors must be complete before a quest is visible or selectable', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-unlock-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const definitions = [
+    { key: 'dependent', id: 'dependent', name: 'Dependent', predecessors: ['first', 'second'],
+      steps: [{ type: 'get-object', target: 'third-item', text: 'Third' }] },
+    { key: 'a', id: 'first', name: 'First', steps: [{ type: 'get-object', target: 'first-item', text: 'First' }] },
+    { key: 'b', id: 'second', name: 'Second', steps: [{ type: 'get-object', target: 'second-item', text: 'Second' }] }
+  ];
+  const world = new WorldStore(7);
+  const objects = await ObjectStore.open(dir, ['sword']);
+  const progress = await QuestProgress.open(dir, definitions);
+  assert.deepEqual(progress.snapshot('alice').map(q => q.id), [1, 2]);
+  progress.select('alice', 0);
+  assert.equal(progress.snapshot('alice').some(q => q.active), false);
+  objects.createItem(0, { userId: 'alice' }, 'First', 'first-item');
+  progress.select('alice', 1);
+  progress.update('alice', undefined, undefined, world, objects);
+  assert.deepEqual(progress.snapshot('alice').map(q => q.id), [1, 2]);
+  objects.createItem(0, { userId: 'alice' }, 'Second', 'second-item');
+  progress.select('alice', 2);
+  progress.update('alice', undefined, undefined, world, objects);
+  assert.deepEqual(progress.snapshot('alice').map(q => q.id), [0, 1, 2]);
+  assert.deepEqual(progress.snapshot('bob').map(q => q.id), [1, 2]);
+  progress.select('alice', 0);
+  assert.equal(progress.snapshot('alice')[0].active, true);
+  await progress.save();
+  const restored = await QuestProgress.open(dir, definitions);
+  assert.equal(restored.snapshot('alice')[0].active, true);
+  assert.deepEqual(restored.snapshot('bob').map(q => q.id), [1, 2]);
+});
+
+test('a saved active quest cannot advance while newly added predecessors are incomplete', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-locked-save-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const definitions = [
+    { key: 'later', id: 'later', name: 'Later', predecessors: ['first'],
+      steps: [{ type: 'get-object', target: 'item', text: 'Get item' }] },
+    { key: 'first', id: 'first', name: 'First',
+      steps: [{ type: 'get-object', target: 'other', text: 'Get other' }] }
+  ];
+  await writeFile(path.join(dir, 'quests.json'), JSON.stringify({
+    version: 1, players: [{ user: 'alice', current: 'later', steps: [] }]
+  }));
+  const objects = await ObjectStore.open(dir, ['sword']);
+  objects.createItem(0, { userId: 'alice' }, 'Item', 'item');
+  const progress = await QuestProgress.open(dir, definitions);
+  progress.update('alice', undefined, undefined, new WorldStore(7), objects);
+  assert.deepEqual(progress.snapshot('alice').map(q => [q.id, q.progress, q.active]), [[1, 0, false]]);
+  await progress.save();
+  const saved = await QuestProgress.open(dir, [{ ...definitions[0], predecessors: [] }, definitions[1]]);
+  assert.equal(saved.snapshot('alice')[0].progress, 0);
+});
+
 test('crossing multiple towns only completes them in step order', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-order-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const world = new WorldStore(1);
   for (const [key, x] of [['first', 10], ['second', 0]]) world.addTown({ key, x, z: 0, level: 0, width: 2, length: 2, height: 4 });
   const progress = await QuestProgress.open(dir, [{ key: 'a', name: 'A', steps: [
-    { type: 'find-town', target: 'first', text: 'First' }, { type: 'find-town', target: 'second', text: 'Second' }
+    { type: 'find', target: 'first', text: 'First' }, { type: 'find', target: 'second', text: 'Second' }
   ] }]);
   const pos = x => ({ x, y: 1, z: 1, heading: 0, walking: true });
   progress.select('1', 0);
@@ -70,6 +124,28 @@ test('crossing multiple towns only completes them in step order', async t => {
   assert.equal(progress.snapshot('1')[0].step, 'Second');
   progress.update('1', pos(-5), pos(20), world);
   assert.equal(progress.snapshot('1')[0].completed, true);
+  await progress.save();
+});
+
+test('cave discovery requires crossing its entrance and respects step order', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-cave-progress-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const world = new WorldStore(1);
+  world.addCave({ key: 'cave', x: 10, z: 0, ground: 10 });
+  world.addTown({ key: 'town', x: 0, z: 0, level: 10, width: 2, length: 2, height: 4 });
+  const progress = await QuestProgress.open(dir, [{ key: 'a', name: 'A', steps: [
+    { type: 'find', target: 'cave', text: 'Cave' }, { type: 'find', target: 'town', text: 'Town' }
+  ] }]);
+  const pos = (x, y, z = 0.5) => ({ x, y, z, heading: 0, walking: true });
+  progress.select('alice', 0);
+  progress.update('alice', pos(20, 20), pos(-5, 20), world);
+  progress.update('alice', pos(20, 3), pos(-5, 3), world);
+  progress.update('alice', pos(25, 10), pos(20, 10), world);
+  assert.equal(progress.snapshot('alice')[0].step, 'Cave');
+  progress.update('alice', pos(20, 11), pos(-5, 11), world);
+  assert.equal(progress.snapshot('alice')[0].step, 'Town');
+  progress.update('alice', pos(-5, 11), pos(20, 11), world);
+  assert.equal(progress.snapshot('alice')[0].completed, true);
   await progress.save();
 });
 

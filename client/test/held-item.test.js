@@ -36,6 +36,9 @@ test('held items follow the first-person camera, switch meshes, swing, and clean
   held.setItem(999);
   assert.equal(held.visible, false);
   held.setItem(0);
+  const toolAngle = scene.getObjectByName('held-item').rotation.z;
+  held.setItem(0, true);
+  assert.ok(Math.abs(scene.getObjectByName('held-item').rotation.z) < Math.abs(toolAngle));
   held.setItem(undefined);
   assert.equal(held.visible, false);
   let armDisposed = false;

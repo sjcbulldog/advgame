@@ -1,4 +1,5 @@
 import { createServer, type Socket, type Server } from 'node:net';
+import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal } from '@adv/protocol';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
@@ -56,6 +57,7 @@ export async function startServer(options: Options): Promise<{
   port: number;
   syncTime(): void;
   damage(login: string, amount: number): Promise<number | undefined>;
+  addInventory(userId: string, kind: 'block' | 'object', id: number): Promise<void>;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -151,6 +153,15 @@ export async function startServer(options: Options): Promise<{
     options.world.setBlock(p, type);
     const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: p.x, y: p.y, z: p.z, type }));
     for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
+    if (!solid(type)) {
+      for (let face = 0; face < TORCH_TYPES; face++) {
+        const normal = torchNormal(TORCH_BASE + face);
+        const at = { x: p.x + normal.x, y: p.y, z: p.z + normal.z };
+        if (options.world.getLoadedBlock(at) !== TORCH_BASE + face) continue;
+        setBlock(at, EMPTY);
+        options.objects?.addItem('torch', { ...at, y: land(at.x, at.y, at.z) });
+      }
+    }
   };
   let playersChanged = false;
   let moveOrder = 0;
@@ -345,15 +356,17 @@ export async function startServer(options: Options): Promise<{
                 send(Opcode.Welcome, message.id, encodeWelcome(user.displayName, saved ?? undefined));
                 if (options.questProgress) {
                   let lastQuests = '';
-                  let previousProgress: number[] | undefined;
+                  let previousProgress: Map<number, number> | undefined;
                   const sendQuests = () => {
                     const player = players.get(socket);
                     if (!player) return;
                     options.questProgress!.update(player.userId, player.state, undefined, options.world, options.objects);
                     const quests = options.questProgress!.snapshot(player.userId, step => {
-                      if (step.type === 'find-town') {
+                      if (step.type === 'find') {
                         const town = options.world.getTown(step.target);
-                        return town ? { x: town.x + town.width / 2, z: town.z + town.length / 2 } : undefined;
+                        if (town) return { x: town.x + town.width / 2, z: town.z + town.length / 2 };
+                        const cave = options.world.getCave(step.target);
+                        return cave ? { x: cave.x + 0.5, z: cave.z + 0.5 } : undefined;
                       }
                       if (step.type === 'give-object') {
                         const npc = options.npcs?.questBuildingLocation(step.target);
@@ -373,16 +386,16 @@ export async function startServer(options: Options): Promise<{
                     const key = body.toString('base64');
                     if (key !== lastQuests) {
                       lastQuests = key;
-                      const changes = previousProgress ? quests.filter(q => q.progress > previousProgress![q.id]) : [];
+                      const changes = previousProgress ? quests.filter(q => previousProgress!.has(q.id) && q.progress > previousProgress!.get(q.id)!) : [];
                       if (changes.length) {
                         for (const change of changes) {
                           const recentSteps = options.questProgress!.definitions[change.id].steps
-                            .slice(previousProgress![change.id], change.progress).map(step => step.text);
+                            .slice(previousProgress!.get(change.id)!, change.progress).map(step => step.text);
                           send(Opcode.Quests, 1, encodeQuests(quests.map(q => q.id === change.id ? { ...q, recentSteps } : q)));
                         }
                       } else send(Opcode.Quests, 1, body);
                     }
-                    previousProgress = quests.map(q => q.progress);
+                    previousProgress = new Map(quests.map(q => [q.id, q.progress]));
                   };
                   questSenders.set(socket, sendQuests);
                   sendQuests();
@@ -758,9 +771,29 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             const objects = options.objects;
             const kind = player?.state && objects ? objects.toolOf(player.userId, place.item) : undefined;
-            if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap')) continue;
+            if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap' && kind !== 'torch')) continue;
             const dx = place.x + 0.5 - player.state.x, dy = place.y + 1 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
             if (Math.hypot(dx, dy, dz) > REACH) continue;
+            if (kind === 'torch') {
+              const nx = place.x - place.target.x, nz = place.z - place.target.z;
+              if (place.y !== place.target.y || Math.abs(nx) + Math.abs(nz) !== 1 ||
+                  options.world.getLoadedBlock(place) !== EMPTY) continue;
+              const backing = options.world.getLoadedBlock(place.target);
+              if (backing === undefined || !solid(backing) || backing === 7 ||
+                  !clearCombatSight({ x: player.state.x, y: player.state.y + 1.6, z: player.state.z },
+                    { x: place.x + 0.5, y: place.y + 0.5, z: place.z + 0.5 },
+                    p => options.world.getLoadedBlock(p), solid)) continue;
+              const face = nx === 1 ? 0 : nx === -1 ? 1 : nz === 1 ? 2 : 3;
+              const operation = transition(save => {
+                if (!objects.consume(player.userId, place.item)) throw new Error('Torch is no longer carried');
+                setBlock(place, TORCH_BASE + face);
+                objectRevision = -1;
+                save(objects.save());
+                if (options.saveWorld) save(options.saveWorld());
+              });
+              void operation.catch(() => {});
+              continue;
+            }
             if (kind === 'snowcap') {
               // A snowcap sits in the empty cell on top of the solid block that was aimed at.
               const under = { x: place.x, y: place.y - 1, z: place.z };
@@ -899,6 +932,21 @@ export async function startServer(options: Options): Promise<{
             if (!player?.state) continue;
             const dx = use.x + 0.5 - player.state.x, dy = use.y + 0.5 - (player.state.y + 1.6), dz = use.z + 0.5 - player.state.z;
             const type = options.world.getBlock(use);
+            if (isTorch(type) && options.objects && Math.hypot(dx, dy, dz) <= REACH &&
+                clearCombatSight({ x: player.state.x, y: player.state.y + 1.6, z: player.state.z },
+                  { x: use.x + 0.5, y: use.y + 0.5, z: use.z + 0.5 }, p => options.world.getLoadedBlock(p), solid)) {
+              const operation = transition(save => {
+                if (!options.objects!.addItem('torch', { x: use.x, y: land(use.x, use.y, use.z), z: use.z })) {
+                  throw new Error('Torch definition unavailable');
+                }
+                setBlock(use, EMPTY);
+                objectRevision = -1;
+                save(options.objects!.save());
+                if (options.saveWorld) save(options.saveWorld());
+              });
+              void operation.catch(() => {});
+              continue;
+            }
             if (!isDoor(type) || Math.hypot(dx, dy, dz) > REACH) continue;
             const parts = doorParts(type);
             const other = { x: use.x, y: use.y + (parts.top ? -1 : 1), z: use.z };
@@ -1205,6 +1253,25 @@ export async function startServer(options: Options): Promise<{
     server,
     port: address.port,
     syncTime,
+    async addInventory(userId, kind, id) {
+      const objects = options.objects;
+      if (closing || failed) throw new Error('Server is shutting down or unavailable');
+      if (!objects) throw new Error('Inventory is unavailable');
+      if (!userId || !Number.isSafeInteger(id) || id < 0 ||
+          (kind === 'block' ? id >= BLOCK_DEF || !options.textures.blocks.some(block => block.id === id) :
+            kind !== 'object' || id >= objectDefs.length)) {
+        throw new Error('Unknown block or object ID');
+      }
+      if (objects.inventory(userId).length >= MAX_INVENTORY) throw new Error('Inventory is full');
+      await transition(save => {
+        const added = kind === 'block' ? objects.createBlock(id, userId) : objects.createItem(id, { userId });
+        if (!added) throw new Error('Could not add inventory item');
+        objectRevision = -1;
+        save(objects.save());
+      }, () => {
+        for (const [socket, player] of players) if (player.userId === userId) objectSenders.get(socket)?.();
+      });
+    },
     // Hurts an online player (by login); returns their remaining health, or undefined when not online.
     async damage(login: string, amount: number): Promise<number | undefined> {
       const account = [...players.values()].find(p => p.login === login);

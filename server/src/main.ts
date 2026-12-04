@@ -15,7 +15,7 @@ import { PlayerStatsStore } from './stats.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
 import { startWorldAutosave } from './world-autosave.js';
-import { initializeTowns, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from './quests.js';
+import { initializeCaves, initializeTowns, initializeTorchStock, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from './quests.js';
 import { QuestProgress } from './quest-progress.js';
 import { log, parseLogLevel } from './logger.js';
 import { Npcs } from './npcs.js';
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
-  const { worldDir, quests, questDefinitions, ...textures } = await loadTextures();
+  const { worldDir, quests, caves, questDefinitions, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
     for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
@@ -61,15 +61,19 @@ async function main(): Promise<void> {
   if (values.seed !== undefined && world.seed !== seed) {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
-  const towns = initializeTowns(world, quests, objects);
-  const pricesRestored = restoreNpcPrices(world, quests);
-  const restored = restoreQuestWorld(world, quests, objects);
-  const stockRestored = restoreNpcInitialStock(world, quests);
-  if (restored.objectsChanged) await objects.save();
-  if (towns.length || pricesRestored || restored.worldChanged || stockRestored) {
-    await world.save(filename);
+  await journal.transaction(() => {
+    const towns = initializeTowns(world, quests, objects);
+    const createdCaves = initializeCaves(world, caves, objects);
+    const pricesRestored = restoreNpcPrices(world, quests);
+    const restored = restoreQuestWorld(world, quests, objects);
+    const torchesStocked = initializeTorchStock(world, quests, objects, textures.objects.findIndex(object => object.type === 'torch'));
+    const stockRestored = restoreNpcInitialStock(world, quests);
+    if (towns.length || createdCaves.length || pricesRestored || restored.worldChanged || stockRestored || torchesStocked) {
+      void world.save(filename).catch(() => {});
+    }
+    if (towns.length || createdCaves.length || restored.objectsChanged) void objects.save().catch(() => {});
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
-  }
+  });
   const questProgress = await QuestProgress.open(worldDir, questDefinitions, journal);
   const passable = new Set(textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name),
@@ -87,7 +91,7 @@ async function main(): Promise<void> {
   }
   const autosave = startWorldAutosave(world, filename);
   log.info(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
-  const help = 'Commands: adduser <username>, settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
+  const help = 'Commands: adduser <username>, addinv block|object <player> <id>, settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
   console.log(help);
   let hidden = false;
   const output = new Writable({
@@ -179,6 +183,16 @@ async function main(): Promise<void> {
       commandTask = service.damage(match[1], Number(match[2])).then(health => {
         console.log(health === undefined ? `${match[1]} is not online` : health === 0 ? `${match[1]} is dead` : `${match[1]} has ${health} health left`);
       }).catch(error => log.error('Damage failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
+    }
+    else if (/^addinv(?:\s|$)/u.test(line.trim())) {
+      const match = /^addinv\s+(block|object)\s+(\S+)\s+(\d+)$/u.exec(line.trim());
+      if (!match) { console.log('Usage: addinv block|object <player-login> <block-id|object-id>'); return; }
+      const kind = match[1] as 'block' | 'object', login = match[2], id = Number(match[3]);
+      commandTask = database.findUser(login).then(async user => {
+        if (!user) throw new Error(`Unknown player "${login}"`);
+        await service.addInventory(user.id, kind, id);
+        console.log(`Added ${kind} ${id} to "${login}"`);
+      }).catch(error => log.error('Add inventory failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
     }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {
       const match = /^adduser\s+(\S+)$/u.exec(line.trim());

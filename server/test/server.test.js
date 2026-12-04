@@ -46,6 +46,56 @@ const textures = {
     { name: 'vampire', type: 'human', png: Buffer.from([6, 7]) }]
 };
 
+test('inventory grants persist for offline players and synchronize every connected session', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-addinv-'));
+  const journal = await CombatJournal.open(directory);
+  const names = ['torch', 'pickaxe'];
+  const objects = await ObjectStore.open(directory, names, names, journal);
+  const service = await startServer({ world: new WorldStore(7), objects, journal, port: 0,
+    authenticate: (login, password) => login === 'bob' ? Promise.resolve({ id: '2', displayName: 'Bob' }) : auth(login, password),
+    textures: { ...textures, blocks: [...textures.blocks, { id: 2, png: Buffer.from([1]) }],
+      objects: names.map(name => ({ name, type: name, png: Buffer.from([1]) })) } });
+  t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
+  const inventory = async (p, count) => {
+    for (;;) {
+      const message = await p.next();
+      if (message.opcode === Opcode.Inventory) {
+        const items = decodeInventory(message.body);
+        if (items.length === count) return items;
+      }
+    }
+  };
+  const sessions = [await peer(service.port), await peer(service.port)];
+  for (const p of sessions) {
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    await inventory(p, 0);
+  }
+  await service.addInventory('1', 'block', 0);
+  for (const p of sessions) assert.deepEqual((await inventory(p, 1)).map(item => item.def), [BLOCK_DEF]);
+  await service.addInventory('1', 'object', 1);
+  for (const p of sessions) assert.deepEqual((await inventory(p, 2)).map(item => item.def), [BLOCK_DEF, 1]);
+  await service.addInventory('2', 'object', 0);
+  await service.addInventory('2', 'block', 2);
+  const bob = await peer(service.port);
+  bob.socket.write(frame(Opcode.Login, 1, encodeLogin('bob', 'correct')));
+  assert.deepEqual((await inventory(bob, 2)).map(item => item.def), [0, BLOCK_DEF | 2]);
+  const restored = await ObjectStore.open(directory, names, names);
+  assert.deepEqual(restored.inventory('1'), objects.inventory('1'));
+  assert.deepEqual(restored.inventory('2'), objects.inventory('2'));
+  const revision = objects.revision;
+  for (const [kind, id] of [['object', 2], ['block', 1], ['block', 65535], ['block', 32768],
+    ['block', -1], ['object', 0.5], ['object', Number.MAX_SAFE_INTEGER + 1], ['invalid', 0]]) {
+    await assert.rejects(() => service.addInventory('1', kind, id), /Unknown block or object ID/);
+  }
+  assert.equal(objects.revision, revision);
+  for (let i = objects.inventory('1').length; i < MAX_INVENTORY; i++) objects.createItem(0, { userId: '1' });
+  for (const kind of ['block', 'object']) {
+    await assert.rejects(() => service.addInventory('1', kind, 0), /Inventory is full/);
+  }
+  assert.equal(objects.inventory('1').length, MAX_INVENTORY);
+  assert.equal(objects.inventory('2').length, 2);
+});
+
 test('gold collection is shared across sessions, persisted, and leaves overflow in the world', { timeout: 10000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-gold-pickup-'));
   const journal = await CombatJournal.open(directory);
@@ -976,6 +1026,110 @@ test('a snowcap is placed on top of a solid block and mined with a shovel back i
   assert.equal(world.getBlock({ x: 0, y, z: 0 }), 65535);
   assert.ok(objects.near({ x: 0, y: Math.floor(y / 16), z: 0 }, 1).some(o => o.def === 0));
 });
+test('torches validate wall placement, broadcast and persist, and drop when removed or unsupported', { timeout: 15000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-torches-'));
+  const journal = await CombatJournal.open(dir);
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({ nextId: 7, placed: [], objects: [
+    ...[1, 2, 3, 4].map(id => ({ id, name: 'torch', userId: '1' })),
+    { id: 5, name: 'pickaxe', userId: '1' }, { id: 6, name: 'torch', userId: 'someone-else' }
+  ] }));
+  const objects = await ObjectStore.open(dir, ['torch', 'pickaxe'], ['torch', 'pickaxe'], journal);
+  const world = new WorldStore(7, journal);
+  const target = { x: 0, y: 40, z: 0 };
+  for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) {
+    world.setBlock({ x, y: 38, z }, 2);
+    for (let y = 39; y <= 44; y++) world.setBlock({ x, y, z }, EMPTY);
+  }
+  world.setBlock(target, 2);
+  const filename = path.join(dir, 'world.adv.gz');
+  const service = await startServer({ world, objects, journal, port: 0, authenticate: auth,
+    saveWorld: () => world.save(filename),
+    textures: { ...textures,
+      blocks: [...textures.blocks, { id: 5, png: Buffer.from([1]), solid: false },
+        ...[33, 34, 35, 36].map(id => ({ id, png: Buffer.from([1]), solid: false }))],
+      objects: [{ name: 'torch', type: 'torch', png: Buffer.from([1]) },
+        { name: 'pickaxe', type: 'pickaxe', png: Buffer.from([1]) }] } });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port), observer = await peer(service.port);
+  const next = async (peer, opcode, predicate = () => true) => {
+    for (;;) { const message = await peer.next(); if (message.opcode === opcode && predicate(message.body)) return message.body; }
+  };
+  for (const peer of [p, observer]) {
+    peer.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    await next(peer, Opcode.Welcome);
+  }
+  let sequence = 10;
+  const move = (x, z) => p.socket.write(frame(Opcode.Move, sequence++,
+    encodePlayerState({ x, y: 40, z, heading: 0, walking: false })));
+  const barrier = async () => {
+    p.socket.write(frame(Opcode.GetRegion, sequence++, encodePosition({ x: 0, y: 2, z: 0 })));
+    await next(p, Opcode.Region);
+  };
+  const place = (item, at, backing = target) =>
+    p.socket.write(frame(Opcode.Place, sequence++, encodePlace({ ...at, item, target: backing })));
+  move(3.5, 0.5);
+  const at = { x: 1, y: 40, z: 0 };
+  place(1, { x: 0, y: 41, z: 0 });
+  place(1, { x: 1, y: 40, z: 1 });
+  place(6, at);
+  place(5, at);
+  await barrier();
+  assert.equal(objects.inventory('1').length, 5);
+  assert.equal(world.getBlock(at), EMPTY);
+  world.setBlock(at, 2);
+  place(1, at);
+  await barrier();
+  assert.equal(world.getBlock(at), 2);
+  world.setBlock(at, EMPTY);
+  world.setBlock(target, 5);
+  place(1, at);
+  await barrier();
+  assert.equal(world.getBlock(at), EMPTY);
+  world.setBlock(target, 2);
+  world.setBlock({ x: 2, y: 41, z: 0 }, 2);
+  place(1, at);
+  await barrier();
+  assert.equal(world.getBlock(at), EMPTY);
+  world.setBlock({ x: 2, y: 41, z: 0 }, EMPTY);
+  move(20.5, 0.5);
+  place(1, at);
+  await barrier();
+  assert.equal(world.getBlock(at), EMPTY);
+  assert.equal(objects.inventory('1').length, 5);
+
+  const faces = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [face, [x, z]] of faces.entries()) {
+    move(0.5 + x * 3, 0.5 + z * 3);
+    objects.setHeld('1', face + 1);
+    place(face + 1, { x, y: 40, z });
+    await next(observer, Opcode.BlockChange, body => decodeBlockChange(body).type === 33 + face);
+    await next(p, Opcode.Inventory, body => !decodeInventory(body).some(item => item.id === face + 1));
+    assert.equal(world.getBlock({ x, y: 40, z }), 33 + face);
+    assert.equal(objects.heldBy('1'), 0);
+  }
+  const restored = await WorldStore.load(filename, 0);
+  for (const [face, [x, z]] of faces.entries()) assert.equal(restored.getBlock({ x, y: 40, z }), 33 + face);
+  const restoredObjects = await ObjectStore.open(dir, ['torch', 'pickaxe'], ['torch', 'pickaxe']);
+  assert.deepEqual(restoredObjects.inventory('1').map(item => item.id), [5]);
+  move(3.5, 0.5);
+  p.socket.write(frame(Opcode.Use, sequence++, encodePosition(at)));
+  await next(observer, Opcode.BlockChange, body => {
+    const change = decodeBlockChange(body);
+    return change.x === 1 && change.y === 40 && change.z === 0 && change.type === EMPTY;
+  });
+  await next(p, Opcode.WorldObjects, body => decodeWorldObjects(body).some(item => item.def === 0));
+  assert.equal((await WorldStore.load(filename, 0)).getBlock(at), EMPTY);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }, 1).filter(item => item.def === 0).length, 1);
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(frame(Opcode.Hit, sequence++, encodeHit({ ...target, item: 5 })));
+  await next(observer, Opcode.BlockChange, body => {
+    const change = decodeBlockChange(body);
+    return change.z === -1 && change.type === EMPTY;
+  });
+  await barrier();
+  for (const [x, z] of faces) assert.equal(world.getBlock({ x, y: 40, z }), EMPTY);
+  assert.equal(objects.near({ x: 0, y: 2, z: 0 }, 1).filter(item => item.def === 0).length, 4);
+});
+
 test('a quest NPC offers its object on talking and gives it, once, to a player within reach', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-gift-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1072,7 +1226,7 @@ test('quest advances on reported town entry and purchase of the indexed NPC item
   const objects = await ObjectStore.open(dir, ['axe'], ['axe']);
   const stats = await PlayerStatsStore.open(dir);
   const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'A quest', steps: [
-    { type: 'find-town', target: 'town', text: 'Find the town' },
+    { type: 'find', target: 'town', text: 'Find the town' },
     { type: 'get-object', target: 'quest-axe', text: 'Get the axe' }
   ] }]);
   const service = await startServer({ world, objects, stats, questProgress, npcs: new Npcs(world, () => 0), port: 0, authenticate: auth,
@@ -1107,13 +1261,69 @@ test('quest advances on reported town entry and purchase of the indexed NPC item
   await questProgress.save();
 });
 
+test('cave find quest directs the client to the entrance and advances there', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-cave-quest-network-'));
+  const world = new WorldStore(7);
+  world.addCave({ key: 'cave', x: 10, z: 0, ground: 39 });
+  const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'Cave quest', steps: [
+    { type: 'find', target: 'cave', text: 'Find the cave' }
+  ] }]);
+  const service = await startServer({ world, questProgress, port: 0, authenticate: auth, textures });
+  t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome);
+  await next(Opcode.Quests);
+  p.socket.write(frame(Opcode.Move, 2, encodePlayerState({ x: 0, y: 40, z: 0.5, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.SelectQuest, 3, encodeSelectQuest(0)));
+  const selected = decodeQuests(await next(Opcode.Quests))[0];
+  assert.deepEqual(selected.target, { x: 10.5, z: 0.5 });
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 11, y: 40, z: 0.5, heading: 0, walking: true })));
+  const completed = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(completed.completed, true);
+  assert.deepEqual(completed.recentSteps, ['Find the cave']);
+});
+
+test('quest completion unlocks a previously hidden quest without losing completion feedback', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-unlock-network-'));
+  const world = new WorldStore(7);
+  world.addTown({ key: 'town', x: 10, z: 0, level: 39, width: 4, length: 4, height: 8 });
+  const questProgress = await QuestProgress.open(dir, [
+    { key: 'later', id: 'later', name: 'Later', predecessors: ['first'],
+      steps: [{ type: 'find', target: 'town', text: 'Later step' }] },
+    { key: 'first', id: 'first', name: 'First',
+      steps: [{ type: 'find', target: 'town', text: 'First step' }] }
+  ]);
+  const service = await startServer({ world, questProgress, port: 0, authenticate: auth, textures });
+  t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port);
+  const next = async opcode => { for (;;) { const m = await p.next(); if (m.opcode === opcode) return m.body; } };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  await next(Opcode.Welcome);
+  assert.deepEqual(decodeQuests(await next(Opcode.Quests)).map(q => q.id), [1]);
+  p.socket.write(Buffer.concat([
+    frame(Opcode.SelectQuest, 2, encodeSelectQuest(0)),
+    frame(Opcode.SelectQuest, 3, encodeSelectQuest(1))
+  ]));
+  const selected = decodeQuests(await next(Opcode.Quests))[0];
+  assert.equal(selected.id, 1);
+  assert.equal(selected.active, true);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 11, y: 40, z: 1, heading: 0, walking: true })));
+  const unlocked = decodeQuests(await next(Opcode.Quests));
+  assert.deepEqual(unlocked.map(q => q.id), [0, 1]);
+  assert.equal(unlocked[0].active, false);
+  assert.equal(unlocked[1].completed, true);
+  assert.deepEqual(unlocked[1].recentSteps, ['First step']);
+});
+
 test('quest update reports every step completed in one movement', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-multiple-'));
   const world = new WorldStore(7);
   world.addTown({ key: 'town', x: 10, z: 0, level: 39, width: 4, length: 4, height: 8 });
   const questProgress = await QuestProgress.open(dir, [{ key: 'quest', name: 'A quest', steps: [
-    { type: 'find-town', target: 'town', text: 'First step' },
-    { type: 'find-town', target: 'town', text: 'Last step' }
+    { type: 'find', target: 'town', text: 'First step' },
+    { type: 'find', target: 'town', text: 'Last step' }
   ] }]);
   const service = await startServer({ world, questProgress, port: 0, authenticate: auth, textures });
   t.after(async () => { await service.close(); await questProgress.save(); await rm(dir, { recursive: true, force: true }); });

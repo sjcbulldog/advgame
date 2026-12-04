@@ -1,100 +1,62 @@
 {
-    "Name" : "Transport Sword Quest",
+    "Name" : "Get your first weapon",
+    "id" : "get-your-first-weapon",
     "init" : [
         {
             "type" : "town",
-            "name" : "XeroVille",
+            "name" : "Collinsville",
             "qindex" : 0,
             "road" : ["stone", "dirt"],
             "buildings" : [
                 {
-                    "id" : 1,
-                    "name" : "John's House"
-                },
-                {
                     "id" : 2,
                     "name" : "Weapons Shop",
-                    "contains" : {
-                        "object" : 0,
-                        "name" : "Sir Lancelot Sword",
-                        "qindex" : 1,
-                        "cost" : 5
-                    }
-                },
-                {
-                    "id" : 2,
-                    "name" : "Blacksmith"
-                },
-                {
-                    "id" : 1,
-                    "name" : "Bill's House"
+                    "contains" : [
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 },
+                        { "object": "Torch", "cost": 0 }
+                    ]
                 },
                 {
                     "id" : 1,
-                    "name" : "Tom's House" 
+                    "name" : "Toby's House"
                 },
                 {
                     "id" : 1,
-                    "name" : "Bill's House" 
+                    "name" : "Ellipses's House"
+                },
+                {
+                    "id" : 1,
+                    "name" : "Mike's House"
                 }                
             ]
         },
         {
-            "type" : "town",
-            "name" : "Herbsville",
-            "qindex" : 3,
-            "road" : ["stone", "dirt"],
-            "buildings" : [
-                {
-                    "id" : 1,
-                    "name" : "John's House"
-                },
-                {
-                    "id" : 2,
-                    "name" : "Weapons Shop"
-                },
-                {
-                    "id" : 2,
-                    "name" : "Blacksmith",
-                    "qindex" : 4
-                },
-                {
-                    "id" : 1,
-                    "name" : "Bill's House"
-                },
-                {
-                    "id" : 1,
-                    "name" : "Tom's House" 
-                },
-                {
-                    "id" : 1,
-                    "name" : "Bill's House" 
-                }                
-            ]
-        }        
+            "type" : "cave",
+            "name" : "Beginner's Cave",
+            "qindex" : 2,
+            "size" : "large",
+            "contains" : {
+                "object" : 0,
+                "qindex" : 1
+            }
+        }
     ],
     "steps" : [
         {
-            "type" : "find-town",
-            "town" : 0,
-            
-            "text" : "Find the town XeroVille"
+            "type" : "find",
+            "target" : 2,
+            "text" : "Find the cave"
         },
         {
             "type" : "get-object",
             "object" : 1,
-            "text" : "Get the Sir Lancelot Sword from the Weapons Shop"
-        },
-        {
-            "type" : "find-town",
-            "town" : 3,
-            "text" : "Find the town Herbsville"
-        },        
-        {
-            "type" : "give-object",
-            "building" : 4,
-            "object" : 1,
-            "text" : "Give the Sir Lancelot Sword to the Blacksmith"
+            "text" : "Get the Simple Sword from Beginner's Cave"
         }
     ]
 }

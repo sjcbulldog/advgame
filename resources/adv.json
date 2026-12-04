@@ -83,7 +83,13 @@
         { "id": 27, "name": "door_top_z_open_high", "image": "textures/door_top.png", "solid": false },
         { "id": 28, "name": "sand", "image": "textures/sand.png" },
         { "id": 29, "name": "smoothwood", "image": "textures/smoothwood.png" },
-        { "id": 30, "name": "snow", "image": "textures/snow.png", "solid": false }
+        { "id": 30, "name": "snow", "image": "textures/snow.png", "solid": false },
+        { "id": 31, "name": "amethyst", "image": "textures/amethyst.png" },
+        { "id": 32, "name": "crystal", "image": "textures/crystal.png" },
+        { "id": 33, "name": "torch_positive_x", "image": "textures/torch_block.png", "solid": false },
+        { "id": 34, "name": "torch_negative_x", "image": "textures/torch_block.png", "solid": false },
+        { "id": 35, "name": "torch_positive_z", "image": "textures/torch_block.png", "solid": false },
+        { "id": 36, "name": "torch_negative_z", "image": "textures/torch_block.png", "solid": false }
     ],
     "entities" : [
         {
@@ -184,6 +190,12 @@
             "name" : "Snowcap",
             "type" : "snowcap",
             "image" : "textures/snowcap.png"
+        },
+        {
+            "id" : 8,
+            "name" : "Torch",
+            "type" : "torch",
+            "image" : "textures/torch.png"
         }
     ],
     "buildings" : [

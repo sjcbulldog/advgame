@@ -9,6 +9,7 @@ export interface TextureAtlas {
   water?: THREE.MeshStandardMaterial;
   // Material for window blocks: an opaque frame around see-through panes.
   window?: THREE.MeshStandardMaterial;
+  minerals?: THREE.MeshStandardMaterial;
   rows: Map<number, number>;
   height: number;
 }
@@ -39,7 +40,8 @@ export async function createTextureAtlas(textures: BlockTextureData[]): Promise<
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9 });
   const water = new THREE.MeshStandardMaterial({ map, roughness: 0.3, transparent: true, opacity: 0.55, depthWrite: false });
   const window = new THREE.MeshStandardMaterial({ map, roughness: 0.2, transparent: true, alphaTest: 0.02, depthWrite: false });
-  return { material, water, window, rows, height: canvas.height };
+  const minerals = new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.45, roughness: 0.4 });
+  return { material, water, window, minerals, rows, height: canvas.height };
 }
 
 export function disposeTextureAtlas(atlas: TextureAtlas): void {
@@ -47,6 +49,7 @@ export function disposeTextureAtlas(atlas: TextureAtlas): void {
   atlas.material.dispose();
   atlas.water?.dispose();
   atlas.window?.dispose();
+  atlas.minerals?.dispose();
 }
 
 async function createEntityMaterials(entity: EntityTextureData): Promise<THREE.MeshStandardMaterial[]> {

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
-import { loadQuests, type TownInit, type QuestDefinition } from './quests.js';
+import { loadQuests, type TownInit, type CaveInit, type QuestDefinition } from './quests.js';
 import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
 import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
 
@@ -15,7 +15,7 @@ export type CombatEntityTexture = EntityTexture & { mob: boolean; combat?: Comba
 export type CombatObjectTexture = EntityTexture & { weapon?: Weapon };
 
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; questDefinitions: QuestDefinition[]; worldDir: string
+  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questDefinitions: QuestDefinition[]; worldDir: string
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -32,7 +32,8 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
-  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand'], [30, 'snow']]);
+  const torchNames = ['torch_positive_x', 'torch_negative_x', 'torch_positive_z', 'torch_negative_z'];
+  const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand'], [30, 'snow'], [31, 'amethyst'], [32, 'crystal']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
     if (typeof image !== 'string' || !/^textures\/[a-zA-Z0-9._-]+\.png$/i.test(image)) {
       throw new Error('Invalid texture path');
@@ -54,6 +55,9 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     }
     if (generated.has(block.id) && generated.get(block.id) !== block.name) {
       throw new Error(`Unexpected name for generated block type ${block.id}`);
+    }
+    if (block.id >= 33 && block.id <= 36 && (block.name !== torchNames[block.id - 33] || block.solid !== false)) {
+      throw new Error('Torch blocks must have matching names and be non-solid');
     }
     if (block.solid !== undefined && typeof block.solid !== 'boolean') throw new Error('Block "solid" must be true or false');
     const png = await loadImage(block.image, 192);
@@ -94,12 +98,16 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     const weapon = object.weapon === undefined ? undefined : parseWeapon(object.weapon);
     objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...(weapon ? { weapon } : {}) });
   }
+  if (objects.some(object => object.type === 'torch') && torchNames.some((_, index) => !textures.some(block => block.id === 33 + index))) {
+    throw new Error('Missing torch block textures');
+  }
   if (objects.length) encodeEntities(objects);
   const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));
   const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
     .map((block: { name: string; id: number }) => [block.name, block.id]));
   const questDefinitions: QuestDefinition[] = [];
-  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions);
-  return { blocks: textures, entities, objects, buildings, quests, questDefinitions, worldDir };
+  const caves: CaveInit[] = [];
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions, caves);
+  return { blocks: textures, entities, objects, buildings, quests, caves, questDefinitions, worldDir };
 }

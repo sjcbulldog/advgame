@@ -7,6 +7,15 @@ Block textures are loaded by the server, transferred after login to the client
 main process, and sent through IPC to the renderer. The renderer uses the six
 32x32 faces in each server-provided strip with nearest-neighbor filtering. The
 player's server-provided 128x32 atlas contains head, arms, body, and leg panels.
+Caves darken under terrain, with local light from reachable openings and nearby glowing
+minerals. The renderer approximates these with a limited number of point lights, which
+can shine through nearby walls.
+
+The Weapons Shop stocks eight free torches. Select one in inventory to carry a
+warm light, or left-click an exposed vertical block face to mount it. Right-click
+a mounted torch to release it as a collectible item; removing its supporting
+block also releases it. Torches burn indefinitely. Mounted torches persist across
+server restarts. Carried illumination is local to the holder's view.
 
 Right-click an inventory entry to drop one item from that stack. It becomes a
 shared, persistent floating item on nearby clear ground, preferably ahead of you,
@@ -39,6 +48,7 @@ console command. There are no built-in accounts.
 `ADV_PORT` in the client's environment can override the default loopback port 3847.
 
 `npm start` builds the TypeScript client and protocol before launching Electron.
+Press `?` to open or close the centered keyboard and mouse controls help.
 WASD walks at 12 blocks/second relative to the camera: W/S move forward/backward
 and A/D strafe left/right, including after camera rotation. Walking through water
 halves horizontal speed. Click the view to capture the mouse; moving it left/right turns the player and eye-level camera

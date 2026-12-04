@@ -1,6 +1,18 @@
 export const REGION_SIZE = 16;
 export const REGION_VOLUME = REGION_SIZE ** 3;
 export const EMPTY = 65535;
+export const TORCH_BASE = 33;
+export const TORCH_TYPES = 4;
+
+export function isTorch(type) {
+  return Number.isInteger(type) && type >= TORCH_BASE && type < TORCH_BASE + TORCH_TYPES;
+}
+
+export function torchNormal(type) {
+  if (!isTorch(type)) throw new TypeError('Invalid torch block');
+  return [{ x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 },
+    { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }][type - TORCH_BASE];
+}
 
 function coordinate(value) {
   if (!Number.isSafeInteger(value)) {

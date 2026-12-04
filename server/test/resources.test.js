@@ -7,7 +7,7 @@ import { loadTextures } from '../dist/resources.js';
 
 test('loads the configured block PNGs using world type IDs', async () => {
   const { blocks, entities, objects } = await loadTextures();
-  assert.deepEqual(blocks.map(texture => texture.id),   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 16 }, (_, i) => 12 + i), 28, 29, 30]);
+  assert.deepEqual(blocks.map(texture => texture.id),   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 16 }, (_, i) => 12 + i), 28, 29, 30, 31, 32, 33, 34, 35, 36]);
   assert.equal(blocks.find(texture => texture.id === 5).solid, false);
   assert.deepEqual(blocks.filter(texture => texture.id >= 12 && texture.id < 28).map(texture => texture.solid !== false), [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]);
   assert.notEqual(blocks.find(texture => texture.id === 28).solid, false);
@@ -19,7 +19,7 @@ test('loads the configured block PNGs using world type IDs', async () => {
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }, { name: 'shopkeeper', type: 'human' },
       { name: 'bear', type: 'bear' }]);
-  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap']);
+  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch']);
   assert.equal(entities.find(entity => entity.name === 'bear').mob, true);
   assert.equal(entities.find(entity => entity.name === 'bear').combat.attack.sides, 6);
   assert.equal(entities.find(entity => entity.name === 'shopkeeper').mob, false);
@@ -42,7 +42,7 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const writeManifest = (blocks, entities = [player], extra = {}) =>
     writeFile(manifest, JSON.stringify({ version: '1.0', worlddir: 'world', blocks, entities, ...extra }));
   const block = id => ({ id, name: ['grass', 'dirt', 'stone', 'log', 'leaves', 'water', 'planks', 'window', 'bush_stem', 'bush_leaves', 'berries', 'bricks'][id], image: 'textures/grass.png' });
-  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 30, name: 'snow', image: 'textures/grass.png' }, { id: 28, name: 'sand', image: 'textures/grass.png' }];
+  const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 30, name: 'snow', image: 'textures/grass.png' }, { id: 31, name: 'amethyst', image: 'textures/grass.png' }, { id: 32, name: 'crystal', image: 'textures/grass.png' }, { id: 28, name: 'sand', image: 'textures/grass.png' }];
   await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
   const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };
@@ -92,6 +92,11 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await writeManifest(valid, [player], { objects: [{ name: 'Bad sword', type: 'sword', image: 'textures/player.png',
     weapon: { dice: 1, sides: 0, ability: 'strength', reach: 2, cooldownMs: 1000 } }] });
   await assert.rejects(() => loadTextures(manifest), /combat weapon/);
+  await copyFile(new URL('../../resources/textures/torch.png', import.meta.url), path.join(directory, 'textures', 'torch.png'));
+  await writeManifest(valid, [player], { objects: [{ name: 'Torch', type: 'torch', image: 'textures/torch.png' }] });
+  await assert.rejects(() => loadTextures(manifest), /Missing torch block textures/);
+  await writeManifest([...valid, { id: 33, name: 'torch_positive_x', image: 'textures/grass.png' }]);
+  await assert.rejects(() => loadTextures(manifest), /Torch blocks.*non-solid/);
   await writeManifest(valid);
   const broken = Buffer.alloc(24);
   Buffer.from('89504e470d0a1a0a', 'hex').copy(broken);

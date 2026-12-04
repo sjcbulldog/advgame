@@ -79,7 +79,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   stats = await PlayerStatsStore.open(directory, Math.random, journal);
   world.addTown({ key: 'test-town', x: 10, z: 10, level: 39, width: 5, length: 5, height: 8 });
   const questProgress = await QuestProgress.open(directory, [
-    { key: 'test', name: 'Test Quest', steps: [{ type: 'find-town', target: 'test-town', text: 'Find Test Town' },
+    { key: 'test', name: 'Test Quest', steps: [{ type: 'find', target: 'test-town', text: 'Find Test Town' },
       { type: 'get-object', target: 'test-object', text: 'Get Quest Hammer' },
       { type: 'give-object', target: 'test-building', object: 'test-object', text: 'Give Quest Hammer' }] },
     { key: 'other', name: 'Other Quest', steps: [{ type: 'get-object', target: 'other', text: 'Get Other Item' }] },
@@ -200,6 +200,23 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   assert.deepEqual(Buffer.from(await evaluate('window.__sandTexture')), Buffer.from(textures.blocks.find(block => block.id === 28).png));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
   assert.equal(await evaluate('document.querySelector("#inventory").hidden'), false);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', code: 'Slash', shiftKey: true })); true`);
+  assert.equal(await evaluate(`!document.querySelector('#help-overlay').hidden &&
+    document.activeElement.id === 'help-close' && !document.querySelector('#inventory').hidden`), true);
+  assert.equal(await evaluate(`(() => { const r = document.querySelector('#help').getBoundingClientRect();
+    return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1 &&
+      Math.abs(r.top + r.height / 2 - innerHeight / 2) < 1; })()`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); true`);
+  assert.equal(await evaluate(`!document.querySelector('#inventory').hidden && document.querySelector('#quests').hidden`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' })); true`);
+  assert.equal(await evaluate(`document.querySelector('#help-overlay').hidden && !document.querySelector('#inventory').hidden`), true);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', code: 'Slash', shiftKey: true }));
+    document.querySelector('#help-close').click(); true`);
+  assert.equal(await evaluate(`document.querySelector('#help-overlay').hidden`), true);
+  await evaluate(`document.querySelector('#sign-form').hidden = false; document.querySelector('#sign-text').focus();
+    document.querySelector('#sign-text').dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+    document.querySelector('#sign-form').hidden = true; true`);
+  assert.equal(await evaluate(`document.querySelector('#help-overlay').hidden`), true);
   assert.equal(await evaluate('document.querySelector("#hand") === null'), true);
   await eventually(() => evaluate('window.__heldFrames > 0 && window.__heldMesh'));
   assert.equal(await evaluate('document.querySelector("#inventory-list li").classList.contains("held")'), true);
@@ -216,7 +233,23 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   assert.equal(await evaluate('window.__heldFrames'), heldFrames, 'held model must disappear after dropping it');
   assert.equal(objects.inventory('1').length, 1, 'drop must not be immediately collected');
   await eventually(() => evaluate('window.__npcReady === true'));
-  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' }));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
+  assert.deepEqual(await evaluate(`(() => {
+    const canvas = document.querySelector('#scene > canvas');
+    let locked = true, exits = 0, requests = 0;
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => locked ? canvas : null });
+    document.exitPointerLock = () => { exits++; locked = false; };
+    canvas.requestPointerLock = () => { requests++; locked = true; return Promise.resolve(); };
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
+    const released = !locked && !document.querySelector('#help-overlay').hidden;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
+    const restored = locked && document.querySelector('#help-overlay').hidden;
+    delete document.pointerLockElement;
+    delete document.exitPointerLock;
+    delete canvas.requestPointerLock;
+    return { released, restored, exits, requests };
+  })()`), { released: true, restored: true, exits: 1, requests: 1 });
+  await evaluate(`
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.querySelector('#scene > canvas') });
     document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
     true`);
@@ -298,8 +331,11 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
   await eventually(() => evaluate(`document.querySelector('#character-stats').textContent.includes('30')`));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
-  await evaluate(`window.adv.move({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false, report: true }); true`);
-  await eventually(() => stats.get('1').gold === 8);
+  await eventually(async () => {
+    if (stats.get('1').gold === 8) return true;
+    await evaluate(`window.adv.move({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false, report: true })`);
+    return stats.get('1').gold === 8;
+  });
   await eventually(() => evaluate(`document.querySelector('#stats').textContent.includes('Gold 8')`));
   await questProgress.save();
   const carried = objects.inventory('1').map(item => item.id);

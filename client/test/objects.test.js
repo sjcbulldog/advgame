@@ -19,17 +19,19 @@ test('gold drops render, animate, and disappear when collected', () => {
   views.dispose();
 });
 
-test('sand blocks have a named inventory icon and six textured faces', async t => {
+test('sand and cave minerals have named inventory icons and six textured faces', async t => {
   const previous = globalThis.createImageBitmap;
   t.after(() => { if (previous === undefined) delete globalThis.createImageBitmap; else globalThis.createImageBitmap = previous; });
   let closed = 0;
   globalThis.createImageBitmap = async () => ({ close() { closed++; } });
-  const icons = await loadBlockIcons([{ id: 28, png: new Uint8Array([1]) }]);
+  const icons = await loadBlockIcons([28, 31, 32].map(id => ({ id, png: new Uint8Array([1]) })));
   const sand = icons.get(BLOCK_DEF | 28);
   assert.equal(sand.name, 'Sand');
   assert.equal(sand.faces.length, 6);
+  assert.equal(icons.get(BLOCK_DEF | 31).name, 'Amethyst');
+  assert.equal(icons.get(BLOCK_DEF | 32).name, 'Crystal');
   disposeObjectIcons(icons.values());
-  assert.equal(closed, 7);
+  assert.equal(closed, 21);
 });
 
 test('floating objects have textured depth, rotate and bob, and keep pickup animation', t => {

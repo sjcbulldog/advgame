@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createRegionView, disposeRegionView, regionIsNearby, regionKey } from './region-view.js';
+import { bushesCrossBorder, createRegionView, disposeRegionView, regionIsNearby, regionKey } from './region-view.js';
 import { cameraRelativeMovement } from './movement.js';
 import { createPlayerView, type PlayerMaterials } from './player.js';
 import { turnWithMouse, lookUpWithMouse, targetFace, updateFirstPersonCamera } from './first-person.js';
@@ -8,8 +8,11 @@ import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { BearViews, type BearMaterials } from './bears.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, createBearMaterials, disposeBearMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
+import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
+import { CaveLighting } from './cave-lighting.js';
+import { TorchLighting } from './torch-lighting.js';
+import { isTorch } from '@adv/world';
 import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
@@ -56,6 +59,8 @@ const questDistance = document.getElementById('quest-distance');
 const questCelebration = document.getElementById('quest-celebration');
 const questCelebrationTitle = document.getElementById('quest-celebration-title');
 const questCelebrationSteps = document.getElementById('quest-celebration-steps');
+const helpOverlay = document.getElementById('help-overlay');
+const helpClose = document.querySelector<HTMLButtonElement>('#help-close');
 const inventoryList = document.getElementById('inventory-list');
 const inventoryEmpty = document.getElementById('inventory-empty');
 const signForm = document.querySelector<HTMLFormElement>('#sign-form');
@@ -75,7 +80,7 @@ if (!questPanel || !questList || !questStep || !questDirection || !questArrow ||
     !questCelebrationTitle || !questCelebrationSteps) throw new Error('Missing quest elements');
 const signCancel = document.getElementById('sign-cancel');
 if (!signForm || !signWidth || !signHeight || !signText || !signError || !signCancel) throw new Error('Missing sign dialog elements');
-if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater || !respawnButton || !respawnError ||
+if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater || !respawnButton || !respawnError || !helpOverlay || !helpClose ||
   !inventoryPanel || !inventoryList || !inventoryEmpty) {
   throw new Error('Missing world viewer elements');
 }
@@ -179,8 +184,9 @@ let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
 // Doors and snowcaps are placed against a block face with the held item.
 let placeableDefs = new Set<number>();
+let torchDefs = new Set<number>();
 let walking = false;
-const regions = new Map<string, { position: WorldPosition; mesh: THREE.Mesh }>();
+const regions = new Map<string, { position: WorldPosition; data: RegionData; mesh: THREE.Mesh }>();
 const position = { x: 0.5, y: 12, z: 0.5 };
 const streamedPosition = { ...position };
 const keys = new Set<string>();
@@ -222,7 +228,7 @@ const drawIcon = (icon: ObjectIcon): HTMLCanvasElement => {
 
 const renderHand = (): void => {
   const held = inventory.find(item => item.id === heldId);
-  heldView?.setItem(held?.def);
+  heldView?.setItem(held?.def, held !== undefined && torchDefs.has(held.def));
 };
 
 let currentStats: StatsData | undefined;
@@ -360,6 +366,8 @@ const light = new THREE.DirectionalLight(0xffffff, 2.2);
 light.position.set(3, 5, 6);
 scene.add(light);
 const sky = new Sky(scene, ambient, light);
+const caveLighting = new CaveLighting(scene, ambient, light);
+const torchLighting = new TorchLighting(scene);
 // The server sends the world time; the clock runs locally between updates (one game day per real hour).
 let timeBase = DAY_SECONDS / 3;
 let timeAt = performance.now();
@@ -373,6 +381,26 @@ function clearRegions(): void {
   regions.clear();
   doorViews?.dispose();
   terrain.clear();
+  caveLighting.reset();
+  torchLighting.clear();
+}
+
+function drawRegion(data: RegionData): void {
+  if (!atlas) return;
+  const key = regionKey(data);
+  const old = regions.get(key);
+  if (old) { scene.remove(old.mesh); disposeRegionView(old.mesh); }
+  const mesh = createRegionView(data, regionSize, atlas.material, atlas, (x, y, z) => terrain.getBlock(x, y, z));
+  scene.add(mesh);
+  regions.set(key, { position: { x: data.x, y: data.y, z: data.z }, data, mesh });
+}
+
+function refreshBushNeighbors(data: RegionData, previous?: RegionData): void {
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const neighbor = regions.get(regionKey({ x: data.x + dx, y: data.y, z: data.z + dz }));
+    if (neighbor && (bushesCrossBorder(data, neighbor.data, regionSize) ||
+        (previous && bushesCrossBorder(previous, neighbor.data, regionSize)))) drawRegion(neighbor.data);
+  }
 }
 
 function updateStream(): Promise<void> {
@@ -384,6 +412,9 @@ function updateStream(): Promise<void> {
       doorViews?.removeRegion(key);
       regions.delete(key);
       terrain.deleteRegion(region.position);
+      torchLighting.removeRegion(key);
+      caveLighting.invalidate();
+      refreshBushNeighbors(region.data);
     }
   }
   return window.adv.move({ ...streamedPosition, heading, walking, report: player.spawned });
@@ -458,9 +489,10 @@ form.addEventListener('submit', async event => {
     goldViews.snapshot(goldDrops);
     heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms);
     objectViews.setObjects(worldObjects);
+    torchDefs = new Set(result.objects.flatMap((object, index) => object.type === 'torch' ? [index] : []));
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
-    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' ? [index] : []));
+    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' ? [index] : []));
     signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
@@ -565,6 +597,7 @@ window.adv.onStats(stats => {
   statsBox.title = `STR ${stats.strength} DEX ${stats.dexterity} CON ${stats.constitution} INT ${stats.intelligence} WIS ${stats.wisdom} CHA ${stats.charisma}`;
   if (stats.health === 0 && deathScreen.hidden) {
     deathScreen.hidden = false;
+    setHelpOpen(false);
     keys.clear();
     inventoryPanel.hidden = true;
     if (characterPanel) characterPanel.hidden = true;
@@ -582,6 +615,7 @@ window.adv.onStatus(message => {
   if (message === 'Disconnected') {
     connectionGeneration++;
     connected = false;
+    setHelpOpen(false);
     audio.stop();
     submit.disabled = false;
     form.hidden = false;
@@ -800,12 +834,12 @@ window.adv.onRegion(region => {
   if (!connected || !atlas || !regionIsNearby(region, streamedPosition, regionSize, radius)) return;
   const key = regionKey(region);
   const old = regions.get(key);
-  if (old) { scene.remove(old.mesh); disposeRegionView(old.mesh); }
-  const mesh = createRegionView(region, regionSize, atlas.material, atlas);
-  scene.add(mesh);
-  regions.set(key, { position: { x: region.x, y: region.y, z: region.z }, mesh });
-  doorViews?.setRegion(key, region, regionSize);
   terrain.setRegion(region);
+  torchLighting.setRegion(key, region, regionSize);
+  caveLighting.invalidate();
+  drawRegion(region);
+  refreshBushNeighbors(region, old?.data);
+  doorViews?.setRegion(key, region, regionSize);
   if (!player.spawned) {
     if (respawnY !== undefined) {
       if (player.spawnAt(respawnY)) respawnY = undefined;
@@ -860,7 +894,10 @@ renderer.domElement.addEventListener('mousedown', event => {
       return;
     }
     const face = npcFace;
-    if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
+    if (face) {
+      const type = terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY;
+      if (isDoor(type) || isTorch(type)) void window.adv.use(face.block).catch(() => undefined);
+    }
     return;
   }
   if (event.button !== 0) return;
@@ -904,7 +941,23 @@ renderer.domElement.addEventListener('mousedown', event => {
 renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
 let lastSpace = -Infinity;
 window.addEventListener('keydown', event => {
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !connected) return;
+  if (!helpOverlay.hidden) {
+    if ((event.key === '?' && !event.ctrlKey && !event.altKey && !event.metaKey) || event.key === 'Escape') {
+      event.preventDefault();
+      if (!event.repeat) setHelpOpen(false);
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      helpClose.focus();
+    }
+    return;
+  }
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+  if (event.key === '?' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    if (!event.repeat) setHelpOpen(true);
+    return;
+  }
+  if (!connected) return;
   if (event.code === 'KeyI') {
     if (!event.repeat) setInventoryOpen(inventoryPanel.hidden);
     return;
@@ -934,6 +987,26 @@ window.addEventListener('keydown', event => {
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
 
+let helpHadPointerLock = false;
+let helpPreviousFocus: HTMLElement | null = null;
+function setHelpOpen(open: boolean): void {
+  if (helpOverlay!.hidden === !open) return;
+  helpOverlay!.hidden = !open;
+  keys.clear();
+  if (open) {
+    helpHadPointerLock = document.pointerLockElement === renderer.domElement;
+    helpPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.exitPointerLock();
+    helpClose!.focus();
+  } else {
+    helpPreviousFocus?.focus();
+    helpPreviousFocus = null;
+    if (helpHadPointerLock) recaptureMouse();
+    helpHadPointerLock = false;
+  }
+}
+helpClose.addEventListener('click', () => setHelpOpen(false));
+
 function closeNpcDialog(): void {
   clearTimeout(sayTimer);
   if (talkingTo !== undefined && connected) void window.adv.endTalk(talkingTo).catch(() => undefined);
@@ -947,7 +1020,7 @@ function closeNpcDialog(): void {
 }
 
 function recaptureMouse(): void {
-  if (connected && player.spawned && inventoryPanel!.hidden && questPanel!.hidden && characterPanel?.hidden !== false && signForm!.hidden && deathScreen?.hidden !== false)
+  if (connected && player.spawned && helpOverlay!.hidden && inventoryPanel!.hidden && questPanel!.hidden && characterPanel?.hidden !== false && signForm!.hidden && deathScreen?.hidden !== false)
     void renderer.domElement.requestPointerLock().catch(() => undefined);
 }
 
@@ -1121,7 +1194,14 @@ renderer.setAnimationLoop((time) => {
     }
   }
   updateFirstPersonCamera(camera, position, heading, pitch);
-  sky.update((timeBase + (time - timeAt) / 1000) % DAY_SECONDS, camera.position);
+  const worldTime = (timeBase + (time - timeAt) / 1000) % DAY_SECONDS;
+  sky.update(worldTime, camera.position);
+  if (connected && player.spawned) {
+    caveLighting.update(camera.position, (x, y, z) => terrain.getBlock(x, y, z), isSolid, time, worldTime, dt);
+    const held = inventory.find(item => item.id === heldId);
+    torchLighting.update(camera, currentStats?.health !== 0 && held !== undefined && torchDefs.has(held.def),
+      (x, y, z) => terrain.getBlock(x, y, z), isSolid, time);
+  }
   // Submerged eyes get a blue tint overlay and denser blue fog, but the scene stays visible through it.
   const submerged = terrain.getBlock(Math.floor(camera.position.x), Math.floor(camera.position.y), Math.floor(camera.position.z)) === 5;
   underwater.hidden = !submerged;

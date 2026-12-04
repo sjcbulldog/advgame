@@ -36,6 +36,12 @@ test('MySQL startup preserves users and authentication uses the documented contr
     await database.addUser(login, 'integration-password', 'Integration test');
     await assert.rejects(() => database.addUser(login, 'replacement-password'), /Login already exists/);
     second = await openDatabase();
+    const user = await second.findUser(login);
+    assert.equal(user.displayName, 'Integration test');
+    assert.deepEqual(user, await second.authenticate(login, 'integration-password'));
+    assert.equal(await second.findUser(login.toUpperCase()), null);
+    assert.equal(await second.findUser(login + ' '), null);
+    assert.equal(await second.findUser("' OR 1=1 --"), null);
     assert.equal((await second.authenticate(login, 'integration-password')).displayName, 'Integration test');
     assert.equal(await second.authenticate(login, 'wrong'), null);
     assert.equal(await second.authenticate("' OR 1=1 --", 'integration-password'), null);

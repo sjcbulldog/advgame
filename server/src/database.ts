@@ -16,6 +16,7 @@ export function validateUserDetails(login: string, displayName: string): void {
 export async function openDatabase(): Promise<{
   pool: Pool;
   authenticate(login: string, password: string): Promise<User | null>;
+  findUser(login: string): Promise<User | null>;
   addUser(login: string, password: string, displayName?: string, email?: string): Promise<void>;
 }> {
   const config = databaseConfig();
@@ -51,6 +52,12 @@ export async function openDatabase(): Promise<{
     supportBigNumbers: true, bigNumberStrings: true });
   return {
     pool,
+    async findUser(login) {
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        'SELECT id, display_name FROM users WHERE login = ? AND CAST(login AS BINARY) = CAST(? AS BINARY) LIMIT 1',
+        [login, login]);
+      return rows[0] ? { id: String(rows[0].id), displayName: String(rows[0].display_name) } : null;
+    },
     async addUser(login, password, displayName = login, email) {
       validateUserDetails(login, displayName);
       if (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+$/u.test(email))) {

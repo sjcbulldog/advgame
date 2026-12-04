@@ -5,15 +5,18 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
 import { validObjectLabel, validAbilities, type Abilities, signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
-import { buildingBlock, levelAt, nearBuilding, siteInCell, type Site } from './buildings.js';
+import { buildingBlock, levelAt, nearBuilding, setBuildings as setBuildingDefinitions, siteInCell, type BuildingDef, type Site } from './buildings.js';
+import { CAVE_CELL, CAVE_MAX_X_OFFSET, CAVE_MIN_Z_OFFSET, CAVE_MAX_Z_OFFSET,
+  caveAir, caveCellBounds, caveEntrance, caveFeature, caveSite, type CaveSite } from './caves.js';
 import type { CombatJournal } from './combat-journal.js';
-export { setBuildings, parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
+export { parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
 
 export const MAX_REGIONS = 4096;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 
 export const GRASS = 0, DIRT = 1, STONE = 2, LOG = 3, LEAVES = 4, WATER = 5, PLANKS = 6, WINDOW = 7, BUSH_STEM = 8, BUSH_LEAVES = 9, BERRIES = 10, SAND = 28, SNOW = 30;
+export const AMETHYST = 31, CRYSTAL = 32;
 export const WATER_LEVEL = 0;
 const TREE_RADIUS = 2;
 
@@ -51,6 +54,21 @@ export function terrainHeight(x: number, z: number, seed: number): number {
 // The building planned for a grid cell, for tests and tools.
 export function buildingSite(cx: number, cz: number, seed: number): Site | null {
   return siteInCell(cx, cz, seed, baseHeight);
+}
+
+const caveSites = new Map<string, CaveSite | undefined>();
+export function setBuildings(definitions: BuildingDef[]): void {
+  setBuildingDefinitions(definitions);
+  caveSites.clear();
+}
+
+export function naturalCaveSite(cx: number, cz: number, seed: number): CaveSite | undefined {
+  const key = `${cx},${cz},${seed}`;
+  if (!caveSites.has(key)) {
+    if (caveSites.size >= 4096) caveSites.clear();
+    caveSites.set(key, caveSite(cx, cz, seed, terrainHeight, (x, z, s) => nearBuilding(x, z, s, baseHeight)));
+  }
+  return caveSites.get(key);
 }
 
 function baseHeight(x: number, z: number, seed: number): number {
@@ -169,6 +187,17 @@ export function bushBlocks(x: number, z: number, seed: number): Map<number, numb
 export function generateRegion(p: Position, seed: number): Region {
   validatePosition(p);
   const blocks = new Uint16Array(REGION_VOLUME).fill(EMPTY);
+  const caves: CaveSite[] = [];
+  const minX = p.x * REGION_SIZE, maxX = minX + REGION_SIZE - 1;
+  const minZ = p.z * REGION_SIZE, maxZ = minZ + REGION_SIZE - 1;
+  for (let cz = Math.floor((minZ - CAVE_MAX_Z_OFFSET) / CAVE_CELL); cz <= Math.floor((maxZ - CAVE_MIN_Z_OFFSET) / CAVE_CELL); cz++) {
+    for (let cx = Math.floor((minX - CAVE_MAX_X_OFFSET) / CAVE_CELL); cx <= Math.floor(maxX / CAVE_CELL); cx++) {
+      const bounds = caveCellBounds(cx, cz, seed);
+      if (!bounds || bounds.maxX < minX || bounds.minX > maxX || bounds.maxZ < minZ || bounds.minZ > maxZ) continue;
+      const cave = naturalCaveSite(cx, cz, seed);
+      if (cave) caves.push(cave);
+    }
+  }
   for (let z = 0; z < REGION_SIZE; z++) {
     for (let x = 0; x < REGION_SIZE; x++) {
       const wx = p.x * REGION_SIZE + x, wz = p.z * REGION_SIZE + z;
@@ -176,18 +205,26 @@ export function generateRegion(p: Position, seed: number): Region {
       const desert = top > WATER_LEVEL && top <= MAX_TREE_GROUND && desertZone(wx, wz, seed);
       const trees = treeBlocks(wx, wz, seed);
       const bushes = bushBlocks(wx, wz, seed);
+      const entrance = caves.some(cave => caveEntrance(cave, wx, wz));
       for (let y = 0; y < REGION_SIZE; y++) {
         const altitude = p.y * REGION_SIZE + y;
         const index = x + REGION_SIZE * (y + REGION_SIZE * z);
         if (altitude <= top) {
           // Lake beds are dirt and high peaks are bare stone rather than grass.
-          if (altitude === top) blocks[index] = buildingBlock(wx, altitude, wz, seed, baseHeight) ?? (desert ? SAND : top < WATER_LEVEL ? DIRT : top > SNOWLESS_PEAK ? STONE : GRASS);
+          let feature: ReturnType<typeof caveFeature>;
+          for (const cave of caves) {
+            feature = caveFeature(cave, wx, altitude, wz);
+            if (feature) break;
+          }
+          if (feature) blocks[index] = feature === 'water' ? WATER : feature === 'amethyst' ? AMETHYST : CRYSTAL;
+          else if (caves.some(cave => caveAir(cave, wx, altitude, wz))) blocks[index] = EMPTY;
+          else if (altitude === top) blocks[index] = buildingBlock(wx, altitude, wz, seed, baseHeight) ?? (desert ? SAND : top < WATER_LEVEL ? DIRT : top > SNOWLESS_PEAK ? STONE : GRASS);
           else blocks[index] = altitude > top - 4 && top <= SNOWLESS_PEAK ? (desert ? SAND : DIRT) : STONE;
         } else if (altitude <= WATER_LEVEL) {
           blocks[index] = WATER;
         } else {
           const built = buildingBlock(wx, altitude, wz, seed, baseHeight);
-          const tree = built ?? trees.get(altitude) ?? bushes.get(altitude);
+          const tree = built ?? (entrance ? undefined : trees.get(altitude) ?? bushes.get(altitude));
           if (tree !== undefined) blocks[index] = tree;
           else if (altitude === top + 1 && top > SNOW_LINE) blocks[index] = SNOW;
         }
@@ -201,6 +238,7 @@ export function generateRegion(p: Position, seed: number): Region {
 // inclusive interior cell ranges. `y` is the feet level (the block above the floor).
 export interface NpcStock { id: number; object: number; label?: string; cost?: number; questRef?: string }
 export interface TownBounds { key: string; x: number; z: number; level: number; width: number; length: number; height: number }
+export interface QuestCave { key: string; x: number; z: number; ground: number }
 export interface NpcHome {
   entity: string;
   questRef?: string;
@@ -245,6 +283,7 @@ export class WorldStore {
   private journal?: { coordinator: CombatJournal; filename: string };
   private readonly npcHomeList: NpcHome[] = [];
   private readonly towns = new Map<string, TownBounds>();
+  private readonly caves = new Map<string, QuestCave>();
   private readonly signList = new Map<number, Sign>();
   private nextSignId = 1;
   private readonly regions = new Map<string, Region>();
@@ -262,6 +301,17 @@ export class WorldStore {
 
   get npcHomes(): readonly NpcHome[] { return this.npcHomeList; }
   getTown(key: string): TownBounds | undefined { return this.towns.get(key); }
+  getCave(key: string): QuestCave | undefined { return this.caves.get(key); }
+  hasCaveAt(x: number, z: number): boolean {
+    return [...this.caves.values()].some(cave => cave.x === x && cave.z === z);
+  }
+  addCave(cave: QuestCave): void {
+    if (!cave || typeof cave.key !== 'string' || !cave.key.length || cave.key.length > 1024 ||
+        ![cave.x, cave.z, cave.ground].every(v => Number.isInteger(v) && Math.abs(v) <= 1000000) ||
+        this.caves.has(cave.key) || this.caves.size >= 1024 ||
+        this.hasCaveAt(cave.x, cave.z)) throw new Error('Invalid quest cave');
+    this.caves.set(cave.key, { ...cave });
+  }
   addTown(town: TownBounds): void {
     if (!town || typeof town.key !== 'string' || !town.key.length || town.key.length > 1024 ||
         ![town.x, town.z, town.level, town.width, town.length, town.height].every(Number.isInteger) ||
@@ -375,6 +425,7 @@ export class WorldStore {
       version: 1, generator: 1, seed: this.seed,
       questInits: [...this.completedQuestInits],
       towns: [...this.towns.values()],
+      caves: [...this.caves.values()],
       npcs: this.npcHomeList,
       signs: [...this.signList.values()],
       regions: [...this.regions.values()].map(r => encodeRegion(r).toString('base64'))
@@ -413,6 +464,10 @@ export class WorldStore {
           parsed.questInits.some((key: unknown) => typeof key !== 'string' || key.length < 1 || key.length > 1024) ||
           new Set(parsed.questInits).size !== parsed.questInits.length) throw new Error('Invalid saved quest initialization');
       for (const key of parsed.questInits) world.completedQuestInits.add(key);
+    }
+    if (parsed.caves !== undefined) {
+      if (!Array.isArray(parsed.caves) || parsed.caves.length > 1024) throw new Error('Invalid saved caves');
+      for (const cave of parsed.caves) world.addCave(cave);
     }
     if (parsed.npcs !== undefined) {
       if (!Array.isArray(parsed.npcs) || parsed.npcs.length > MAX_NPC_HOMES || !parsed.npcs.every(validNpcHome)) {

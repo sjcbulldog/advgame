@@ -2,14 +2,14 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
   type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, type NpcStock } from './world.js';
+import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, AMETHYST, CRYSTAL, type NpcStock } from './world.js';
 import type { CombatJournal } from './combat-journal.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'], [SNOW, 'shovel'],
+export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [AMETHYST, 'pickaxe'], [CRYSTAL, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'], [SNOW, 'shovel'],
   ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer'])]);
 
 const FILE = 'objects.json';
@@ -174,8 +174,24 @@ export class ObjectStore {
     return [...this.objects.values()].some(item => item.userId === userId && item.questRef === questRef);
   }
 
+  createBlock(block: number, userId: string): boolean {
+    if (!Number.isInteger(block) || block < 0 || block >= BLOCK_DEF ||
+        this.inventory(userId).length >= MAX_INVENTORY || this.nextId > 0xffffffff) return false;
+    this.objects.set(this.nextId, { id: this.nextId, name: '', block, userId });
+    this.nextId++;
+    this.change();
+    return true;
+  }
+
   hasQuestRef(questRef: string): boolean {
     return [...this.objects.values()].some(item => item.questRef === questRef);
+  }
+
+  questItemPosition(questRef: string): Position | undefined {
+    const matches = [...this.objects.values()].filter(item => item.questRef === questRef);
+    const item = matches.length === 1 ? matches[0] : undefined;
+    return item?.x === undefined || item.y === undefined || item.z === undefined ? undefined :
+      { x: item.x, y: item.y, z: item.z };
   }
 
   questItemLocation(questRef: string): { x: number; z: number } | { userId: string } | { npcHome: number } | undefined {

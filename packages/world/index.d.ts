@@ -1,6 +1,10 @@
 export declare const REGION_SIZE = 16;
 export declare const REGION_VOLUME: number;
 export declare const EMPTY = 65535;
+export declare const TORCH_BASE = 33;
+export declare const TORCH_TYPES = 4;
+export declare function isTorch(type: number): boolean;
+export declare function torchNormal(type: number): Position;
 
 export interface Position {
   x: number;

@@ -36,6 +36,17 @@ Log messages go to the console and a log file: `--logfile NAME` (default
 `--clear` deletes the existing world data (world, objects, player positions and clock) at
 startup so a fresh world is generated; database accounts are kept.
 Buildings appear only as part of quest towns; none are generated randomly.
+Unexplored terrain can contain deterministic caves with a narrow surface entrance and
+a descending passage. Large caves have extensive connected chambers on multiple levels,
+mineral formations and recessed underground pools. Existing saved regions are not regenerated; newly generated
+regions use the cave generator. Mineral blocks require a pickaxe.
+
+The Weapons Shop initially offers eight free, indefinitely burning torches.
+Existing saved shops receive this stock once without replacing their other items
+or replenishing torches on every restart. Players can carry a torch for light or
+mount it on an exposed vertical face of a solid block. Mounted torches persist
+as non-solid, oriented world blocks; removing a torch or its backing block
+releases a collectible torch.
 
 `resources\adv.json` must declare `"version": "1.0"`; the server refuses to start
 with any other version. Its `"worlddir"` is the directory (created if missing, and
@@ -61,6 +72,14 @@ exits. Use `adduser <username>` to create an account, for example:
 ```text
 adduser alice
 ```
+
+Use `addinv block|object <player-login> <id>` to add one item to an existing
+account's inventory, online or offline. For example, `addinv block alice 2` gives
+Alice one stone block and `addinv object alice 8` gives her one torch with the
+default catalog. Block IDs are the `blocks[].id` values in `resources\adv.json`;
+object IDs are zero-based positions in its `objects` array. The command rejects
+unknown players or IDs and full inventories, saves the change immediately, and
+updates all connected sessions for that player.
 
 The server then prompts for Display Name, Email, Password and Confirmation Password,
 hides password input in an interactive terminal, and stores only a salted scrypt hash.
@@ -110,14 +129,32 @@ prices are restored from matching quest definitions when unambiguous. Changes to
 repopulate existing towns. World, objects and player stats are saved separately, so a crash between
 their writes can leave a purchase inconsistently saved.
 
-Quest files may define `Name` and ordered `steps`. Each step has a `type` and optional display
-`text`. `find-town` uses `town` to reference a town's `qindex`; `get-object` uses `object` to
+Quest files may define `Name`, a unique string `id` (at most 128 characters), `predecessors`,
+and ordered `steps`. Every ID in `predecessors` must name a configured quest; the quest is
+hidden and cannot be selected until that player completes all of them. Duplicate IDs, unknown
+predecessors, and cycles are rejected at startup. Older quests without an ID remain supported
+but cannot be named as predecessors. Quest initialization is not delayed by these prerequisites.
+Each step has a `type` and optional display
+`text`. `find` uses `target` to reference a town's or cave's `qindex`; `get-object` uses `object` to
 reference a contained object's `qindex`; `give-object` uses `building` to reference an NPC
 building's `qindex` and `object` to reference the specific object's `qindex`. Indices are unique
 within each quest file. Steps advance in order when the player enters the town, carries the
-specific object, or gives that object to the specified NPC while the step is active.
+specific object, or gives that object to the specified NPC while the step is active. Caves are
+discovered at their entrances, not by walking above their chambers. The direction indicator
+points to the entrance. The older `find-town`/`town` form remains accepted.
 NPCs accept gifts through their Give tab and offer them back for free. Gifts, including blocks,
 remain in `objects.json`; NPC inventory is limited to 64 items.
+Quest `init` entries can also define a cave, for example
+`{"type":"cave","name":"Beginner's Cave","qindex":2,"size":"small","contains":{"object":0,"qindex":1}}`.
+The size must be `small`, `medium`, or `large`. `contains` accepts one object or an
+array, with the same object name/index, optional label (`name`), and `qindex` as a
+building's contents. Items float in the chamber and can be targeted by `get-object`
+steps. Quest caves are placed in unexplored terrain; their initialized regions and
+objects are saved together. Existing quest items are not duplicated if a definition
+is moved to a cave.
+For older saves without cave locations, the server recovers an original location when a
+uniquely matching quest item remains in its chamber; otherwise it creates a replacement in
+unexplored terrain without moving or duplicating existing objects. A replacement may be empty.
 Selection and progress are saved per user in `quests.json`; switching quests preserves progress.
 Quest file paths and step positions identify saved progress, so renaming files or reordering
 steps changes its meaning.

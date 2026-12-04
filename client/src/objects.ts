@@ -43,14 +43,14 @@ function disposeLabel(sprite: THREE.Sprite): void {
 }
 
 // Block icons also carry their six face images, in the order used by BoxGeometry materials.
-export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[] }
+export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[]; type?: string }
 
 // Decodes the object sprites once; both the world view and the inventory panel use them.
 export async function loadObjectIcons(defs: EntityTextureData[]): Promise<ObjectIcon[]> {
   const icons: ObjectIcon[] = [];
   try {
     for (const def of defs) {
-      icons.push({ name: def.name, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
+      icons.push({ name: def.name, type: def.type, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
     }
   } catch (error) {
     for (const icon of icons) icon.bitmap.close();
@@ -59,7 +59,7 @@ export async function loadObjectIcons(defs: EntityTextureData[]): Promise<Object
   return icons;
 }
 
-const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window'], [8, 'Bush stem'], [9, 'Bush leaves'], [10, 'Berries'], [11, 'Bricks'], [28, 'Sand']]);
+const BLOCK_NAMES = new Map([[0, 'Grass'], [1, 'Dirt'], [2, 'Stone'], [3, 'Log'], [4, 'Leaves'], [5, 'Water'], [6, 'Planks'], [7, 'Window'], [8, 'Bush stem'], [9, 'Bush leaves'], [10, 'Berries'], [11, 'Bricks'], [28, 'Sand'], [31, 'Amethyst'], [32, 'Crystal']]);
 
 // Mined blocks are shown with the first 32x32 face of their texture strip.
 export async function loadBlockIcons(textures: BlockTextureData[]): Promise<Map<number, ObjectIcon>> {
@@ -161,7 +161,8 @@ export class ObjectViews {
       } else {
         const item = extrudeIcon(icon.bitmap);
         this.itemGeometry.set(def, item.geometry);
-        this.materials.set(def, new THREE.MeshStandardMaterial({ map: item.texture, transparent: true, alphaTest: 0.1, roughness: 0.8 }));
+        this.materials.set(def, new THREE.MeshStandardMaterial({ map: item.texture, transparent: true, alphaTest: 0.1, roughness: 0.8,
+          ...(icon.type === 'torch' ? { emissive: 0xffc078, emissiveMap: item.texture, emissiveIntensity: 0.8 } : {}) }));
       }
     }
   }

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EMPTY } from '@adv/protocol';
 import { loadTextures } from '../dist/resources.js';
-import { initializeTowns, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
+import { initializeCaves, initializeTowns, initializeTorchStock, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
 import { setBuildings, WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
 
@@ -17,11 +17,11 @@ test('real quest creates every building and connected roads on a common level, o
   const resources = await loadTextures();
   setBuildings(resources.buildings);
   t.after(() => setBuildings([]));
-  const quests = resources.quests.filter(entry => entry.name === 'XeroVille');
+  const quests = resources.quests.filter(entry => entry.name === 'Collinsville');
   const quest = quests[0];
-  assert.equal(quest.name, 'XeroVille');
-  assert.equal(quest.buildings.length, 6);
-  assert.equal(quest.buildings.filter(building => building.name === "Bill's House").length, 2);
+  assert.equal(quest.name, 'Collinsville');
+  assert.equal(quest.buildings.length, 4);
+  assert.ok(quest.buildings.some(building => building.name === 'Weapons Shop'));
 
   const world = new WorldStore(42);
   const [town] = initializeTowns(world, quests);
@@ -66,7 +66,7 @@ test('town placement avoids generated columns at any altitude', async t => {
   const resources = await loadTextures();
   setBuildings(resources.buildings);
   t.after(() => setBuildings([]));
-  const quests = resources.quests.filter(entry => entry.name === 'XeroVille');
+  const quests = resources.quests.filter(entry => entry.name === 'Collinsville');
   const first = initializeTowns(new WorldStore(42), quests)[0];
   const world = new WorldStore(42);
   const occupied = { x: Math.floor(first.x / 16), y: -20, z: Math.floor(first.z / 16) };
@@ -75,6 +75,48 @@ test('town placement avoids generated columns at any altitude', async t => {
   const next = initializeTowns(world, quests)[0];
   assert.notDeepEqual([next.x, next.z], [first.x, first.z]);
   assert.equal(world.getRegion(occupied).blocks[0], 28);
+});
+
+test('free torches migrate into existing shop stock once without replacing gifts or restocking on restart', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-torch-stock-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const resources = await loadTextures();
+  const torch = resources.objects.findIndex(object => object.type === 'torch');
+  const objects = await ObjectStore.open(directory, resources.objects.map(object => object.name), resources.objects.map(object => object.type));
+  const world = new WorldStore(42);
+  setBuildings([]);
+  initializeTowns(world, resources.quests, objects);
+  const home = world.npcHomes.find(home => home.stock?.some(item => item.object === torch));
+  const count = home.stock.length;
+  assert.equal(initializeTorchStock(world, resources.quests, objects, torch), true);
+  assert.equal(home.stock.length, count);
+  home.stock = [];
+  assert.equal(initializeTorchStock(world, resources.quests, objects, torch), false);
+  assert.equal(home.stock.length, 0);
+
+  const old = new WorldStore(42);
+  initializeTowns(old, resources.quests, objects);
+  const shop = old.npcHomes.find(home => home.stock?.some(item => item.object === torch));
+  shop.stock = undefined;
+  shop.initialStock = undefined;
+  shop.gives = { object: 0, label: 'Original gift', questRef: 'original-gift' };
+  objects.createItem(0, { userId: 'alice' });
+  const giftId = objects.inventory('alice')[0].id;
+  const homeId = old.npcHomes.indexOf(shop) + 1;
+  objects.giveNpc('alice', giftId, homeId, [1]);
+  assert.equal(initializeTorchStock(old, resources.quests, objects, torch), true);
+  assert.equal(shop.gives, undefined);
+  assert.equal(shop.stock[0].questRef, 'original-gift');
+  assert.equal(shop.stock.filter(item => item.object === torch).length, count);
+  assert.ok(shop.stock.every(item => item.id !== 2), 'preserves existing NPC gift slot');
+  assert.equal(shop.initialStock.length, count + 1);
+  shop.stock = shop.stock.filter(item => item.object !== torch);
+  const filename = path.join(directory, 'world.gz');
+  await old.save(filename);
+  const resumed = await WorldStore.load(filename, 0);
+  assert.equal(initializeTorchStock(resumed, resources.quests, objects, torch), false);
+  assert.equal(resumed.npcHomes[homeId - 1].stock.length, 1);
+  await objects.save();
 });
 
 test('quest files resolve relative to the manifest and preserve init order', async t => {
@@ -100,6 +142,34 @@ test('quest files resolve relative to the manifest and preserve init order', asy
   await assert.rejects(() => loadQuests(directory, ['a.json'], [def], blocks), /road material/);
   await writeFile(path.join(directory, 'a.json'), JSON.stringify({ init: [{ type: 'castle' }] }));
   await assert.rejects(() => loadQuests(directory, ['a.json'], [def], blocks), /Unsupported quest init/);
+});
+
+test('quest IDs and predecessor references are validated across files', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-prerequisites-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const write = (file, quest) => writeFile(path.join(directory, file), JSON.stringify({ init: [], ...quest }));
+  const load = async () => {
+    const definitions = [];
+    await loadQuests(directory, ['b.json', 'a.json'], [], new Map(), [], definitions);
+    return definitions;
+  };
+  await write('a.json', { id: 'first' });
+  await write('b.json', { id: 'second', predecessors: ['first'] });
+  const definitions = await load();
+  assert.deepEqual(definitions.map(q => [q.id, q.predecessors]), [['second', ['first']], ['first', undefined]]);
+  await write('b.json', { id: 'first' });
+  await assert.rejects(load, /Duplicate quest id/);
+  await write('b.json', { id: 'second', predecessors: ['missing'] });
+  await assert.rejects(load, /Unknown quest predecessor/);
+  await write('b.json', { id: 'second', predecessors: ['first', 'first'] });
+  await assert.rejects(load, /Invalid predecessors/);
+  await write('b.json', { id: 'second', predecessors: ['second'] });
+  await assert.rejects(load, /Cyclic quest predecessors/);
+  await write('b.json', { id: 'second', predecessors: ['first'] });
+  await write('a.json', { id: 'first', predecessors: ['second'] });
+  await assert.rejects(load, /Cyclic quest predecessors/);
+  await write('a.json', { id: '' });
+  await assert.rejects(load, /Invalid id/);
 });
 
 test('a building that contains an object gives it to its NPC, or floats it when there is none', async t => {
@@ -187,7 +257,7 @@ test('quest steps resolve qindices and reject unknown or duplicate targets', asy
     const towns = await loadQuests(directory, ['a.json'], [def], new Map([['stone', 2]]), ['Sword'], definitions);
     return { towns, definitions };
   };
-  await write([entry], [{ type: 'find-town', town: 0, text: 'Find it' }, { type: 'get-object', object: 1, text: 'Take it' },
+  await write([entry], [{ type: 'find', target: 0, text: 'Find it' }, { type: 'get-object', object: 1, text: 'Take it' },
     { type: 'give-object', building: 2, object: 1 }]);
   const { towns, definitions } = await load();
   assert.equal(definitions[0].name, 'Quest');
@@ -201,7 +271,7 @@ test('quest steps resolve qindices and reject unknown or duplicate targets', asy
   await assert.rejects(load, /Unknown give-object object/);
   await write([entry], [{ type: 'give-object', building: 0, object: 1 }]);
   await assert.rejects(load, /Unknown give-object target/);
-  await write([entry], [{ type: 'find-town', qindex: 0 }]);
+  await write([entry], [{ type: 'find', qindex: 0 }]);
   await assert.rejects(load, /Quest steps must use/);
   const noNpc = { ...def, npc: undefined };
   await write([entry], [{ type: 'give-object', building: 2, object: 1 }]);
@@ -220,7 +290,7 @@ test('older towns and named NPC quest items migrate without regenerating the wor
     type: 'town', name: 'Town', qindex: 0, road: ['stone'], buildings: [
       { id: 2, name: 'Shop', contains: { object: 0, name: 'Quest sword', qindex: 1 } }, { id: 2, name: 'Other shop', qindex: 2 }
     ]
-  }], steps: [{ type: 'find-town', town: 0 }, { type: 'get-object', object: 1 }, { type: 'give-object', building: 2, object: 1 }] }));
+  }], steps: [{ type: 'find', target: 0 }, { type: 'get-object', object: 1 }, { type: 'give-object', building: 2, object: 1 }] }));
   const towns = await loadQuests(directory, ['a.json'], [def], new Map([['stone', 2]]), ['Sword']);
   const objects = await ObjectStore.open(directory, ['Sword']);
   const world = new WorldStore(42);

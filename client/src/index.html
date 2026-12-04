@@ -67,6 +67,32 @@
       </div>
       <footer><span class="dot"></span> <span id="coordinates"></span><button id="disconnect" type="button" hidden>Disconnect</button></footer>
     </main>
+    <div id="help-overlay" hidden>
+      <section id="help" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <h2 id="help-title">Controls</h2>
+        <h3>Keyboard</h3>
+        <dl>
+          <dt>W / A / S / D</dt><dd>Move forward, left, backward, or right</dd>
+          <dt>Left / Right arrows</dt><dd>Turn left or right</dd>
+          <dt>Space</dt><dd>Jump; double-press to toggle flying; hold to rise while flying</dd>
+          <dt>Left Shift</dt><dd>Descend while flying</dd>
+          <dt>I / H / Q</dt><dd>Open inventory / character / quests</dd>
+          <dt>M</dt><dd>Toggle music</dd>
+          <dt>Escape</dt><dd>Release the mouse; close this help</dd>
+          <dt>?</dt><dd>Open or close this help</dd>
+        </dl>
+        <h3>Mouse</h3>
+        <dl>
+          <dt>Click the view</dt><dd>Capture the mouse; move it to look around</dd>
+          <dt>Left-click</dt><dd>Attack an entity, mine, place a block or item, or create a sign</dd>
+          <dt>Right-click</dt><dd>Talk to an NPC, use a door, or remove a wall torch</dd>
+          <dt>In inventory</dt><dd>Left-click to hold or put away an item; right-click to drop one</dd>
+          <dt>Torches</dt><dd>Hold for light; left-click an exposed vertical wall to mount</dd>
+          <dt>In quests / NPC dialogs</dt><dd>Click a quest to select it, or use the NPC tabs to buy or give items</dd>
+        </dl>
+        <button id="help-close" type="button">Close</button>
+      </section>
+    </div>
     <script type="importmap">
       {
         "imports": {
