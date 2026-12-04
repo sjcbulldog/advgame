@@ -48,6 +48,8 @@ export class PlayerStatsStore {
     return new PlayerStatsStore(filename, stats, random, journal);
   }
 
+  has(userId: string): boolean { return this.stats.has(userId); }
+
   // A new player gets random abilities, full health and the starting gold.
   get(userId: string): PlayerStats {
     let stats = this.stats.get(userId);

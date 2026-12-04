@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EMPTY, BLOCK_DEF } from '@adv/protocol';
+import { EMPTY, BLOCK_DEF, emptyEquipment } from '@adv/protocol';
 import { ObjectStore } from '../dist/objects.js';
 import { dropPosition } from '../dist/drop.js';
 import { WorldStore } from '../dist/world.js';
@@ -56,6 +56,45 @@ test('dropping transfers exactly one owned item, clears its held state, persists
   assert.equal(restored.inventory('2').length, 2);
   assert.equal(restored.drop('2', 3, at), true);
   assert.ok(restored.near({ x: 0, y: 0, z: 0 }, 2).some(item => item.def === (BLOCK_DEF | 1)));
+});
+
+test('equipment preserves legacy hands, swaps and unequips, and clears on every ownership transfer', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-equipment-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(path.join(directory, 'objects.json'), JSON.stringify({ nextId: 7, held: { '1': 1 }, objects: [
+    ...[1, 2, 3, 4, 5].map(id => ({ id, name: 'hammer', userId: '1' })),
+    { id: 6, name: 'hammer', userId: '2' }
+  ] }));
+  const objects = await ObjectStore.open(directory, ['hammer']);
+  assert.equal(objects.equipment('1').hands, 1);
+  assert.equal(objects.setEquipped('1', 'head', 6), false);
+  assert.equal(objects.setEquipped('1', 'head', 2), true);
+  objects.setEquipped('1', 'head', 3);
+  assert.equal(objects.inventory('1').length, 5, 'swaps retain ownership of the previous item');
+  assert.equal(objects.equipment('1').head, 3);
+  objects.setEquipped('1', 'torso', 4);
+  objects.setEquipped('1', 'feet', 5);
+  await objects.save();
+  const restored = await ObjectStore.open(directory, ['hammer']);
+  assert.deepEqual(restored.equipment('1'), { head: 3, hands: 1, torso: 4, trunk: 0, feet: 5 });
+  assert.equal(restored.drop('1', 3, { x: 0, y: 5, z: 0 }), true);
+  assert.equal(restored.equipment('1').head, 0);
+  assert.ok(restored.giveNpc('1', 4, 1, []));
+  assert.equal(restored.equipment('1').torso, 0);
+  assert.ok(restored.consume('1', 5));
+  assert.equal(restored.equipment('1').feet, 0);
+  restored.setEquipped('1', 'trunk', 2);
+  restored.setEquipped('1', 'trunk', 0);
+  assert.equal(restored.equipment('1').trunk, 0);
+  restored.setEquipped('1', 'trunk', 2);
+  restored.validateEquipment(() => 'hands');
+  assert.equal(restored.equipment('1').trunk, 0, 'catalog changes return incompatible equipment to inventory');
+  restored.setEquipped('1', 'head', 2);
+  assert.equal(restored.dropPlayerInventory('1', { x: 0, y: 5, z: 0 }), 2);
+  assert.deepEqual(restored.equipment('1'), emptyEquipment());
+  assert.deepEqual(restored.equipment('2'), emptyEquipment());
+  await restored.save();
+  assert.deepEqual((await ObjectStore.open(directory, ['hammer'])).equipment('1'), emptyEquipment());
 });
 
 test('death inventory transfers retain IDs, blocks, labels and quest references across restart', async t => {

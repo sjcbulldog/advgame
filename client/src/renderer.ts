@@ -12,7 +12,7 @@ import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, Npc
 import { Sky, DAY_SECONDS } from './sky.js';
 import { CaveLighting } from './cave-lighting.js';
 import { TorchLighting } from './torch-lighting.js';
-import { isTorch } from '@adv/world';
+import { isTorch, EQUIPMENT_SLOTS, emptyEquipment } from '@adv/world';
 import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
@@ -202,7 +202,8 @@ let respawnY: number | undefined;
 let heading = 0;
 let pitch = 0;
 let lastSwing = 0;
-let inventoryTab: 'objects' | 'blocks' = 'objects';
+let inventoryTab: 'objects' | 'blocks' | 'equipped' = 'objects';
+let equipment = emptyEquipment();
 const cameraOffset = new THREE.Vector3(0, 0, 1);
 const playerView = createPlayerView();
 const audio = new GameAudio();
@@ -215,7 +216,8 @@ let player = new GroundedPlayer(position, (x, y, z) => terrain.getBlock(x, y, z)
 
 const tabObjects = document.getElementById('tab-objects');
 const tabBlocks = document.getElementById('tab-blocks');
-if (!tabObjects || !tabBlocks) throw new Error('Missing inventory tabs');
+const tabEquipped = document.getElementById('tab-equipped');
+if (!tabObjects || !tabBlocks || !tabEquipped) throw new Error('Missing inventory tabs');
 let heldId: number | undefined;
 
 const drawIcon = (icon: ObjectIcon): HTMLCanvasElement => {
@@ -323,24 +325,24 @@ const renderInventory = (): void => {
   const firstOf = new Map<string, number>();
   const defOf = new Map<string, number>();
   const groupOf = (item: InventoryData) => `${item.def}|${objectLabels.get(item.id) ?? ''}`;
+  const equippedIds = new Set(Object.values(equipment));
   for (const item of inventory) {
+    if (equippedIds.has(item.id)) continue;
     const group = groupOf(item);
     counts.set(group, (counts.get(group) ?? 0) + 1);
     defOf.set(group, item.def);
     if (!firstOf.has(group)) firstOf.set(group, item.id);
   }
-  const heldItem = inventory.find(item => item.id === heldId);
-  const heldGroup = heldItem && groupOf(heldItem);
-  for (const [group, count] of counts) {
+  for (const [group, count] of inventoryTab === 'equipped' ? [] : counts) {
     const def = defOf.get(group)!;
     const icon = objectIcons.get(def);
     if (!icon || Boolean(def & BLOCK_DEF) !== (inventoryTab === 'blocks')) continue;
     const row = document.createElement('li');
-    if (group === heldGroup) row.className = 'held';
     row.addEventListener('click', () => {
-      heldId = group === heldGroup ? undefined : firstOf.get(group);
-      void window.adv.hold(heldId ?? 0).catch(() => undefined);
-      renderInventory();
+      const item = firstOf.get(group);
+      if (item !== undefined) void window.adv.equip(icon.equip ?? 'hands', item).catch(error => {
+        status.textContent = (error as Error).message;
+      });
     });
     row.addEventListener('contextmenu', event => {
       event.preventDefault();
@@ -354,9 +356,41 @@ const renderInventory = (): void => {
     row.append(drawIcon(icon), count > 1 ? `${name} x${count}` : name);
     inventoryList.append(row);
   }
+  if (inventoryTab === 'equipped') for (const slot of EQUIPMENT_SLOTS) {
+    const row = document.createElement('li');
+    row.dataset.slot = slot;
+    const label = document.createElement('strong');
+    label.textContent = `${slot[0].toUpperCase()}${slot.slice(1)}: `;
+    row.append(label);
+    const item = inventory.find(item => item.id === equipment[slot]);
+    const icon = item && objectIcons.get(item.def);
+    if (item && icon) {
+      row.className = 'equipped';
+      row.append(drawIcon(icon), objectLabels.get(item.id) ?? icon.name);
+      row.title = 'Left-click to unequip; right-click to drop';
+      row.addEventListener('click', () => {
+        void window.adv.equip(slot, 0).catch(error => { status.textContent = (error as Error).message; });
+      });
+      row.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        if (!connected || !player.spawned) return;
+        void updateStream().then(() => window.adv.drop(item.id)).catch(error => {
+          status.textContent = (error as Error).message;
+        });
+      });
+    } else {
+      row.append('Empty');
+      row.className = 'empty-slot';
+    }
+    inventoryList.append(row);
+  }
   inventoryEmpty.hidden = inventoryList.childElementCount > 0;
   tabObjects.classList.toggle('active', inventoryTab === 'objects');
   tabBlocks.classList.toggle('active', inventoryTab === 'blocks');
+  tabEquipped.classList.toggle('active', inventoryTab === 'equipped');
+  for (const [tab, name] of [[tabObjects, 'objects'], [tabBlocks, 'blocks'], [tabEquipped, 'equipped']] as const) {
+    tab.setAttribute('aria-selected', String(inventoryTab === name));
+  }
   renderHand();
 }
 
@@ -676,6 +710,7 @@ window.adv.onStatus(message => {
     objectIcons = new Map();
     worldObjects = [];
     inventory = [];
+    equipment = emptyEquipment();
     heldId = undefined;
     renderHand();
     inventoryPanel.hidden = true;
@@ -747,6 +782,12 @@ window.adv.onNpcInventory(data => {
 });
 window.adv.onHeld(item => {
   heldId = item || undefined;
+  equipment.hands = item;
+  renderInventory();
+});
+window.adv.onEquipment(slots => {
+  equipment = slots;
+  heldId = slots.hands || undefined;
   renderInventory();
 });
 window.adv.onInventory(items => {
@@ -872,6 +913,7 @@ document.addEventListener('mousemove', event => {
 });
 tabObjects.addEventListener('click', () => { inventoryTab = 'objects'; renderInventory(); });
 tabBlocks.addEventListener('click', () => { inventoryTab = 'blocks'; renderInventory(); });
+tabEquipped.addEventListener('click', () => { inventoryTab = 'equipped'; renderInventory(); });
 renderer.domElement.addEventListener('mousedown', event => {
   if (event.button !== 0 && event.button !== 2) return;
   if (!connected || !player.spawned || document.pointerLockElement !== renderer.domElement) return;

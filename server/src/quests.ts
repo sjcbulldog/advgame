@@ -6,17 +6,20 @@ import { CELL, interiorOf, siteBlock, type BuildingDef, type Site } from './buil
 import { rollAbilities } from './stats.js';
 import { log } from './logger.js';
 import { buildingSite, DIRT, GRASS, MAX_REGIONS, naturalCaveSite, terrainHeight, WorldStore } from './world.js';
-import { CAVE_CELL, caveBounds, type CaveSize, type CaveSite } from './caves.js';
+import { CAVE_CELL, CAVE_MAX_X_OFFSET, CAVE_MIN_Z_OFFSET, CAVE_MAX_Z_OFFSET, caveBounds, caveLootLocations, type CaveSize, type CaveSite } from './caves.js';
 
 export interface TownInit {
   key: string;
   name: string;
   roads: number[];
+  constraint?: PlacementConstraint;
   buildings: { name: string; def: BuildingDef; questRef?: string; contains?: QuestItem | QuestItem[] }[];
 }
 export interface CaveInit {
   key: string; name: string; size: CaveSize; questRef?: string; contains?: QuestItem | QuestItem[];
+  constraint?: PlacementConstraint;
 }
+export interface PlacementConstraint { anchor: string; operator: 'lt' | 'gt'; distance: number }
 export interface QuestItem { object: number; label?: string; cost?: number; questRef?: string }
 export interface QuestDefinition {
   key: string; name: string; id?: string; predecessors?: string[];
@@ -31,6 +34,20 @@ function validQuestId(id: unknown): id is string {
 function questRef(key: string, index: unknown): string {
   if (!Number.isInteger(index) || (index as number) < 0 || (index as number) > 0xffffffff) throw new Error('Invalid quest qindex');
   return JSON.stringify([key, index]);
+}
+
+function parseConstraint(raw: unknown, questKey: string): { constraint?: PlacementConstraint } {
+  if (raw === undefined) return {};
+  const value = raw as { anchor?: unknown; operator?: unknown; distance?: unknown };
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      (value.operator !== 'lt' && value.operator !== 'gt') ||
+      typeof value.distance !== 'number' || !Number.isFinite(value.distance) || value.distance < 0) {
+    throw new Error(`Invalid placement constraint in quest "${questKey}"`);
+  }
+  if (value.anchor !== 'spawn' && (typeof value.anchor !== 'number' || !Number.isInteger(value.anchor) ||
+      value.anchor < 0 || value.anchor > 0xffffffff)) throw new Error(`Invalid constraint anchor in quest "${questKey}"`);
+  return { constraint: { anchor: value.anchor === 'spawn' ? 'spawn' : questRef(questKey, value.anchor),
+    operator: value.operator, distance: value.distance } };
 }
 
 export async function loadQuests(directory: string, raw: unknown, buildings: BuildingDef[],
@@ -70,6 +87,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
       throw new Error(`Invalid predecessors in quest "${filename}"`);
     }
     const targets = new Map<string, { type: 'find' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }>();
+    const features: (TownInit | CaveInit)[] = [];
     const addTarget = (index: unknown, target: { type: 'find' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }) => {
       if (index === undefined) return;
       const ref = questRef(questKey, index);
@@ -94,7 +112,10 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
             targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
           }
         }
-        caves.push({ key, name: entry.name, size: entry.size, ...(ref ? { questRef: ref } : {}), ...parsed });
+        const cave: CaveInit = { key, name: entry.name, size: entry.size, ...(ref ? { questRef: ref } : {}),
+          ...parseConstraint(entry.constraint, questKey), ...parsed };
+        caves.push(cave);
+        features.push(cave);
         continue;
       }
       if (entry.road !== undefined && entry.roads !== undefined) throw new Error(`Town "${entry.name}" has both road and roads`);
@@ -130,8 +151,30 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
       });
       const townKey = JSON.stringify([questKey, index]);
       addTarget(entry.qindex, { type: 'find', target: townKey, name: entry.name });
-      result.push({ key: townKey, name: entry.name, roads: materials, buildings: townBuildings });
+      const town: TownInit = { key: townKey, name: entry.name, roads: materials, buildings: townBuildings,
+        ...parseConstraint(entry.constraint, questKey) };
+      result.push(town);
+      features.push(town);
     }
+    for (const feature of features) {
+      const constraint = feature.constraint;
+      if (!constraint || constraint.anchor === 'spawn') continue;
+      const anchor = targets.get(constraint.anchor);
+      if (!anchor || anchor.type !== 'find') throw new Error(`Constraint anchor must name a town or cave qindex in "${filename}"`);
+      constraint.anchor = anchor.target;
+    }
+    const featuresByKey = new Map(features.map(feature => [feature.key, feature]));
+    const visitingFeatures = new Set<string>(), visitedFeatures = new Set<string>();
+    const validateConstraint = (feature: TownInit | CaveInit): void => {
+      if (visitingFeatures.has(feature.key)) throw new Error(`Cyclic placement constraints in quest "${filename}"`);
+      if (visitedFeatures.has(feature.key)) return;
+      visitingFeatures.add(feature.key);
+      const anchor = feature.constraint?.anchor;
+      if (anchor && anchor !== 'spawn') validateConstraint(featuresByKey.get(anchor)!);
+      visitingFeatures.delete(feature.key);
+      visitedFeatures.add(feature.key);
+    };
+    for (const feature of features) validateConstraint(feature);
     const steps = quest.steps ?? [];
     if (!Array.isArray(steps) || steps.length > 256) throw new Error(`Invalid steps in quest "${filename}"`);
     const definition: QuestDefinition = { key: questKey, name: questName,
@@ -204,6 +247,62 @@ interface TownSite { name: string; x: number; z: number; level: number }
 interface Placement { building: TownInit['buildings'][number]; index: number; dx: number; dz: number }
 interface TownLayout { width: number; length: number; rowZ: number[]; placements: Placement[]; roadX?: number }
 
+interface HorizontalPosition { x: number; z: number }
+// Saved town/cave metadata limits feature coordinates to one million blocks.
+const MIN_BLOCK = -1000000;
+const MAX_BLOCK = 1000000;
+
+function constraintAnchor(world: WorldStore, constraint?: PlacementConstraint): HorizontalPosition | undefined {
+  if (!constraint) return undefined;
+  if (constraint.anchor === 'spawn') return { x: 0.5, z: 0.5 };
+  const town = world.getTown(constraint.anchor);
+  if (town) return { x: town.x + town.width / 2, z: town.z + town.length / 2 };
+  const cave = world.getCave(constraint.anchor);
+  if (cave) return { x: cave.x + 0.5, z: cave.z + 0.5 };
+  throw new Error(`Placement constraint anchor ${constraint.anchor} has no saved location`);
+}
+
+function meetsConstraint(position: HorizontalPosition, anchor: HorizontalPosition | undefined,
+  constraint?: PlacementConstraint): boolean {
+  if (!constraint || !anchor) return true;
+  const distance = Math.hypot(position.x - anchor.x, position.z - anchor.z);
+  return constraint.operator === 'lt' ? distance < constraint.distance : distance > constraint.distance;
+}
+
+function inWorld(minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+  return minX >= MIN_BLOCK && minZ >= MIN_BLOCK && maxX <= MAX_BLOCK && maxZ <= MAX_BLOCK;
+}
+
+// Keep the original ring order for unconstrained features. Distant searches sample
+// ring edges rather than visiting an unbounded number of cells inside each ring.
+function* placementCells(spacing: number, firstRing: number, anchor?: HorizontalPosition,
+  constraint?: PlacementConstraint, offsetX = 0, offsetZ = 0): Generator<HorizontalPosition> {
+  const originX = anchor ? Math.round((anchor.x - offsetX) / spacing) || 0 : 0;
+  const originZ = anchor ? Math.round((anchor.z - offsetZ) / spacing) || 0 : 0;
+  const farthest = anchor ? Math.hypot(Math.max(anchor.x - MIN_BLOCK, MAX_BLOCK - anchor.x),
+    Math.max(anchor.z - MIN_BLOCK, MAX_BLOCK - anchor.z)) : 0;
+  if (constraint?.operator === 'gt' && constraint.distance >= farthest) return;
+  const start = constraint?.operator === 'gt' ? Math.max(0, Math.floor(constraint.distance / spacing / Math.SQRT2) - 1)
+    : anchor ? 0 : firstRing;
+  const end = anchor ? Math.min(start + 30, constraint?.operator === 'lt'
+    ? Math.ceil(constraint.distance / spacing) + 1 : start + 30) : 30;
+  for (let ring = start; ring <= end; ring++) {
+    const step = anchor ? Math.max(1, Math.ceil(ring / 64)) : 1;
+    for (let dz = -ring; dz <= ring; dz = Math.min(dz + step, ring)) {
+      if (Math.abs(dz) === ring) {
+        for (let dx = -ring; dx <= ring; dx = Math.min(dx + step, ring)) {
+          yield { x: originX + dx, z: originZ + dz };
+          if (dx === ring) break;
+        }
+      } else {
+        yield { x: originX - ring, z: originZ + dz };
+        yield { x: originX + ring, z: originZ + dz };
+      }
+      if (dz === ring) break;
+    }
+  }
+}
+
 // Up to 8 buildings stand in one row; larger towns use a square grid, each row with its own road.
 // A grid also gets a cross road down the middle, at right angles to the rows' roads, joining them.
 function layoutTown(town: TownInit): TownLayout {
@@ -234,11 +333,14 @@ function layoutTown(town: TownInit): TownLayout {
 }
 function findTownSite(world: WorldStore, town: TownInit): TownSite {
   const { width, length } = layoutTown(town);
+  const anchor = constraintAnchor(world, town.constraint);
+  const spacing = anchor ? REGION_SIZE : CELL;
   // Prefer dry land; if no flat dry site exists (large towns), accept shallow lakes, which get filled in.
-  for (const minGround of [1, -6]) for (let ring = 2; ring <= 30; ring++) {
-    for (let dz = -ring; dz <= ring; dz++) for (let dx = -ring; dx <= ring; dx++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-      const x = dx * CELL, z = dz * CELL, maxX = x + width - 1, maxZ = z + length - 1;
+  for (const minGround of [1, -6]) {
+    for (const cell of placementCells(spacing, 2, anchor, town.constraint, width / 2, length / 2)) {
+      const x = cell.x * spacing, z = cell.z * spacing, maxX = x + width - 1, maxZ = z + length - 1;
+      if (!inWorld(x, z, maxX, maxZ) ||
+          !meetsConstraint({ x: x + width / 2, z: z + length / 2 }, anchor, town.constraint)) continue;
       if (world.hasGeneratedColumns(x, z, maxX, maxZ)) continue;
       let collision = false;
       for (let cz = Math.floor((z - 3) / CELL); cz <= Math.floor((maxZ + 3) / CELL) && !collision; cz++) {
@@ -265,7 +367,7 @@ function findTownSite(world: WorldStore, town: TownInit): TownSite {
       return { name: town.name, x, z, level };
     }
   }
-  throw new Error(`Could not find unexplored terrain for town "${town.name}"`);
+  throw new Error(`Could not find unexplored terrain for town "${town.name}"${town.constraint ? ' satisfying its placement constraint' : ''}`);
 }
 
 function createTown(world: WorldStore, town: TownInit, location: TownSite, objects?: ObjectStore): void {
@@ -347,6 +449,39 @@ export function initializeTowns(world: WorldStore, quests: TownInit[], objects?:
   return created;
 }
 
+export function initializeQuestFeatures(world: WorldStore, towns: TownInit[], caves: CaveInit[], objects: ObjectStore):
+  { towns: TownSite[]; caves: CaveSite[] } {
+  const features = new Map<string, { feature: TownInit | CaveInit; type: 'town' | 'cave' }>([
+    ...towns.map(feature => [feature.key, { feature, type: 'town' as const }] as const),
+    ...caves.map(feature => [feature.key, { feature, type: 'cave' as const }] as const)
+  ]);
+  const ordered: { feature: TownInit | CaveInit; type: 'town' | 'cave' }[] = [];
+  const visiting = new Set<string>(), visited = new Set<string>();
+  const visit = (key: string): void => {
+    if (visited.has(key)) return;
+    if (visiting.has(key)) throw new Error('Cyclic placement constraints');
+    const entry = features.get(key);
+    if (!entry) {
+      if (world.getTown(key) || world.getCave(key)) return;
+      throw new Error(`Unknown placement constraint anchor ${key}`);
+    }
+    visiting.add(key);
+    const saved = entry.type === 'town' ? world.hasQuestInit(key) : world.getCave(key);
+    const anchor = entry.feature.constraint?.anchor;
+    if (!saved && anchor && anchor !== 'spawn') visit(anchor);
+    visiting.delete(key);
+    visited.add(key);
+    ordered.push(entry);
+  };
+  for (const key of features.keys()) visit(key);
+  const created: { towns: TownSite[]; caves: CaveSite[] } = { towns: [], caves: [] };
+  for (const { feature, type } of ordered) {
+    if (type === 'town') created.towns.push(...initializeTowns(world, [feature as TownInit], objects));
+    else created.caves.push(...initializeCaves(world, [feature as CaveInit], objects));
+  }
+  return created;
+}
+
 export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: ObjectStore): CaveSite[] {
   const created: CaveSite[] = [];
   for (const cave of caves) {
@@ -358,15 +493,20 @@ export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: O
       for (const item of cave.contains ? Array.isArray(cave.contains) ? cave.contains : [cave.contains] : []) {
         const at = item.questRef && objects.questItemPosition(item.questRef);
         if (!at) continue;
-        const candidate = naturalCaveSite(Math.floor(at.x / CAVE_CELL), Math.floor(at.z / CAVE_CELL), world.seed);
-        if (candidate && candidate.size === cave.size && candidate.centerX === at.x &&
-            candidate.floor === at.y && candidate.z === at.z &&
-            world.getLoadedBlock(at) === EMPTY &&
-            world.getLoadedBlock({ ...at, y: at.y - 1 }) !== undefined &&
-            world.getLoadedBlock({ ...at, y: at.y - 1 }) !== EMPTY &&
-            world.getLoadedBlock({ x: candidate.x, y: candidate.ground + 1, z: candidate.z }) === EMPTY &&
-            !world.hasCaveAt(candidate.x, candidate.z)) {
-          candidates.set(`${candidate.x},${candidate.z}`, candidate);
+        for (let cx = Math.floor((at.x - CAVE_MAX_X_OFFSET) / CAVE_CELL); cx <= Math.floor(at.x / CAVE_CELL); cx++) {
+          for (let cz = Math.floor((at.z - CAVE_MAX_Z_OFFSET) / CAVE_CELL); cz <= Math.floor((at.z - CAVE_MIN_Z_OFFSET) / CAVE_CELL); cz++) {
+            const candidate = naturalCaveSite(cx, cz, world.seed);
+            if (!candidate || candidate.size !== cave.size) continue;
+            const locations = [{ x: candidate.centerX, y: candidate.floor, z: candidate.z }, ...caveLootLocations(candidate, world.seed)];
+            if (locations.some(p => p.x === at.x && p.y === at.y && p.z === at.z) &&
+                world.getLoadedBlock(at) === EMPTY &&
+                world.getLoadedBlock({ ...at, y: at.y - 1 }) !== undefined &&
+                world.getLoadedBlock({ ...at, y: at.y - 1 }) !== EMPTY &&
+                world.getLoadedBlock({ x: candidate.x, y: candidate.ground + 1, z: candidate.z }) === EMPTY &&
+                !world.hasCaveAt(candidate.x, candidate.z)) {
+              candidates.set(`${candidate.x},${candidate.z}`, candidate);
+            }
+          }
         }
       }
       if (candidates.size === 1) {
@@ -378,18 +518,18 @@ export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: O
       }
       log.warning(`Could not recover cave "${cave.name}"; creating a replacement without moving existing objects`);
     }
-    for (let ring = 1; ring <= 30 && !site; ring++) {
-      for (let dz = -ring; dz <= ring && !site; dz++) for (let dx = -ring; dx <= ring; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-        const candidate = naturalCaveSite(dx, dz, world.seed);
-        if (!candidate || candidate.size !== cave.size) continue;
-        const bounds = caveBounds(candidate);
-        if (world.hasGeneratedColumns(bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ)) continue;
-        site = candidate;
-        break;
-      }
+    const anchor = constraintAnchor(world, cave.constraint);
+    for (const cell of placementCells(CAVE_CELL, 1, anchor, cave.constraint, 16, 32)) {
+      const candidate = naturalCaveSite(cell.x, cell.z, world.seed);
+      if (!candidate || candidate.size !== cave.size) continue;
+      if (!meetsConstraint({ x: candidate.x + 0.5, z: candidate.z + 0.5 }, anchor, cave.constraint)) continue;
+      const bounds = caveBounds(candidate);
+      if (!inWorld(bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ)) continue;
+      if (world.hasGeneratedColumns(bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ)) continue;
+      site = candidate;
+      break;
     }
-    if (!site) throw new Error(`Could not find unexplored terrain for cave "${cave.name}"`);
+    if (!site) throw new Error(`Could not find unexplored terrain for cave "${cave.name}"${cave.constraint ? ' satisfying its placement constraint' : ''}`);
     const bounds = caveBounds(site);
     const minRX = Math.floor(bounds.minX / REGION_SIZE), maxRX = Math.floor(bounds.maxX / REGION_SIZE);
     const minRZ = Math.floor(bounds.minZ / REGION_SIZE), maxRZ = Math.floor(bounds.maxZ / REGION_SIZE);
@@ -399,10 +539,13 @@ export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: O
     for (let x = minRX; x <= maxRX; x++) for (let z = minRZ; z <= maxRZ; z++) for (let y = minRY; y <= maxRY; y++) {
       world.getRegion({ x, y, z });
     }
-    const at = { x: site.centerX, y: site.floor, z: site.z };
-    if (world.getBlock(at) !== EMPTY || world.getBlock({ ...at, y: at.y - 1 }) === EMPTY) {
-      throw new Error(`Invalid cave chamber for "${cave.name}"`);
-    }
+    const locations = caveLootLocations(site, world.seed).filter(at => {
+      const below = world.getLoadedBlock({ ...at, y: at.y - 1 });
+      return world.getLoadedBlock(at) === EMPTY && world.getLoadedBlock({ ...at, y: at.y + 1 }) === EMPTY &&
+        below !== undefined && below !== EMPTY && below !== 5;
+    });
+    if (!locations.length) throw new Error(`Invalid cave chamber for "${cave.name}"`);
+    let placed = 0;
     for (const item of initialized ? [] : cave.contains ? Array.isArray(cave.contains) ? cave.contains : [cave.contains] : []) {
       const alreadyExists = item.questRef && (objects.hasQuestRef(item.questRef) ||
         world.npcHomes.some(home => [...(home.gives ? [home.gives] : home.stock ?? []), ...(home.initialStock ?? [])]
@@ -411,6 +554,7 @@ export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: O
         log.warning(`Quest item ${item.questRef} already exists; not placing a duplicate in cave "${cave.name}"`);
         continue;
       }
+      const at = locations[placed++ % locations.length];
       if (!objects.createItem(item.object, { at }, item.label, item.questRef)) {
         throw new Error(`Could not place object ${item.object} in cave "${cave.name}"`);
       }

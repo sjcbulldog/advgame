@@ -12,7 +12,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
-| Version | 1 | 13 |
+| Version | 1 | 14 |
 | Opcode | 1 | Message type below |
 | Request ID | 4 | Unsigned, nonzero; response echoes the request |
 | Body | Variable | Opcode-specific payload |
@@ -27,9 +27,10 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 4 Region | Server to client | x/y/z as above, u8 encoding, encoded cell data |
 | 5 Error | Server to client | UTF-8 generic error description |
 | 6 GetTextures | Client to server | Empty; sent after Welcome |
-| 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u32 PNG byte length, PNG bytes |
+| 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u8 flags (non-solid bit 0, optional equipment-slot code in bits 1-3), u32 PNG byte length, PNG bytes |
 | 8 GetEntities | Client to server | Empty; sent after receiving block textures |
 | 9 Entities | Server to client | u16 count, then entries: u8 name length, u8 type length, u32 PNG length, name, type, PNG bytes |
+| 14 ObjectDefs | Server to client | Entities layout followed by one equipment-slot-code byte per object |
 | 23 Drop | Client to server | u32 inventory item ID (same encoding as Hold); server validates ownership and chooses a nearby drop position |
 | 10 GetActors | Client to server | Three signed i32 region coordinates for the current viewing center |
 | 11 Actors | Server to client | u16 count, then 33-byte vampire entries: u32 ID, f64 x/y/z feet position, f32 heading radians, u8 walking (0/1) |
@@ -50,13 +51,21 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 47 Progression | Server to client | u32 XP and u16 level |
 | 48 CombatEvent | Server to client | Attacker target (u8 kind, u32 ID), 12-byte CombatResult, u8 recipient role (0 observer, 1 attacker, 2 victim); sent to nearby clients after committed hits and on misses |
 | 49 CombatHealth | Server to client | u16 count (at most 256); per actor u8 kind, u32 ID, u16 HP, u16 max HP; nearby health snapshot after GetActors |
+| 50 Equip | Client to server | u8 slot index (0 head, 1 hands, 2 torso, 3 trunk, 4 feet), u32 owned item ID; 0 unequips the slot |
+| 51 Equipment | Server to client | Five u32 item IDs in head/hands/torso/trunk/feet order; 0 means empty. Sent at login and on changes to every session of the account |
+
+Catalog equipment-slot codes are 0 for omitted (defaults to hands), or 1-5 for
+head/hands/torso/trunk/feet. Unknown slot codes and duplicate nonzero equipment
+IDs are invalid. Inventory snapshots include all owned items; clients exclude
+equipped IDs from the Objects and Blocks tabs. Legacy Hold messages only select
+Hands-compatible items and remain synchronized with the Hands slot.
 
 The first request must be Login. Wait for Welcome before requesting regions.
 Login names contain 1-64 UTF-8 bytes and passwords 1-256 bytes; malformed UTF-8 is
 rejected. Failed logins receive Error followed by connection close. Unsupported
 versions, malformed messages, and request flooding close the connection.
 Region-unavailable errors carry the failed request ID. The client requests and
-validates block and entity textures before requesting regions; protocol version 13
+validates block and entity textures before requesting regions; protocol version 14
 is required by both client and server. Block catalogs contain 1-64 unique IDs.
 Entity catalogs contain 1-64 uniquely named entities; names and types contain
 1-64 ASCII letters, digits, underscores, or hyphens. Each PNG is at most 65536
@@ -64,7 +73,7 @@ bytes and each complete frame must fit the frame size limit.
 
 Actor snapshots contain at most 128 vampires within two regions of the viewing
 center. Clients poll twice per second and interpolate between snapshots. Actor
-requests require login; client and server must both be rebuilt for version 13.
+requests require login; client and server must both be rebuilt for version 14.
 
 Region coordinates are integers in [-65535, 65535], with world origin
 `(x * 16, y * 16, z * 16)`. Negative block positions map to regions with floor

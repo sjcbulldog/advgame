@@ -45,6 +45,20 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   const valid = [block(0), block(1), block(2), block(3), block(4), block(5), block(6), block(7), block(8), block(9), block(10), block(11), { id: 30, name: 'snow', image: 'textures/grass.png' }, { id: 31, name: 'amethyst', image: 'textures/grass.png' }, { id: 32, name: 'crystal', image: 'textures/grass.png' }, { id: 28, name: 'sand', image: 'textures/grass.png' }];
   await writeManifest(valid);
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('world'));
+  await copyFile(new URL('../../resources/textures/snowcap.png', import.meta.url), path.join(directory, 'textures', 'cap.png'));
+  await writeManifest([{ ...valid[0], equip: 'head' }, ...valid.slice(1)], [player], {
+    objects: [{ name: 'Cap', type: 'snowcap', image: 'textures/cap.png', equip: 'feet' }]
+  });
+  const equippable = await loadTextures(manifest);
+  assert.equal(equippable.blocks[0].equip, 'head');
+  assert.equal(equippable.objects[0].equip, 'feet');
+  assert.equal(equippable.blocks[1].equip, undefined);
+  for (const equip of ['back', '', null, ['head'], 1]) {
+    await writeManifest([{ ...valid[0], equip }, ...valid.slice(1)]);
+    await assert.rejects(() => loadTextures(manifest), /equipment slot/);
+    await writeManifest(valid, [player], { objects: [{ name: 'Cap', type: 'snowcap', image: 'textures/cap.png', equip }] });
+    await assert.rejects(() => loadTextures(manifest), /equipment slot/);
+  }
   const building = { id: 0, type: 'house', name: 'House', base: { width: 6, length: 6, height: 3 }, materials: { sides: 'planks', floor: 'dirt', roof: 'stone' } };
   await writeManifest(valid, [player], { buildings: [building] });
   const loaded = (await loadTextures(manifest)).buildings;

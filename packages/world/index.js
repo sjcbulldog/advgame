@@ -1,6 +1,11 @@
 export const REGION_SIZE = 16;
 export const REGION_VOLUME = REGION_SIZE ** 3;
 export const EMPTY = 65535;
+export const EQUIPMENT_SLOTS = Object.freeze(['head', 'hands', 'torso', 'trunk', 'feet']);
+
+export function emptyEquipment() {
+  return Object.fromEntries(EQUIPMENT_SLOTS.map(slot => [slot, 0]));
+}
 export const TORCH_BASE = 33;
 export const TORCH_TYPES = 4;
 

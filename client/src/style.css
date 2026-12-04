@@ -77,7 +77,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 #inventory p[hidden] { display: none; }
 #inventory li { cursor: pointer; border-radius: 4px; }
 #inventory li:hover { background: rgba(156, 139, 255, 0.25); }
-#inventory li.held { outline: 1px solid #9c8bff; background: rgba(156, 139, 255, 0.4); }
+#inventory li.equipped { outline: 1px solid #9c8bff; background: rgba(156, 139, 255, 0.4); }
+#inventory li.empty-slot { opacity: 0.65; cursor: default; }
 #inventory .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 #inventory .tabs button { flex: 1; padding: 4px 8px; background: transparent; color: white; border: 1px solid #9c8bff; border-radius: 4px; cursor: pointer; }
 #inventory .tabs button.active { background: rgba(156, 139, 255, 0.5); }

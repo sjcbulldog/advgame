@@ -1,5 +1,5 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal } from '@adv/protocol';
+import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, decodeEquip, encodeEquipment, type EquipmentSlot } from '@adv/protocol';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
@@ -57,7 +57,7 @@ export async function startServer(options: Options): Promise<{
   port: number;
   syncTime(): void;
   damage(login: string, amount: number): Promise<number | undefined>;
-  addInventory(userId: string, kind: 'block' | 'object', id: number): Promise<void>;
+  addInventory(userId: string, kind: 'block' | 'object', id: number, quantity?: number): Promise<void>;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -82,9 +82,13 @@ export async function startServer(options: Options): Promise<{
   let failed = false;
   let closing = false;
   // A dead player (health zero) can no longer act: the game is over for them.
-  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack]);
+  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.Equip, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
+  const slotFor = (def: number): EquipmentSlot => (def & BLOCK_DEF
+    ? options.textures.blocks.find(block => block.id === (def & ~BLOCK_DEF))?.equip
+    : objectDefs[def]?.equip) ?? 'hands';
+  options.objects?.validateEquipment(slotFor);
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
   const hits = new Map<string, { count: number; last: number }>();
   const attackTimes = new Map<string, number>();
@@ -318,6 +322,13 @@ export async function startServer(options: Options): Promise<{
                 try { saved = await options.positions?.load(user.id) ?? null; } catch { /* Start at the default position. */ }
                 await Promise.all(transitions);
                 if (socket.destroyed || state !== 'authenticating' || failed || closing) return;
+                if (options.objects) {
+                  const torch = objectDefs.findIndex(object => object.type === 'torch');
+                  options.objects.initializePlayer(user.id, torch < 0 ? undefined : torch, Boolean(saved || options.stats?.has(user.id)));
+                  await options.objects.save();
+                  await Promise.all(transitions);
+                  if (socket.destroyed || state !== 'authenticating' || failed || closing) return;
+                }
                 // A respawn could have changed the position while authentication was waiting.
                 saved = options.positions?.get?.(user.id) ?? saved;
                 state = 'ready';
@@ -435,7 +446,7 @@ export async function startServer(options: Options): Promise<{
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
                   send(Opcode.ObjectDefs, 1, objectDefBody);
-                  let lastWorld = '', lastInventory = '', lastHeld = -1, lastLabels = '';
+                  let lastWorld = '', lastInventory = '', lastHeld = -1, lastLabels = '', lastEquipment = '';
                   objectSenders.set(socket, () => {
                     const player = players.get(socket);
                     if (!player) return;
@@ -444,6 +455,8 @@ export async function startServer(options: Options): Promise<{
                     if (inventory !== lastInventory) { lastInventory = inventory; send(Opcode.Inventory, 1, Buffer.from(inventory, 'base64')); }
                     const held = objects.heldBy(player.userId);
                     if (held !== lastHeld) { lastHeld = held; send(Opcode.Hold, 1, encodeHold(held)); }
+                    const equipment = encodeEquipment(objects.equipment(player.userId)).toString('base64');
+                    if (equipment !== lastEquipment) { lastEquipment = equipment; send(Opcode.Equipment, 1, Buffer.from(equipment, 'base64')); }
                     if (!player.state) return;
                     const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
                     const nearby = objects.near(center, 2);
@@ -581,7 +594,18 @@ export async function startServer(options: Options): Promise<{
             }
           } else if (state === 'ready' && message.opcode === Opcode.Hold) {
             const player = players.get(socket);
-            if (player) options.objects?.setHeld(player.userId, decodeHold(message.body));
+            const item = decodeHold(message.body);
+            const owned = player && options.objects?.inventory(player.userId).find(entry => entry.id === item);
+            if (player && (!item || (owned && slotFor(owned.def) === 'hands'))) options.objects?.setHeld(player.userId, item);
+            objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Equip) {
+            const player = players.get(socket), objects = options.objects;
+            const { slot, item } = decodeEquip(message.body);
+            if (!player || !objects) continue;
+            const owned = objects.inventory(player.userId).find(entry => entry.id === item);
+            if (item && (!owned || slotFor(owned.def) !== slot)) continue;
+            objects.setEquipped(player.userId, slot, item);
+            void objects.save().catch(() => {});
             objectRevision = -1;
           } else if (state === 'ready' && message.opcode === Opcode.Attack) {
             const target = decodeCombatTarget(message.body);
@@ -1253,7 +1277,7 @@ export async function startServer(options: Options): Promise<{
     server,
     port: address.port,
     syncTime,
-    async addInventory(userId, kind, id) {
+    async addInventory(userId, kind, id, quantity = 1) {
       const objects = options.objects;
       if (closing || failed) throw new Error('Server is shutting down or unavailable');
       if (!objects) throw new Error('Inventory is unavailable');
@@ -1262,10 +1286,15 @@ export async function startServer(options: Options): Promise<{
             kind !== 'object' || id >= objectDefs.length)) {
         throw new Error('Unknown block or object ID');
       }
-      if (objects.inventory(userId).length >= MAX_INVENTORY) throw new Error('Inventory is full');
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error('Quantity must be a positive integer');
+      if (quantity > MAX_INVENTORY - objects.inventory(userId).length) {
+        throw new Error('Inventory is full or does not have enough space');
+      }
       await transition(save => {
-        const added = kind === 'block' ? objects.createBlock(id, userId) : objects.createItem(id, { userId });
-        if (!added) throw new Error('Could not add inventory item');
+        for (let i = 0; i < quantity; i++) {
+          const added = kind === 'block' ? objects.createBlock(id, userId) : objects.createItem(id, { userId });
+          if (!added) throw new Error('Could not add inventory item');
+        }
         objectRevision = -1;
         save(objects.save());
       }, () => {

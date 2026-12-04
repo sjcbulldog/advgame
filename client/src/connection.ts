@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { encodeEquip, decodeEquipment, type EquipmentSlot, type ObjectTexture } from '@adv/protocol';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodePlayerState, decodeWelcome,
   decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
@@ -47,7 +48,7 @@ export class WorldConnection extends EventEmitter {
   get connected(): boolean { return this.ready; }
 
   async login(login: string, password: string): Promise<{
-    displayName: string; position?: PlayerState; textures: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]
+    displayName: string; position?: PlayerState; textures: BlockTexture[]; entities: EntityTexture[]; objects: ObjectTexture[]
   }> {
     const body = encodeLogin(login, password);
     if (this.socket) throw new Error('Already connected or connecting');
@@ -63,10 +64,11 @@ export class WorldConnection extends EventEmitter {
       let displayName = '';
       let position: PlayerState | undefined;
       let failure: string | undefined;
-      let objectDefs: EntityTexture[] = [];
+      let objectDefs: ObjectTexture[] = [];
       let earlyObjects: WorldObject[] | undefined;
       let earlyInventory: InventoryItem[] | undefined;
       let earlyHeld: number | undefined;
+      let earlyEquipment: ReturnType<typeof decodeEquipment> | undefined;
       let earlyTime: number | undefined;
       let earlyStats: ReturnType<typeof decodeStats> | undefined;
       let earlyGold: ReturnType<typeof decodeGoldDrops> | undefined;
@@ -131,6 +133,11 @@ export class WorldConnection extends EventEmitter {
             if (message.opcode === Opcode.Hold) {
               const item = decodeHold(message.body);
               if (authenticated) this.emit('held', item); else earlyHeld = item;
+              continue;
+            }
+            if (message.opcode === Opcode.Equipment) {
+              const equipment = decodeEquipment(message.body);
+              if (authenticated) this.emit('equipment', equipment); else earlyEquipment = equipment;
               continue;
             }
             if (message.opcode === Opcode.Time) {
@@ -217,6 +224,7 @@ export class WorldConnection extends EventEmitter {
                   if (earlyObjects) this.emit('worldobjects', earlyObjects);
                   if (earlyInventory) this.emit('inventory', earlyInventory);
                   if (earlyHeld !== undefined) this.emit('held', earlyHeld);
+                  if (earlyEquipment) this.emit('equipment', earlyEquipment);
                   if (earlyTime !== undefined) this.emit('time', earlyTime);
                   if (earlyStats) this.emit('stats', earlyStats);
                   if (earlyGold) this.emit('gold', earlyGold);
@@ -307,6 +315,11 @@ export class WorldConnection extends EventEmitter {
   hold(item: number): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.Hold, 4, encodeHold(item)));
+  }
+
+  equip(slot: EquipmentSlot, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Equip, 4, encodeEquip(slot, item)));
   }
 
   drop(item: number): void {

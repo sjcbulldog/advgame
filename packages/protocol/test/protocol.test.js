@@ -1,11 +1,51 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { EQUIPMENT_SLOTS, emptyEquipment, encodeEquip, decodeEquip, encodeEquipment, decodeEquipment,
+  encodeObjectDefs, decodeObjectDefs } from '../dist/index.js';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
   encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking,
   CombatTargetKind, encodeCombatTarget, decodeCombatTarget, encodeCombatResult, decodeCombatResult, encodeCombatEvent, decodeCombatEvent, encodeCombatHealth, decodeCombatHealth,
   encodeGoldDrops, decodeGoldDrops, encodeProgression, decodeProgression } from '../dist/index.js';
+
+test('equipment requests, snapshots and catalog slots round-trip with strict validation', () => {
+  const equipment = { head: 1, hands: 2, torso: 3, trunk: 4, feet: 5 };
+  const messages = new Decoder().push(Buffer.concat([
+    frame(Opcode.Equip, 1, encodeEquip('head', 1)), frame(Opcode.Equipment, 2, encodeEquipment(equipment))
+  ]));
+  assert.deepEqual(messages.map(message => message.opcode), [Opcode.Equip, Opcode.Equipment]);
+  assert.deepEqual(decodeEquipment(encodeEquipment(equipment)), equipment);
+  assert.deepEqual(decodeEquipment(encodeEquipment(emptyEquipment())), emptyEquipment());
+  for (const slot of EQUIPMENT_SLOTS) {
+    assert.deepEqual(decodeEquip(encodeEquip(slot, 0xffffffff)), { slot, item: 0xffffffff });
+    assert.deepEqual(decodeEquip(encodeEquip(slot, 0)), { slot, item: 0 });
+  }
+  assert.throws(() => encodeEquip('back', 1));
+  assert.throws(() => encodeEquip('head', -1));
+  assert.throws(() => decodeEquip(Buffer.of(5, 0, 0, 0, 1)));
+  assert.throws(() => decodeEquip(Buffer.alloc(6)));
+  assert.throws(() => encodeEquipment({ ...equipment, feet: 1 }));
+  assert.throws(() => decodeEquipment(Buffer.alloc(19)));
+  const duplicate = encodeEquipment(equipment);
+  duplicate.writeUInt32BE(1, 16);
+  assert.throws(() => decodeEquipment(duplicate));
+  const png = Buffer.from([1]);
+  const blocks = EQUIPMENT_SLOTS.map((equip, id) => ({ id, png, equip, solid: false }));
+  assert.deepEqual(decodeTextures(encodeTextures(blocks)), blocks);
+  assert.throws(() => encodeTextures([{ id: 0, png, equip: 'back' }]));
+  const invalidFlags = encodeTextures(blocks);
+  invalidFlags[4] = 12;
+  assert.throws(() => decodeTextures(invalidFlags));
+  const defs = EQUIPMENT_SLOTS.map((equip, index) => ({ name: `item${index}`, type: 'sword', png, equip }));
+  defs.push({ name: 'default', type: 'axe', png });
+  assert.deepEqual(decodeObjectDefs(encodeObjectDefs(defs)), defs);
+  assert.throws(() => encodeObjectDefs([{ ...defs[0], equip: null }]));
+  const invalid = encodeObjectDefs(defs);
+  invalid[invalid.length - 1] = 6;
+  assert.throws(() => decodeObjectDefs(invalid));
+  assert.throws(() => decodeObjectDefs(encodeObjectDefs(defs).subarray(0, -1)));
+});
 
 test('gold and progression messages round-trip and reject malformed values', () => {
   const drops = [{ id: 1, x: -123456, y: 7, z: 31, amount: 0xffffffff }];

@@ -6,13 +6,13 @@ import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
 import { loadQuests, type TownInit, type CaveInit, type QuestDefinition } from './quests.js';
 import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
-import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
+import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
 
 export type CombatEntityTexture = EntityTexture & { mob: boolean; combat?: CombatEntity };
-export type CombatObjectTexture = EntityTexture & { weapon?: Weapon };
+export type CombatObjectTexture = ObjectTexture & { weapon?: Weapon };
 
 export async function loadTextures(filename = defaultManifest): Promise<{
   blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questDefinitions: QuestDefinition[]; worldDir: string
@@ -32,6 +32,11 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
+  const equipOf = (item: { equip?: EquipmentSlot }): { equip?: EquipmentSlot } => {
+    if (item.equip === undefined) return {};
+    if (!EQUIPMENT_SLOTS.includes(item.equip)) throw new Error('Invalid equipment slot');
+    return { equip: item.equip };
+  };
   const torchNames = ['torch_positive_x', 'torch_negative_x', 'torch_positive_z', 'torch_negative_z'];
   const generated = new Map<number, string>([[0, 'grass'], [1, 'dirt'], [2, 'stone'], [3, 'log'], [4, 'leaves'], [5, 'water'], [6, 'planks'], [7, 'window'], [8, 'bush_stem'], [9, 'bush_leaves'], [10, 'berries'], [11, 'bricks'], [28, 'sand'], [30, 'snow'], [31, 'amethyst'], [32, 'crystal']]);
   async function loadImage(image: string, width: number): Promise<Buffer> {
@@ -61,7 +66,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     }
     if (block.solid !== undefined && typeof block.solid !== 'boolean') throw new Error('Block "solid" must be true or false');
     const png = await loadImage(block.image, 192);
-    textures.push(block.solid === false ? { id: block.id, png, solid: false } : { id: block.id, png });
+    textures.push({ id: block.id, png, ...(block.solid === false ? { solid: false } : {}), ...equipOf(block) });
   }
   encodeTextures(textures);
   for (const id of generated.keys()) {
@@ -96,12 +101,12 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     }
     if (!OBJECT_TYPES.has(object.type)) throw new Error(`Unknown object type "${object.type}"`);
     const weapon = object.weapon === undefined ? undefined : parseWeapon(object.weapon);
-    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...(weapon ? { weapon } : {}) });
+    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...equipOf(object), ...(weapon ? { weapon } : {}) });
   }
   if (objects.some(object => object.type === 'torch') && torchNames.some((_, index) => !textures.some(block => block.id === 33 + index))) {
     throw new Error('Missing torch block textures');
   }
-  if (objects.length) encodeEntities(objects);
+  if (objects.length) encodeObjectDefs(objects);
   const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));
   const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)

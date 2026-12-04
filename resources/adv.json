@@ -195,6 +195,7 @@
             "id" : 8,
             "name" : "Torch",
             "type" : "torch",
+            "equip" : "hands",
             "image" : "textures/torch.png"
         }
     ],

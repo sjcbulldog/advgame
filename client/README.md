@@ -11,15 +11,23 @@ Caves darken under terrain, with local light from reachable openings and nearby 
 minerals. The renderer approximates these with a limited number of point lights, which
 can shine through nearby walls.
 
-The Weapons Shop stocks eight free torches. Select one in inventory to carry a
+New players start with one torch; reconnecting or respawning does not replenish it.
+The Weapons Shop stocks eight additional free torches. Select one in inventory to carry a
 warm light, or left-click an exposed vertical block face to mount it. Right-click
 a mounted torch to release it as a collectible item; removing its supporting
 block also releases it. Torches burn indefinitely. Mounted torches persist across
 server restarts. Carried illumination is local to the holder's view.
 
-Right-click an inventory entry to drop one item from that stack. It becomes a
+Inventory has **Objects**, **Blocks**, and **Equipped** tabs. Left-click an item
+to move it into its equipment slot; an occupied slot automatically swaps its
+previous item back into inventory. Equipped shows Head, Hands, Torso, Trunk, and
+Feet, with one item per slot. Click an equipped item to unequip it. Items without
+a configured slot use Hands, which controls the visible held item and its light
+or tool use. Equipment is saved per player across reconnects and restarts.
+
+Right-click an inventory or equipped entry to drop one item. It becomes a
 shared, persistent floating item on nearby clear ground, preferably ahead of you,
-outside automatic pickup range. Dropping a held item also clears your hand.
+outside automatic pickup range. Dropping an equipped item also clears its slot.
 If there is no suitable nearby space, the item stays in your inventory.
 Floating tools have textured depth, while block items remain small cubes; both
 rotate slowly as they bob.

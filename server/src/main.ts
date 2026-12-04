@@ -15,7 +15,7 @@ import { PlayerStatsStore } from './stats.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
 import { startWorldAutosave } from './world-autosave.js';
-import { initializeCaves, initializeTowns, initializeTorchStock, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from './quests.js';
+import { initializeQuestFeatures, initializeTorchStock, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from './quests.js';
 import { QuestProgress } from './quest-progress.js';
 import { log, parseLogLevel } from './logger.js';
 import { Npcs } from './npcs.js';
@@ -62,16 +62,16 @@ async function main(): Promise<void> {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
   await journal.transaction(() => {
-    const towns = initializeTowns(world, quests, objects);
-    const createdCaves = initializeCaves(world, caves, objects);
+    const recovered = restoreQuestWorld(world, quests.filter(town => world.hasQuestInit(town.key)), objects);
+    const { towns, caves: createdCaves } = initializeQuestFeatures(world, quests, caves, objects);
     const pricesRestored = restoreNpcPrices(world, quests);
     const restored = restoreQuestWorld(world, quests, objects);
     const torchesStocked = initializeTorchStock(world, quests, objects, textures.objects.findIndex(object => object.type === 'torch'));
     const stockRestored = restoreNpcInitialStock(world, quests);
-    if (towns.length || createdCaves.length || pricesRestored || restored.worldChanged || stockRestored || torchesStocked) {
+    if (towns.length || createdCaves.length || pricesRestored || recovered.worldChanged || restored.worldChanged || stockRestored || torchesStocked) {
       void world.save(filename).catch(() => {});
     }
-    if (towns.length || createdCaves.length || restored.objectsChanged) void objects.save().catch(() => {});
+    if (towns.length || createdCaves.length || recovered.objectsChanged || restored.objectsChanged) void objects.save().catch(() => {});
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
   });
   const questProgress = await QuestProgress.open(worldDir, questDefinitions, journal);
@@ -91,7 +91,7 @@ async function main(): Promise<void> {
   }
   const autosave = startWorldAutosave(world, filename);
   log.info(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
-  const help = 'Commands: adduser <username>, addinv block|object <player> <id>, settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
+  const help = 'Commands: adduser <username>, addinv block|object <player> <id> [quantity], settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
   console.log(help);
   let hidden = false;
   const output = new Writable({
@@ -185,13 +185,14 @@ async function main(): Promise<void> {
       }).catch(error => log.error('Damage failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
     }
     else if (/^addinv(?:\s|$)/u.test(line.trim())) {
-      const match = /^addinv\s+(block|object)\s+(\S+)\s+(\d+)$/u.exec(line.trim());
-      if (!match) { console.log('Usage: addinv block|object <player-login> <block-id|object-id>'); return; }
+      const match = /^addinv\s+(block|object)\s+(\S+)\s+(\d+)(?:\s+(\d+))?$/u.exec(line.trim());
+      if (!match) { console.log('Usage: addinv block|object <player-login> <block-id|object-id> [quantity]'); return; }
       const kind = match[1] as 'block' | 'object', login = match[2], id = Number(match[3]);
+      const quantity = match[4] === undefined ? 1 : Number(match[4]);
       commandTask = database.findUser(login).then(async user => {
         if (!user) throw new Error(`Unknown player "${login}"`);
-        await service.addInventory(user.id, kind, id);
-        console.log(`Added ${kind} ${id} to "${login}"`);
+        await service.addInventory(user.id, kind, id, quantity);
+        console.log(`Added ${kind} ${id} to "${login}"${quantity === 1 ? '' : ` (quantity ${quantity})`}`);
       }).catch(error => log.error('Add inventory failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
     }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {

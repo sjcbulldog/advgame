@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BlockTextureData, EntityTextureData, ObjectData } from './bridge.js';
+import type { BlockTextureData, EntityTextureData, ObjectData, EquipmentSlot } from './bridge.js';
 
 export const BLOCK_DEF = 0x8000;
 
@@ -43,14 +43,14 @@ function disposeLabel(sprite: THREE.Sprite): void {
 }
 
 // Block icons also carry their six face images, in the order used by BoxGeometry materials.
-export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[]; type?: string }
+export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[]; type?: string; equip?: EquipmentSlot }
 
 // Decodes the object sprites once; both the world view and the inventory panel use them.
 export async function loadObjectIcons(defs: EntityTextureData[]): Promise<ObjectIcon[]> {
   const icons: ObjectIcon[] = [];
   try {
     for (const def of defs) {
-      icons.push({ name: def.name, type: def.type, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
+      icons.push({ name: def.name, type: def.type, equip: def.equip, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
     }
   } catch (error) {
     for (const icon of icons) icon.bitmap.close();
@@ -67,7 +67,7 @@ export async function loadBlockIcons(textures: BlockTextureData[]): Promise<Map<
   try {
     for (const texture of textures) {
       const blob = new Blob([new Uint8Array(texture.png)], { type: 'image/png' });
-      const icon: ObjectIcon = { name: BLOCK_NAMES.get(texture.id) ?? `Block ${texture.id}`, bitmap: await createImageBitmap(blob, 0, 0, 32, 32), faces: [] };
+      const icon: ObjectIcon = { name: BLOCK_NAMES.get(texture.id) ?? `Block ${texture.id}`, equip: texture.equip, bitmap: await createImageBitmap(blob, 0, 0, 32, 32), faces: [] };
       icons.set(BLOCK_DEF | texture.id, icon);
       // The strip holds top, bottom, +x, -x, +z, -z.
       for (const tile of [2, 3, 0, 1, 4, 5]) icon.faces!.push(await createImageBitmap(blob, tile * 32, 0, 32, 32));

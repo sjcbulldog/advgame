@@ -40,7 +40,13 @@ Unexplored terrain can contain deterministic caves with a narrow surface entranc
 a descending passage. Large caves have extensive connected chambers on multiple levels,
 mineral formations and recessed underground pools. Existing saved regions are not regenerated; newly generated
 regions use the cave generator. Mineral blocks require a pickaxe.
+Contained quest objects are placed at seed-randomized locations in the deep rooms
+of large caves, or toward the back of small and medium caves. They float above dry,
+walkable ground. Existing caves and their items are not moved.
 
+New players receive one torch on their first login. The initialization is saved
+with their inventory, so reconnecting, losing the torch, or respawning does not
+grant replacements. Existing players keep their inventories unchanged.
 The Weapons Shop initially offers eight free, indefinitely burning torches.
 Existing saved shops receive this stock once without replacing their other items
 or replenishing torches on every restart. Players can carry a torch for light or
@@ -73,13 +79,25 @@ exits. Use `adduser <username>` to create an account, for example:
 adduser alice
 ```
 
-Use `addinv block|object <player-login> <id>` to add one item to an existing
+Use `addinv block|object <player-login> <id> [quantity]` to add items to an existing
 account's inventory, online or offline. For example, `addinv block alice 2` gives
 Alice one stone block and `addinv object alice 8` gives her one torch with the
-default catalog. Block IDs are the `blocks[].id` values in `resources\adv.json`;
+default catalog. Quantity defaults to one and must be a positive integer; for example,
+`addinv object alice 8 10` gives ten torches. The entire quantity must fit in the
+inventory, otherwise nothing is added.
+Block IDs are the `blocks[].id` values in `resources\adv.json`;
 object IDs are zero-based positions in its `objects` array. The command rejects
 unknown players or IDs and full inventories, saves the change immediately, and
 updates all connected sessions for that player.
+
+Block and object definitions may specify `"equip": "head"`, `"hands"`, `"torso"`,
+`"trunk"`, or `"feet"` in `resources\adv.json`. Omission means Hands only.
+Each player has one item per slot; equipping replaces the previous item without
+changing ownership. Slots are validated by the server, saved in `objects.json`,
+and cleared when their item is dropped, consumed, given away, or lost on death.
+Existing held selections become Hands equipment. Equipped items still count
+toward the existing inventory capacity. These slots do not add armor statistics
+or change the avatar model.
 
 The server then prompts for Display Name, Email, Password and Confirmation Password,
 hides password input in an interactive terminal, and stores only a salted scrypt hash.
@@ -106,7 +124,7 @@ over the old save only after a complete write. Power loss, OS crashes, forced
 termination, and disk-write failure cannot guarantee a final save.
 
 The optional `quests` array in `adv.json` names JSON files relative to the manifest (the shipped quest is `quests/q1.json`).
-Their `init` arrays run in order at startup. A `town` entry has a `name`, a
+Their `init` arrays run at startup, with placement anchors initialized before dependent features. A `town` entry has a `name`, a
 `buildings` array of `{id, name}` entries referring to manifest building IDs, and a
 nonempty `road` (or `roads`) array naming solid blocks. The first road material is
 used for the three-block-wide main road; remaining materials are used for narrower
@@ -159,6 +177,28 @@ Selection and progress are saved per user in `quests.json`; switching quests pre
 Quest file paths and step positions identify saved progress, so renaming files or reordering
 steps changes its meaning.
 
+Town and cave `init` entries accept an optional `constraint`:
+
+```json
+{ "anchor": "spawn", "operator": "lt", "distance": 80 }
+```
+
+`anchor` is `"spawn"` or the numeric `qindex` of a town or cave in the same quest
+file, including a later entry. Building and object indices cannot be anchors.
+`operator` is strictly `"lt"` (less than) or `"gt"` (greater than); equality does
+not qualify. `distance` is a finite, nonnegative number of blocks and may include
+fractions. Distance is horizontal straight-line distance, measured from town centers
+and cave entrances; spawn is at `(0.5, 0.5)`. For example,
+`{ "anchor": 0, "operator": "gt", "distance": 500 }` places a feature more than
+500 blocks from the town or cave with `qindex: 0`.
+
+Missing or invalid anchors, self-references and cycles fail startup. Placement uses
+a bounded, deterministic search of unexplored terrain; startup fails rather than
+ignoring a constraint when no suitable site or capacity is found. Unconstrained
+features retain their original search order. Saved towns and recovered/saved caves
+keep their existing locations, even after constraints change; new dependent features
+use those saved locations.
+
 Existing worlds are migrated without regenerating towns when their locations and named quest
 items and NPC buildings can be identified unambiguously from saved signs and NPCs. If a location or old item
 cannot be identified, the server logs a warning for the town and does not guess; its corresponding
@@ -174,7 +214,7 @@ must each have a solid block behind them and its cells must be empty. A hammer (
 sign into a floating sign item, as does mining a block behind a corner. Signs are saved with the
 world.
 
-Towns are levelled on unexplored region columns away from spawn and existing
+Towns are levelled on unexplored region columns away from existing
 procedural buildings; startup fails if no suitable site or capacity is available.
 Their coordinates are printed after creation and the world is saved before clients
 can connect. Completed initialization is stored in the same world snapshot as the

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../dist/database.js';
 import { WorldStore } from '../dist/world.js';
-import { EMPTY } from '@adv/protocol';
+import { EMPTY, MAX_INVENTORY } from '@adv/protocol';
 
 async function eventually(fn, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -71,15 +71,21 @@ test('addinv console command validates syntax and grants persistent blocks and o
   await wait('Unknown block or object ID');
   child.stdin.write(`addinv block missing-${randomUUID()} 0\n`);
   await wait('Unknown player');
+  child.stdin.write(`addinv object ${login} 8 0\n`);
+  await wait('Quantity must be a positive integer');
   child.stdin.write(`addinv block ${login} 0\n`);
   await wait(`Added block 0 to "${login}"`);
-  child.stdin.write(`addinv object ${login} 8\n`);
-  await wait(`Added object 8 to "${login}"`);
+  child.stdin.write(`addinv object ${login} 8 3\n`);
+  await wait(`Added object 8 to "${login}" (quantity 3)`);
+  child.stdin.write(`addinv block ${login} 0 2\n`);
+  await wait(`Added block 0 to "${login}" (quantity 2)`);
+  child.stdin.write(`addinv object ${login} 8 ${MAX_INVENTORY}\n`);
+  await wait('not have enough space');
   const saved = JSON.parse(await readFile(path.join(directory, 'world', 'objects.json'), 'utf8'));
   const items = saved.objects.filter(item => item.userId === user.id);
-  assert.equal(items.length, 2);
-  assert.equal(items[0].block, 0);
-  assert.equal(items[1].name, 'Torch');
+  assert.equal(items.length, 6);
+  assert.equal(items.filter(item => item.block === 0).length, 3);
+  assert.equal(items.filter(item => item.name === 'Torch').length, 3);
   const exit = once(child, 'exit');
   child.stdin.write('quit\n');
   await exit;

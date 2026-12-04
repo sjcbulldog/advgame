@@ -7,6 +7,11 @@
             "name" : "Collinsville",
             "qindex" : 0,
             "road" : ["stone", "dirt"],
+            "constraint" : {
+                "anchor" : "spawn",
+                "operator" : "lt",
+                "distance" : 80
+            },
             "buildings" : [
                 {
                     "id" : 2,
@@ -41,6 +46,11 @@
             "name" : "Beginner's Cave",
             "qindex" : 2,
             "size" : "large",
+            "constraint" : {
+                "anchor" : 0,
+                "operator" : "gt",
+                "distance" : 500
+            },
             "contains" : {
                 "object" : 0,
                 "qindex" : 1

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EMPTY } from '@adv/protocol';
 import { loadTextures } from '../dist/resources.js';
-import { initializeCaves, initializeTowns, initializeTorchStock, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
+import { initializeCaves, initializeQuestFeatures, initializeTowns, initializeTorchStock, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
 import { setBuildings, WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
 
@@ -170,6 +170,107 @@ test('quest IDs and predecessor references are validated across files', async t 
   await assert.rejects(load, /Cyclic quest predecessors/);
   await write('a.json', { id: '' });
   await assert.rejects(load, /Invalid id/);
+});
+
+test('placement constraints resolve forward town/cave qindices locally and reject invalid anchors or cycles', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-constraint-schema-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const def = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const town = { type: 'town', name: 'Town', qindex: 7, road: ['stone'],
+    buildings: [{ id: 1, qindex: 21, contains: { object: 0, qindex: 22 } }] };
+  const cave = { type: 'cave', name: 'Cave', size: 'small', qindex: 19 };
+  const constraint = { anchor: 19, operator: 'lt', distance: 80.5 };
+  const write = (file, init) => writeFile(path.join(directory, file), JSON.stringify({ init }));
+  const load = (files = ['a.json'], caves = []) =>
+    loadQuests(directory, files, [def], new Map([['stone', 2]]), ['Sword'], [], caves);
+  await write('a.json', [{ ...town, constraint }, cave]);
+  await write('b.json', [{ ...town, constraint }, cave]);
+  const caves = [];
+  const towns = await load(['a.json', 'b.json'], caves);
+  assert.equal(towns[0].constraint.anchor, caves[0].key);
+  assert.equal(towns[1].constraint.anchor, caves[1].key);
+  assert.notEqual(towns[0].constraint.anchor, towns[1].constraint.anchor);
+  assert.equal(towns[0].constraint.distance, 80.5);
+  assert.notEqual(caves[0].key, JSON.stringify(['a.json', 19]), 'qindex is not the init array index');
+  for (const invalid of [null, [], 'invalid', {}, { ...constraint, anchor: '19' }, { ...constraint, anchor: -1 },
+    { ...constraint, anchor: 1.5 }, { ...constraint, anchor: 4294967296 },
+    { ...constraint, operator: 'le' }, { ...constraint, distance: -1 }, { ...constraint, distance: '80' },
+    { ...constraint, distance: Infinity }, ...[99, 21, 22].map(anchor => ({ ...constraint, anchor }))]) {
+    await write('a.json', [{ ...town, constraint: invalid }, cave]);
+    await assert.rejects(load, /constraint/i, JSON.stringify(invalid));
+  }
+  await write('a.json', [{ ...town, constraint: { ...constraint, anchor: 7 } }, cave]);
+  await assert.rejects(load, /Cyclic placement/);
+  await write('a.json', [{ ...town, constraint }, { ...cave, constraint: { ...constraint, anchor: 7 } }]);
+  await assert.rejects(load, /Cyclic placement/);
+  await write('a.json', [{ ...town, constraint }]);
+  await assert.rejects(() => load(['a.json', 'b.json']), /anchor must name a town or cave/);
+});
+
+test('forward cross-type constraints generate anchors first and preserve saved locations after edits', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-constraint-order-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const def = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const town = { type: 'town', name: 'Dependent', qindex: 7, road: ['stone'], buildings: [{ id: 1 }],
+    constraint: { anchor: 19, operator: 'gt', distance: 120 } };
+  await writeFile(path.join(directory, 'a.json'), JSON.stringify({ init: [town,
+    { type: 'cave', name: 'Cave', size: 'small', qindex: 19, constraint: { anchor: 33, operator: 'lt', distance: 240 } },
+    { ...town, name: 'Anchor', qindex: 33, constraint: { anchor: 'spawn', operator: 'lt', distance: 80 } }
+  ] }));
+  const caves = [];
+  const towns = await loadQuests(directory, ['a.json'], [def], new Map([['stone', 2]]), [], [], caves);
+  const objects = await ObjectStore.open(directory, []);
+  setBuildings([]);
+  const world = new WorldStore(42);
+  const created = initializeQuestFeatures(world, towns, caves, objects);
+  assert.deepEqual(created.towns.map(town => town.name), ['Anchor', 'Dependent']);
+  assert.equal(created.caves.length, 1);
+  const center = town => ({ x: town.x + town.width / 2, z: town.z + town.length / 2 });
+  const anchor = world.getTown(towns[1].key), dependent = world.getTown(towns[0].key), cave = world.getCave(caves[0].key);
+  const entrance = { x: cave.x + 0.5, z: cave.z + 0.5 };
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  assert.ok(distance(center(anchor), { x: 0.5, z: 0.5 }) < 80);
+  assert.ok(distance(center(anchor), entrance) < 240);
+  assert.ok(distance(center(dependent), entrance) > 120);
+  const edited = { x: dependent.x + 1, y: dependent.level, z: dependent.z + 3 };
+  world.setBlock(edited, 28);
+  const filename = path.join(directory, 'world.gz');
+  await world.save(filename);
+  const resumed = await WorldStore.load(filename, 0);
+  for (const feature of [...towns, ...caves]) feature.constraint = { anchor: 'spawn', operator: 'lt', distance: 0 };
+  assert.deepEqual(initializeQuestFeatures(resumed, towns, caves, objects), { towns: [], caves: [] });
+  assert.deepEqual(resumed.getTown(towns[1].key), anchor);
+  assert.deepEqual(resumed.getTown(towns[0].key), dependent);
+  assert.deepEqual(resumed.getCave(caves[0].key), cave);
+  assert.equal(resumed.getLoadedBlock(edited), 28);
+});
+
+test('town constraints use strict horizontal distances and never generate an unsuitable site', () => {
+  setBuildings([]);
+  const def = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const town = { key: 'town', name: 'Town', roads: [2], buildings: [{ name: 'Hut', def }] };
+  const original = new WorldStore(42);
+  initializeTowns(original, [town]);
+  const site = original.getTown(town.key);
+  for (const operator of ['lt', 'gt']) {
+    const world = new WorldStore(42);
+    world.addTown({ ...site, key: 'anchor', x: site.x - 3, z: site.z - 4, level: 900000 });
+    world.hasGeneratedColumns = (x, z) => x !== site.x || z !== site.z;
+    const constrained = { ...town, constraint: { anchor: 'anchor', operator, distance: 5 } };
+    assert.throws(() => initializeTowns(world, [constrained]), /satisfying its placement constraint/);
+    assert.equal(world.size, 0);
+    assert.equal(world.hasQuestInit(town.key), false);
+    assert.equal(world.getTown(town.key), undefined);
+    constrained.constraint.distance += operator === 'lt' ? 0.01 : -0.01;
+    initializeTowns(world, [constrained]);
+    assert.deepEqual(world.getTown(town.key), site);
+  }
+  for (const constraint of [{ anchor: 'spawn', operator: 'lt', distance: 0 },
+    { anchor: 'spawn', operator: 'gt', distance: Number.MAX_VALUE }]) {
+    const world = new WorldStore(42);
+    assert.throws(() => initializeTowns(world, [{ ...town, constraint }]), /placement constraint/);
+    assert.equal(world.size, 0);
+  }
 });
 
 test('a building that contains an object gives it to its NPC, or floats it when there is none', async t => {

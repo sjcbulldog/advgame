@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { encodeObjectDefs, encodeEquipment, emptyEquipment, decodeEquip } from '@adv/protocol';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import * as THREE from 'three';
@@ -158,12 +159,17 @@ test('main-process streaming deduplicates requests and loads only new regions af
       for (const message of decoder.push(data)) {
         if (message.opcode === Opcode.Login) socket.write(frame(Opcode.Welcome, message.id, Buffer.from('Test')));
         else if (message.opcode === Opcode.GetTextures) {
-          socket.write(frame(Opcode.Textures, message.id, encodeTextures([{ id: 0, png: Buffer.from([1, 2, 3]) }])));
+          socket.write(frame(Opcode.ObjectDefs, 1, encodeObjectDefs([{ name: 'Cap', type: 'snowcap', png: Buffer.from([1]), equip: 'head' }])));
+          socket.write(frame(Opcode.Equipment, 1, encodeEquipment({ ...emptyEquipment(), head: 12 })));
+          socket.write(frame(Opcode.Textures, message.id, encodeTextures([{ id: 0, png: Buffer.from([1, 2, 3]), equip: 'feet' }])));
         } else if (message.opcode === Opcode.GetEntities) {
           socket.write(frame(Opcode.Entities, message.id, encodeEntities([{ name: 'player', type: 'human', png: Buffer.from([4, 5]) }])));
         } else if (message.opcode === Opcode.GetActors) {
           socket.write(frame(Opcode.Actors, message.id, encodeActors([{ id: 1, x: 17, y: 5, z: 0, heading: 0, walking: true }])));
           socket.write(frame(Opcode.Bears, 1, encodeActors([{ id: 2, x: 17, y: 5, z: 1, heading: 0, walking: false }])));
+        } else if (message.opcode === Opcode.Equip) {
+          const { slot, item } = decodeEquip(message.body);
+          socket.write(frame(Opcode.Equipment, message.id, encodeEquipment({ ...emptyEquipment(), [slot]: item })));
         } else {
           const p = decodePosition(message.body);
           requested.push(p);
@@ -182,7 +188,14 @@ test('main-process streaming deduplicates requests and loads only new regions af
     for (const socket of sockets) socket.destroy();
     await new Promise(resolve => server.close(resolve));
   });
+  const earlyEquipment = once(connection, 'equipment');
   const login = await connection.login('alice', 'secret');
+  assert.equal((await earlyEquipment)[0].head, 12);
+  assert.equal(login.textures[0].equip, 'feet');
+  assert.equal(login.objects[0].equip, 'head');
+  const changedEquipment = once(connection, 'equipment');
+  connection.equip('head', 0);
+  assert.deepEqual((await changedEquipment)[0], emptyEquipment());
   assert.equal(login.displayName, 'Test');
   assert.deepEqual([...login.textures[0].png], [1, 2, 3]);
   assert.equal(login.entities[0].name, 'player');

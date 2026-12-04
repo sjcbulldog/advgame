@@ -5,6 +5,7 @@ const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
   move: position => ipcRenderer.invoke('adv:move', position),
   hold: item => ipcRenderer.invoke('adv:hold', item),
+  equip: (slot, item) => ipcRenderer.invoke('adv:equip', slot, item),
   drop: item => ipcRenderer.invoke('adv:drop', item),
   respawn: () => ipcRenderer.invoke('adv:respawn'),
   respawnReady: () => ipcRenderer.invoke('adv:respawn-ready'),
@@ -43,6 +44,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, item: number) => callback(item);
     ipcRenderer.on('adv:held', handler);
     return () => ipcRenderer.removeListener('adv:held', handler);
+  },
+  onEquipment(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, equipment: Parameters<typeof callback>[0]) => callback(equipment);
+    ipcRenderer.on('adv:equipment', handler);
+    return () => ipcRenderer.removeListener('adv:equipment', handler);
   },
   hit: (position, item) => ipcRenderer.invoke('adv:hit', position, item),
   attack: target => ipcRenderer.invoke('adv:attack', target),

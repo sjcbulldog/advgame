@@ -1,6 +1,10 @@
 export declare const REGION_SIZE = 16;
 export declare const REGION_VOLUME: number;
 export declare const EMPTY = 65535;
+export declare const EQUIPMENT_SLOTS: readonly ['head', 'hands', 'torso', 'trunk', 'feet'];
+export type EquipmentSlot = typeof EQUIPMENT_SLOTS[number];
+export type Equipment = Record<EquipmentSlot, number>;
+export declare function emptyEquipment(): Equipment;
 export declare const TORCH_BASE = 33;
 export declare const TORCH_TYPES = 4;
 export declare function isTorch(type: number): boolean;

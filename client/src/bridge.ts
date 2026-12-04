@@ -1,15 +1,18 @@
+import type { Equipment, EquipmentSlot } from '@adv/world';
+export type { Equipment, EquipmentSlot };
+
 export interface StatsData {
   strength: number; dexterity: number; constitution: number; intelligence: number; wisdom: number; charisma: number;
   health: number; maxHealth: number; gold: number;
 }
 export interface WorldPosition { x: number; y: number; z: number }
 export interface RegionData extends WorldPosition { blocks: Uint16Array }
-export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean }
+export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean; equip?: EquipmentSlot }
 export interface ObjectData extends WorldPosition { id: number; def: number }
 export interface GoldData extends WorldPosition { id: number; amount: number }
 export interface ProgressionData { xp: number; level: number }
 export interface InventoryData { id: number; def: number }
-export interface EntityTextureData { name: string; type: string; png: Uint8Array }
+export interface EntityTextureData { name: string; type: string; png: Uint8Array; equip?: EquipmentSlot }
 export interface ActorData extends WorldPosition { id: number; heading: number; walking: boolean }
 export interface CombatTargetData { kind: 1 | 2 | 3; id: number }
 export interface CombatResultData extends CombatTargetData { hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number }
@@ -44,6 +47,7 @@ export interface AdvBridge {
   placeSign(item: number, sign: Omit<SignData, 'id'>): Promise<void>;
   hitSign(id: number, item: number): Promise<void>;
   hold(item: number): Promise<void>;
+  equip(slot: EquipmentSlot, item: number): Promise<void>;
   talkNpc(npc: number): Promise<void>;
   takeNpcItem(npc: number): Promise<void>;
   buyNpcItem(npc: number, item: number): Promise<void>;
@@ -68,6 +72,7 @@ export interface AdvBridge {
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;
   onHeld(callback: (item: number) => void): () => void;
+  onEquipment(callback: (equipment: Equipment) => void): () => void;
   onTime(callback: (seconds: number) => void): () => void;
   onStats(callback: (stats: StatsData) => void): () => void;
   onGold(callback: (drops: GoldData[]) => void): () => void;

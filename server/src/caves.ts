@@ -190,3 +190,20 @@ export function caveFeature(site: CaveSite, x: number, y: number, z: number): 'a
 export function caveEntrance(site: CaveSite, x: number, z: number): boolean {
   return z === site.z && x >= site.x && x <= site.x + 3;
 }
+
+export function caveLootLocations(site: CaveSite, seed: number): { x: number; y: number; z: number }[] {
+  const locations: { x: number; y: number; z: number }[] = [];
+  if (site.size === 'large') {
+    for (let column = 0; column < DEEP_COLUMNS; column++) for (let row = 0; row < DEEP_ROWS; row++) {
+      locations.push({ x: site.centerX + DEEP_X + column * DEEP_SPACING,
+        y: site.floor - DEEP_DROP, z: site.z + DEEP_Z + row * DEEP_SPACING });
+    }
+  } else {
+    for (let dx = 1; dx < site.radius; dx++) for (let dz = -site.radius; dz <= site.radius; dz++) {
+      if (dx * dx + dz * dz <= (site.radius - 1) ** 2) {
+        locations.push({ x: site.centerX + dx, y: site.floor, z: site.z + dz });
+      }
+    }
+  }
+  return locations.sort((a, b) => hash(a.x, a.z, seed, 0x6c6f6f74) - hash(b.x, b.z, seed, 0x6c6f6f74));
+}

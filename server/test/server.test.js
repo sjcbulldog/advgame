@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { encodeEquip, decodeEquipment, emptyEquipment } from '@adv/protocol';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
 import { Decoder, Opcode, frame, encodeLogin, encodePosition, decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeWelcome, encodePlayerState, decodePlayerState, decodeWorldObjects, decodeInventory, decodeObjectDefs, encodeHit, encodePlace, encodePlaceSign, encodeHitSign, decodeSigns, decodeBlockChange, encodeHold, decodeHold, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, decodeObjectLabels, decodeStats, EMPTY, BLOCK_DEF, HITS_TO_BREAK, MAX_INVENTORY } from '@adv/protocol';
@@ -46,10 +47,63 @@ const textures = {
     { name: 'vampire', type: 'human', png: Buffer.from([6, 7]) }]
 };
 
+test('equipment enforces catalog slots for objects and blocks, swaps, persists and synchronizes sessions', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-equip-server-'));
+  const names = ['cap', 'tool', 'shirt', 'pants', 'default'];
+  const objects = await ObjectStore.open(directory, names, names.map(() => 'hammer'));
+  for (const def of [0, 0, 1, 2, 3, 4]) objects.createItem(def, { userId: '1' });
+  objects.createItem(0, { userId: '2' });
+  objects.createBlock(0, '1');
+  objects.createBlock(2, '1');
+  const service = await startServer({ world: new WorldStore(7), objects, port: 0, authenticate: auth,
+    textures: { ...textures,
+      blocks: [{ ...textures.blocks[0], equip: 'head' }, { id: 2, png: Buffer.from([1]), equip: 'feet' }],
+      objects: names.map((name, index) => ({ name, type: 'hammer', png: Buffer.from([1]),
+        ...(['head', 'hands', 'torso', 'trunk'][index] ? { equip: ['head', 'hands', 'torso', 'trunk'][index] } : {}) })) } });
+  t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
+  const peers = [await peer(service.port), await peer(service.port)];
+  const equipment = async (p, predicate) => {
+    for (;;) {
+      const message = await p.next();
+      if (message.opcode === Opcode.Equipment) {
+        const slots = decodeEquipment(message.body);
+        if (predicate(slots)) return slots;
+      }
+    }
+  };
+  for (const p of peers) {
+    p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+    assert.deepEqual(await equipment(p, () => true), emptyEquipment());
+  }
+  const equip = async (slot, item) => {
+    peers[0].socket.write(frame(Opcode.Equip, 5, encodeEquip(slot, item)));
+    const snapshots = await Promise.all(peers.map(p => equipment(p, slots => slots[slot] === item)));
+    assert.deepEqual(snapshots[0], snapshots[1]);
+  };
+  for (const [slot, id] of [['head', 1], ['head', 2], ['head', 8], ['hands', 3],
+    ['hands', 6], ['torso', 4], ['trunk', 5], ['feet', 9]]) await equip(slot, id);
+  assert.equal(objects.inventory('1').length, 8);
+  const expected = { head: 8, hands: 6, torso: 4, trunk: 5, feet: 9 };
+  assert.deepEqual(objects.equipment('1'), expected);
+  await objects.save();
+  assert.deepEqual((await ObjectStore.open(directory, names)).equipment('1'), expected);
+  const p = peers[0];
+  for (const [slot, item] of [['hands', 1], ['head', 6], ['head', 7], ['feet', 999]]) {
+    p.socket.write(frame(Opcode.Equip, 6, encodeEquip(slot, item)));
+  }
+  p.socket.write(frame(Opcode.Hold, 7, encodeHold(1)));
+  p.socket.write(frame(Opcode.GetRegion, 8, encodePosition({ x: 0, y: 2, z: 0 })));
+  while ((await p.next()).opcode !== Opcode.Region) {}
+  assert.deepEqual(objects.equipment('1'), expected, 'rejects wrong slots, unowned items, and legacy Hold bypass');
+  await equip('torso', 0);
+  assert.equal(objects.inventory('1').length, 8);
+  assert.equal(objects.equipment('1').torso, 0);
+});
+
 test('inventory grants persist for offline players and synchronize every connected session', { timeout: 10000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-addinv-'));
   const journal = await CombatJournal.open(directory);
-  const names = ['torch', 'pickaxe'];
+  const names = ['hammer', 'pickaxe'];
   const objects = await ObjectStore.open(directory, names, names, journal);
   const service = await startServer({ world: new WorldStore(7), objects, journal, port: 0,
     authenticate: (login, password) => login === 'bob' ? Promise.resolve({ id: '2', displayName: 'Bob' }) : auth(login, password),
@@ -70,15 +124,15 @@ test('inventory grants persist for offline players and synchronize every connect
     p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
     await inventory(p, 0);
   }
-  await service.addInventory('1', 'block', 0);
-  for (const p of sessions) assert.deepEqual((await inventory(p, 1)).map(item => item.def), [BLOCK_DEF]);
+  await service.addInventory('1', 'block', 0, 2);
+  for (const p of sessions) assert.deepEqual((await inventory(p, 2)).map(item => item.def), [BLOCK_DEF, BLOCK_DEF]);
   await service.addInventory('1', 'object', 1);
-  for (const p of sessions) assert.deepEqual((await inventory(p, 2)).map(item => item.def), [BLOCK_DEF, 1]);
-  await service.addInventory('2', 'object', 0);
-  await service.addInventory('2', 'block', 2);
+  for (const p of sessions) assert.deepEqual((await inventory(p, 3)).map(item => item.def), [BLOCK_DEF, BLOCK_DEF, 1]);
+  await service.addInventory('2', 'object', 0, 3);
+  await service.addInventory('2', 'block', 2, 2);
   const bob = await peer(service.port);
   bob.socket.write(frame(Opcode.Login, 1, encodeLogin('bob', 'correct')));
-  assert.deepEqual((await inventory(bob, 2)).map(item => item.def), [0, BLOCK_DEF | 2]);
+  assert.deepEqual((await inventory(bob, 5)).map(item => item.def), [0, 0, 0, BLOCK_DEF | 2, BLOCK_DEF | 2]);
   const restored = await ObjectStore.open(directory, names, names);
   assert.deepEqual(restored.inventory('1'), objects.inventory('1'));
   assert.deepEqual(restored.inventory('2'), objects.inventory('2'));
@@ -87,13 +141,19 @@ test('inventory grants persist for offline players and synchronize every connect
     ['block', -1], ['object', 0.5], ['object', Number.MAX_SAFE_INTEGER + 1], ['invalid', 0]]) {
     await assert.rejects(() => service.addInventory('1', kind, id), /Unknown block or object ID/);
   }
+  for (const kind of ['block', 'object']) {
+    for (const quantity of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await assert.rejects(() => service.addInventory('1', kind, 0, quantity), /Quantity must be a positive integer/);
+    }
+    await assert.rejects(() => service.addInventory('1', kind, 0, MAX_INVENTORY - 2), /not have enough space/);
+  }
   assert.equal(objects.revision, revision);
-  for (let i = objects.inventory('1').length; i < MAX_INVENTORY; i++) objects.createItem(0, { userId: '1' });
+  await service.addInventory('1', 'object', 0, MAX_INVENTORY - objects.inventory('1').length);
   for (const kind of ['block', 'object']) {
     await assert.rejects(() => service.addInventory('1', kind, 0), /Inventory is full/);
   }
   assert.equal(objects.inventory('1').length, MAX_INVENTORY);
-  assert.equal(objects.inventory('2').length, 2);
+  assert.equal(objects.inventory('2').length, 5);
 });
 
 test('gold collection is shared across sessions, persisted, and leaves overflow in the world', { timeout: 10000 }, async t => {
@@ -862,21 +922,26 @@ test('sand can be mined with a shovel and collected as a sand block', { timeout:
   }
 });
 
-test('login preserves existing inventory and never grants or replaces starter items', { timeout: 10000 }, async t => {
+test('new players receive one torch only once, including concurrent logins and restarts', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-starter-'));
   let service;
   t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
   const definitions = [
     { name: 'sword', type: 'sword' }, { name: 'axe', type: 'axe' }, { name: 'shovel', type: 'shovel' },
     { name: 'pickaxe', type: 'pickaxe' }, { name: 'hammer', type: 'hammer' },
-    { name: 'other sword', type: 'sword' }, { name: 'door', type: 'door' }
+    { name: 'other sword', type: 'sword' }, { name: 'door', type: 'door' }, { name: 'torch', type: 'torch' }
   ];
   await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
     nextId: 3, objects: [{ id: 1, name: 'sword', userId: '1' }, { id: 2, name: 'door', userId: '1' }]
   }));
   const objects = await ObjectStore.open(dir, definitions.map(item => item.name), definitions.map(item => item.type));
+  const stats = await PlayerStatsStore.open(dir);
+  stats.get('3');
+  await stats.save();
   service = await startServer({
-    world: new WorldStore(7), port: 0, objects,
+    world: new WorldStore(7), port: 0, objects, stats,
+    positions: { load: async id => id === '4' ? { x: 0.5, y: 40, z: 0.5, heading: 0, walking: false } : null,
+      save: async () => {} },
     authenticate: async login => ({ id: login, displayName: login }),
     textures: { ...textures, objects: definitions.map(item => ({ ...item, png: Buffer.from([8]) })) }
   });
@@ -892,12 +957,27 @@ test('login preserves existing inventory and never grants or replaces starter it
   const existing = await login('1');
   assert.deepEqual(existing.inventory.map(item => item.def).sort((a, b) => a - b), [0, 6]);
   const fresh = await login('2');
-  assert.deepEqual(fresh.inventory, []);
+  assert.deepEqual(fresh.inventory.map(item => item.def), [7]);
+  assert.deepEqual((await login('2')).inventory, fresh.inventory);
+  assert.deepEqual((await login('3')).inventory, [], 'existing players with empty inventories are not restocked');
+  assert.deepEqual((await login('4')).inventory, [], 'saved positions also identify legacy players');
+  const concurrent = await Promise.all([login('5'), login('5')]);
+  assert.deepEqual(concurrent[0].inventory, concurrent[1].inventory);
+  assert.deepEqual(concurrent[0].inventory.map(item => item.def), [7]);
   const again = await login('1');
   assert.deepEqual(again.inventory, existing.inventory);
   assert.equal(objects.drop('1', existing.inventory.find(item => item.def === 0).id, { x: 0, y: 1, z: 0 }), true);
   const replenished = await login('1');
   assert.deepEqual(replenished.inventory.map(item => item.def), [6]);
+  assert.ok(objects.drop('2', fresh.inventory[0].id, { x: 0, y: 40, z: 0 }));
+  assert.deepEqual((await login('2')).inventory, []);
+  await service.close();
+  const restored = await ObjectStore.open(dir, definitions.map(item => item.name), definitions.map(item => item.type));
+  service = await startServer({ world: new WorldStore(7), port: 0, objects: restored,
+    authenticate: async login => ({ id: login, displayName: login }),
+    textures: { ...textures, objects: definitions.map(item => ({ ...item, png: Buffer.from([8]) })) } });
+  assert.deepEqual((await login('2')).inventory, [], 'losing the torch never grants a replacement after restart');
+  assert.deepEqual((await login('5')).inventory, concurrent[0].inventory);
 });
 
 test('objects within two blocks are collected after their flight time, farther ones are not', async t => {

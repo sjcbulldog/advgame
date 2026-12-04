@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
 import { WorldStore, naturalCaveSite, setBuildings, AMETHYST, CRYSTAL, WATER } from '../dist/world.js';
-import { caveBounds } from '../dist/caves.js';
-import { loadQuests, initializeCaves, initializeTowns } from '../dist/quests.js';
+import { caveBounds, caveLootLocations } from '../dist/caves.js';
+import { loadQuests, initializeCaves, initializeQuestFeatures, initializeTowns } from '../dist/quests.js';
 import { ObjectStore } from '../dist/objects.js';
 import { QuestProgress } from '../dist/quest-progress.js';
 import { CombatJournal } from '../dist/combat-journal.js';
@@ -151,13 +151,42 @@ test('configured quest town and large cave initialize without overlapping', asyn
   const resources = await loadTextures();
   const world = new WorldStore(42);
   const objects = await ObjectStore.open(dir, resources.objects.map(object => object.name));
-  initializeTowns(world, resources.quests, objects);
-  const sites = initializeCaves(world, resources.caves, objects);
+  const { caves: sites } = initializeQuestFeatures(world, resources.quests, resources.caves, objects);
   assert.equal(sites.length, resources.caves.length);
   for (const [index, site] of sites.entries()) {
     assert.equal(world.getCave(resources.caves[index].key).x, site.x);
     assert.equal(world.getBlock({ x: site.centerX, y: site.floor, z: site.z }), EMPTY);
   }
+  const town = world.getTown(resources.quests[0].key);
+  const center = { x: town.x + town.width / 2, z: town.z + town.length / 2 };
+  assert.ok(Math.hypot(center.x - 0.5, center.z - 0.5) < 80);
+  assert.ok(Math.hypot(sites[0].x + 0.5 - center.x, sites[0].z + 0.5 - center.z) > 500);
+});
+
+test('cave constraints use strict entrance distances before reserving any regions', async t => {
+  setBuildings([]);
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-cave-constraint-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const objects = await ObjectStore.open(directory, []);
+  const cave = { key: 'cave', name: 'Cave', size: 'small' };
+  const [site] = initializeCaves(new WorldStore(42), [cave], objects);
+  const bounds = caveBounds(site);
+  for (const operator of ['lt', 'gt']) {
+    const world = new WorldStore(42);
+    world.addTown({ key: 'anchor', x: site.x - 3, z: site.z - 4, level: 900000, width: 1, length: 1, height: 1 });
+    world.hasGeneratedColumns = (x, z) => x !== bounds.minX || z !== bounds.minZ;
+    const constrained = { ...cave, constraint: { anchor: 'anchor', operator, distance: 5 } };
+    assert.throws(() => initializeCaves(world, [constrained], objects), /satisfying its placement constraint/);
+    assert.equal(world.size, 0);
+    assert.equal(world.hasQuestInit(cave.key), false);
+    assert.equal(world.getCave(cave.key), undefined);
+    constrained.constraint.distance += operator === 'lt' ? 0.01 : -0.01;
+    assert.deepEqual(initializeCaves(world, [constrained], objects), [site]);
+  }
+  const world = new WorldStore(42);
+  assert.throws(() => initializeCaves(world, [{ ...cave,
+    constraint: { anchor: 'spawn', operator: 'lt', distance: 0 } }], objects), /placement constraint/);
+  assert.equal(world.size, 0);
 });
 
 test('quest caves initialize once with floating quest objects and survive restart', async t => {
@@ -169,7 +198,11 @@ test('quest caves initialize once with floating quest objects and survive restar
     id: 'caves', init: [
       { type: 'cave', name: 'Small', size: 'small', qindex: 2, contains: { object: 0, name: 'Cave sword', qindex: 1 } },
       { type: 'cave', name: 'Medium', size: 'medium' },
-      { type: 'cave', name: 'Large', size: 'large', contains: { object: 0, name: 'Large cave sword', qindex: 3 } }
+      { type: 'cave', name: 'Large', size: 'large', contains: [
+        { object: 0, name: 'Large cave sword', qindex: 3 },
+        { object: 0, name: 'Second treasure', qindex: 4 },
+        { object: 0, name: 'Third treasure', qindex: 5 }
+      ] }
     ], steps: [{ type: 'get-object', object: 1 }]
   }));
   const definitions = [], caves = [];
@@ -187,10 +220,19 @@ test('quest caves initialize once with floating quest objects and survive restar
   assert.deepEqual(created.map(site => site.size), ['small', 'medium', 'large']);
   const first = created[0], ref = JSON.stringify(['quest.json', 1]);
   const large = created[2], largeRef = JSON.stringify(['quest.json', 3]);
-  assert.deepEqual(objects.questItemPosition(largeRef), { x: large.centerX, y: large.floor, z: large.z });
-  const center = { x: Math.floor(first.centerX / REGION_SIZE), y: Math.floor(first.floor / REGION_SIZE), z: Math.floor(first.z / REGION_SIZE) };
-  const [item] = objects.near(center, 0);
-  assert.deepEqual([item.x, item.y, item.z], [first.centerX, first.floor, first.z]);
+  const deep = objects.questItemPosition(largeRef);
+  const treasures = [3, 4, 5].map(index => objects.questItemPosition(JSON.stringify(['quest.json', index])));
+  assert.equal(new Set(treasures.map(at => `${at.x},${at.z}`)).size, 3, 'contained objects spread through different deep rooms');
+  for (const at of treasures) {
+    assert.ok(at.y < large.floor && at.x > large.centerX + large.radius * 4);
+    assert.equal(world.getBlock(at), EMPTY);
+    assert.equal(world.getBlock({ ...at, y: at.y + 1 }), EMPTY);
+    assert.ok(![EMPTY, WATER].includes(world.getBlock({ ...at, y: at.y - 1 })));
+  }
+  assert.deepEqual(caveLootLocations(large, 42), caveLootLocations(large, 42));
+  assert.notDeepEqual(caveLootLocations(large, 42).slice(0, 3), caveLootLocations(large, 43).slice(0, 3));
+  const item = objects.questItemPosition(ref);
+  assert.ok(item.x > first.centerX, 'small cave treasure is toward the back of the chamber');
   assert.notEqual(world.getBlock({ ...item, y: item.y - 1 }), EMPTY);
   const progress = await QuestProgress.open(dir, definitions);
   progress.select('alice', 0);
@@ -204,9 +246,15 @@ test('quest caves initialize once with floating quest objects and survive restar
   assert.deepEqual(reopenedWorld.getCave(caves[0].key), { key: caves[0].key, x: first.x, z: first.z, ground: first.ground });
   const reopenedObjects = await ObjectStore.open(dir, ['Sword']);
   assert.deepEqual(initializeCaves(reopenedWorld, caves, reopenedObjects), []);
-  assert.deepEqual(reopenedObjects.questItemPosition(largeRef), { x: large.centerX, y: large.floor, z: large.z });
+  assert.deepEqual(reopenedObjects.questItemPosition(largeRef), deep);
   assert.equal(reopenedObjects.hasQuestItem('alice', ref), true);
   assert.equal(reopenedObjects.inventory('alice').length, 1);
+  const withoutLarge = JSON.parse(gunzipSync(await readFile(filename)));
+  withoutLarge.caves = withoutLarge.caves.filter(cave => cave.key !== caves[2].key);
+  await writeFile(filename, gzipSync(JSON.stringify(withoutLarge)));
+  const recoveredLarge = await WorldStore.load(filename, 0);
+  assert.deepEqual(initializeCaves(recoveredLarge, [caves[2]], reopenedObjects), [large]);
+  assert.deepEqual(reopenedObjects.questItemPosition(largeRef), deep);
 });
 
 test('quest cave definitions validate size, targets and contained items', async t => {
@@ -251,6 +299,10 @@ test('legacy cave locations recover from chamber items or fall back without dupl
   const raw = JSON.parse(gunzipSync(await readFile(filename)));
   delete raw.caves;
   await writeFile(filename, gzipSync(JSON.stringify(raw)));
+  const oldCenterObjects = await ObjectStore.open(path.join(dir, 'legacy-center'), ['Sword']);
+  oldCenterObjects.createItem(0, { at: { x: original.centerX, y: original.floor, z: original.z } }, undefined, 'item');
+  assert.deepEqual(initializeCaves(await WorldStore.load(filename, 0), [cave], oldCenterObjects), [original],
+    'legacy first-room-center items still recover their original cave');
   const recovered = await WorldStore.load(filename, 0);
   assert.deepEqual(initializeCaves(recovered, [cave], objects), [original]);
   assert.deepEqual(recovered.getCave('old'), { key: 'old', x: original.x, z: original.z, ground: original.ground });
@@ -262,8 +314,11 @@ test('legacy cave locations recover from chamber items or fall back without dupl
   delete data.caves;
   await writeFile(filename, gzipSync(JSON.stringify(data)));
   const moved = await WorldStore.load(filename, 0);
-  const at = { x: original.centerX + 0.5, y: original.floor, z: original.z + 0.5, heading: 0, walking: false };
-  assert.equal(objects.pickup('alice', at), true);
+  const items = objects.near({ x: Math.floor(original.centerX / REGION_SIZE), y: Math.floor(original.floor / REGION_SIZE),
+    z: Math.floor(original.z / REGION_SIZE) }, 1);
+  for (const item of items) {
+    assert.equal(objects.pickup('alice', { x: item.x + 0.5, y: item.y, z: item.z + 0.5, heading: 0, walking: false }), true);
+  }
   const before = moved.size;
   const [replacement] = initializeCaves(moved, [cave], objects);
   assert.notDeepEqual([replacement.x, replacement.z], [original.x, original.z]);

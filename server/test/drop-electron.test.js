@@ -51,6 +51,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     await rm(directory, { recursive: true, force: true });
   });
   const textures = await loadTextures();
+  textures.blocks.find(block => block.id === 0).equip = 'head';
   textures.objects = textures.objects.filter(def => def.type === 'hammer');
   const bearTexture = textures.entities.find(entity => entity.name === 'bear');
   bearTexture.combat = { ...bearTexture.combat, maxHealth: 1, speed: 0, detectionRange: 0, xp: 30, gold: 3 };
@@ -181,13 +182,15 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
       window.__heldMesh = !!mesh && mesh.isMesh && mesh.geometry.getAttribute('position').count > 0;
     };
     window.adv.onWorldObjects(items => window.__droppedObjects = items);
+    window.adv.onEquipment(equipment => window.__equipment = equipment);
     window.adv.onNpcs(items => window.__npcReady = items.length > 0);
     window.adv.onCombatResult(result => window.__combatResult = result);
     document.querySelector('#login').value = 'drop';
     document.querySelector('#password').value = 'test';
     document.querySelector('#login-form').requestSubmit(); return true; })()`);
   await eventually(() => evaluate(`document.querySelector('#coordinates').textContent.includes('Grounded') &&
-    document.querySelector('#inventory-list').textContent.includes('x2')`));
+    document.querySelector('#inventory-list').childElementCount === 1 &&
+    !document.querySelector('#inventory-list').textContent.includes('x2')`));
   await eventually(() => evaluate('window.__bearRendered === true'));
   assert.ok((await evaluate('window.__bearTextures')).some(bytes =>
     Buffer.from(bytes).equals(Buffer.from(textures.entities.find(entity => entity.name === 'bear').png))));
@@ -219,13 +222,29 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   assert.equal(await evaluate(`document.querySelector('#help-overlay').hidden`), true);
   assert.equal(await evaluate('document.querySelector("#hand") === null'), true);
   await eventually(() => evaluate('window.__heldFrames > 0 && window.__heldMesh'));
-  assert.equal(await evaluate('document.querySelector("#inventory-list li").classList.contains("held")'), true);
-  assert.equal(await evaluate(`!document.querySelector('#inventory-list li').dispatchEvent(
+  await evaluate(`document.querySelector('#tab-equipped').click(); true`);
+  assert.equal(await evaluate(`document.querySelectorAll('#inventory-list li').length`), 5);
+  assert.equal(await evaluate(`document.querySelector('[data-slot="hands"]').classList.contains('equipped')`), true);
+  await evaluate(`document.querySelector('[data-slot="hands"]').click(); true`);
+  await eventually(() => objects.heldBy('1') === 0);
+  await evaluate(`document.querySelector('#tab-objects').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#inventory-list').textContent.includes('x2')`));
+  await evaluate(`document.querySelector('#inventory-list li').click(); true`);
+  await eventually(() => objects.heldBy('1') === 1);
+  await eventually(() => evaluate(`!document.querySelector('#inventory-list').textContent.includes('x2')`));
+  await evaluate(`document.querySelector('#inventory-list li').click(); true`);
+  await eventually(() => objects.heldBy('1') === 2);
+  await eventually(() => evaluate('window.__equipment.hands === 2'));
+  await evaluate(`document.querySelector('#inventory-list li').click(); true`);
+  await eventually(() => objects.heldBy('1') === 1);
+  await eventually(() => evaluate('window.__equipment.hands === 1'));
+  await evaluate(`document.querySelector('#tab-equipped').click(); true`);
+  assert.equal(await evaluate(`!document.querySelector('[data-slot="hands"]').dispatchEvent(
     new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`), true);
   await eventually(() => objects.inventory('1').length === 1);
   await eventually(() => evaluate(`window.__droppedObjects.length === 1 &&
-    !document.querySelector('#inventory-list').textContent.includes('x2') &&
-    !document.querySelector('#inventory-list li').classList.contains('held')`));
+    document.querySelector('[data-slot="hands"]').textContent.includes('Empty')`));
+  await evaluate(`document.querySelector('#tab-objects').click(); true`);
   assert.equal(objects.heldBy('1'), 0);
   assert.equal(await evaluate('window.__droppedObjects[0].id'), 1);
   const heldFrames = await evaluate('window.__heldFrames');
@@ -349,5 +368,18 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => evaluate(`document.querySelector('#coordinates').textContent.includes('Grounded')`));
   assert.equal(stats.get('1').health, stats.get('1').maxHealth);
   assert.ok(carried.every(id => objects.near({ x: 0, y: 2, z: 0 }, 3).some(item => item.id === id)));
+  await service.addInventory('1', 'block', 0);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' }));
+    document.querySelector('#tab-blocks').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#inventory-list').textContent.includes('Grass')`));
+  await evaluate(`document.querySelector('#inventory-list li').click(); true`);
+  await eventually(() => objects.equipment('1').head > 0);
+  await eventually(() => evaluate(`document.querySelector('#inventory-list').childElementCount === 0`));
+  await evaluate(`document.querySelector('#tab-equipped').click(); true`);
+  assert.equal(await evaluate(`document.querySelector('[data-slot="head"]').textContent.includes('Grass')`), true);
+  await evaluate(`document.querySelector('[data-slot="head"]').click(); true`);
+  await eventually(() => objects.equipment('1').head === 0);
+  await evaluate(`document.querySelector('#tab-blocks').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#inventory-list').textContent.includes('Grass')`));
   assert.deepEqual(exceptions, []);
 });

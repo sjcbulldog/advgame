@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REGION_SIZE, encodeCombatTarget, type CombatTarget } from '@adv/protocol';
+import { REGION_SIZE, encodeCombatTarget, encodeEquip, type EquipmentSlot, type CombatTarget } from '@adv/protocol';
 import { WorldConnection, VIEW_RADIUS } from './connection.js';
 
 function createWindow(): void {
@@ -100,6 +100,11 @@ function createWindow(): void {
     if (!Number.isInteger(item)) throw new Error('Invalid item');
     connection.hold(item as number);
   });
+  ipcMain.handle('adv:equip', (event, slot: EquipmentSlot, item: number) => {
+    trusted(event);
+    encodeEquip(slot, item);
+    connection.equip(slot, item);
+  });
   ipcMain.handle('adv:drop', (event, item: unknown) => {
     trusted(event);
     if (!Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffffffff) throw new Error('Invalid item');
@@ -147,6 +152,9 @@ function createWindow(): void {
   connection.on('held', item => {
     if (!window.isDestroyed()) window.webContents.send('adv:held', item);
   });
+  connection.on('equipment', equipment => {
+    if (!window.isDestroyed()) window.webContents.send('adv:equipment', equipment);
+  });
   connection.on('inventory', items => {
     if (!window.isDestroyed()) window.webContents.send('adv:inventory', items);
   });
@@ -182,7 +190,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:attack', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:givenpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:respawn', 'adv:respawn-ready', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:attack', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:givenpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:equip', 'adv:drop', 'adv:respawn', 'adv:respawn-ready', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

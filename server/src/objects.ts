@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
 import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, AMETHYST, CRYSTAL, type NpcStock } from './world.js';
 import type { CombatJournal } from './combat-journal.js';
 
@@ -24,6 +24,8 @@ export class ObjectStore {
   private readonly objects = new Map<number, Stored>();
   private readonly placed = new Set<string>();
   private readonly held = new Map<string, number>();
+  private readonly equipped = new Map<string, Partial<Equipment>>();
+  private readonly initializedPlayers = new Set<string>();
   private readonly attracted = new Map<number, { since: number; delay: number }>();
   private nextId = 1;
   private writing: Promise<void> = Promise.resolve();
@@ -55,6 +57,20 @@ export class ObjectStore {
           ...(block === undefined && typeof object.questRef === 'string' && object.questRef.length > 0 && object.questRef.length <= 1024 ? { questRef: object.questRef } : {}), ...where });
         store.nextId = Math.max(store.nextId, object.id + 1);
       }
+      if (Array.isArray(data.initializedPlayers)) {
+        for (const id of data.initializedPlayers) if (typeof id === 'string') store.initializedPlayers.add(id);
+      } else {
+        for (const object of store.objects.values()) if (object.userId !== undefined) store.initializedPlayers.add(object.userId);
+        for (const id of store.held.keys()) store.initializedPlayers.add(id);
+      }
+      for (const [userId, slots] of Object.entries(data.equipped ?? {})) {
+        if (!slots || typeof slots !== 'object') continue;
+        for (const slot of EQUIPMENT_SLOTS) {
+          if (slot === 'hands') continue;
+          const item = (slots as Partial<Equipment>)[slot];
+          if (Number.isSafeInteger(item) && item! > 0) store.setEquipped(userId, slot, item!);
+        }
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
@@ -62,6 +78,16 @@ export class ObjectStore {
   }
 
   private change(): void { this.revision++; this.dirty = true; }
+
+  initializePlayer(userId: string, torch: number | undefined, existing: boolean): void {
+    if (this.initializedPlayers.has(userId)) return;
+    if (!existing && torch !== undefined) {
+      if (this.inventory(userId).length >= MAX_INVENTORY) throw new Error('Inventory is full');
+      if (!this.createItem(torch, { userId })) throw new Error('Could not create starting torch');
+    }
+    this.initializedPlayers.add(userId);
+    this.change();
+  }
 
   private def(object: Stored): number {
     return object.block !== undefined ? BLOCK_DEF | object.block : this.names.indexOf(object.name);
@@ -74,10 +100,48 @@ export class ObjectStore {
   }
 
   setHeld(userId: string, id: number): void {
-    if (id === 0) { if (this.held.delete(userId)) this.change(); return; }
-    if (this.objects.get(id)?.userId !== userId || this.held.get(userId) === id) return;
-    this.held.set(userId, id);
+    this.setEquipped(userId, 'hands', id);
+  }
+
+  equipment(userId: string): Equipment {
+    const result = emptyEquipment();
+    for (const slot of EQUIPMENT_SLOTS) {
+      const id = slot === 'hands' ? this.held.get(userId) : this.equipped.get(userId)?.[slot];
+      if (id && this.objects.get(id)?.userId === userId) result[slot] = id;
+    }
+    return result;
+  }
+
+  private clearEquippedItem(userId: string, id: number): void {
+    if (this.held.get(userId) === id) this.held.delete(userId);
+    const slots = this.equipped.get(userId);
+    if (slots) for (const slot of EQUIPMENT_SLOTS) if (slots[slot] === id) delete slots[slot];
+  }
+
+  setEquipped(userId: string, slot: EquipmentSlot, id: number): boolean {
+    if (!EQUIPMENT_SLOTS.includes(slot) || (id !== 0 && this.objects.get(id)?.userId !== userId)) return false;
+    if (this.equipment(userId)[slot] === id) return true;
+    if (id) this.clearEquippedItem(userId, id);
+    if (slot === 'hands') {
+      if (id) this.held.set(userId, id);
+      else this.held.delete(userId);
+    } else {
+      const slots = this.equipped.get(userId) ?? {};
+      if (id) slots[slot] = id;
+      else delete slots[slot];
+      this.equipped.set(userId, slots);
+    }
     this.change();
+    return true;
+  }
+
+  validateEquipment(slotFor: (def: number) => EquipmentSlot): void {
+    for (const userId of new Set([...this.held.keys(), ...this.equipped.keys()])) {
+      for (const [slot, id] of Object.entries(this.equipment(userId))) {
+        const item = this.objects.get(id);
+        if (item && slotFor(this.def(item)) !== slot) this.setEquipped(userId, slot as EquipmentSlot, 0);
+      }
+    }
   }
 
   drop(userId: string, itemId: number, at: Position): boolean {
@@ -85,7 +149,7 @@ export class ObjectStore {
     if (object?.userId !== userId) return false;
     delete object.userId;
     object.x = at.x; object.y = at.y; object.z = at.z;
-    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.clearEquippedItem(userId, itemId);
     this.attracted.delete(itemId);
     this.change();
     return true;
@@ -102,7 +166,8 @@ export class ObjectStore {
       count++;
     }
     const held = this.held.delete(userId);
-    if (count || held) this.change();
+    const equipped = this.equipped.delete(userId);
+    if (count || held || equipped) this.change();
     return count;
   }
 
@@ -154,7 +219,7 @@ export class ObjectStore {
     const object = this.objects.get(itemId);
     if (object?.userId !== userId || object.block !== undefined) return false;
     this.objects.delete(itemId);
-    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.clearEquippedItem(userId, itemId);
     this.change();
     return true;
   }
@@ -218,7 +283,7 @@ export class ObjectStore {
     delete item.userId;
     item.npcHome = home;
     item.npcSlot = slot;
-    if (this.held.get(userId) === itemId) this.held.delete(userId);
+    this.clearEquippedItem(userId, itemId);
     this.change();
     return { ...(item.questRef ? { questRef: item.questRef } : {}) };
   }
@@ -344,7 +409,8 @@ export class ObjectStore {
   save(): Promise<void> {
     if (!this.dirty) return this.writing;
     this.dirty = false;
-    const snapshot = JSON.stringify({ nextId: this.nextId, placed: [...this.placed], held: Object.fromEntries(this.held), objects: [...this.objects.values()] });
+    const snapshot = JSON.stringify({ nextId: this.nextId, placed: [...this.placed], held: Object.fromEntries(this.held),
+      equipped: Object.fromEntries(this.equipped), initializedPlayers: [...this.initializedPlayers], objects: [...this.objects.values()] });
     if (this.journal) {
       this.writing = this.journal.write({ file: FILE, data: Buffer.from(snapshot) }).catch(error => { this.dirty = true; throw error; });
       return this.writing;
