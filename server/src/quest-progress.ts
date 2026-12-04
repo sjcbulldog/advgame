@@ -5,6 +5,7 @@ import type { ObjectStore } from './objects.js';
 import type { QuestDefinition } from './quests.js';
 import type { TownBounds, WorldStore } from './world.js';
 import { log } from './logger.js';
+import type { CombatJournal } from './combat-journal.js';
 
 interface Progress { current?: string; steps: Map<string, number> }
 
@@ -27,10 +28,10 @@ function enterTown(from: PlayerState, to: PlayerState, town: TownBounds, start: 
 export class QuestProgress {
   private readonly players = new Map<string, Progress>();
   private writing: Promise<void> = Promise.resolve();
-  private constructor(private readonly filename: string, readonly definitions: QuestDefinition[]) {}
+  private constructor(private readonly filename: string, readonly definitions: QuestDefinition[], private readonly journal?: CombatJournal) {}
 
-  static async open(directory: string, definitions: QuestDefinition[]): Promise<QuestProgress> {
-    const progress = new QuestProgress(path.join(directory, 'quests.json'), definitions);
+  static async open(directory: string, definitions: QuestDefinition[], journal?: CombatJournal): Promise<QuestProgress> {
+    const progress = new QuestProgress(path.join(directory, 'quests.json'), definitions, journal);
     try {
       const data = JSON.parse(await readFile(progress.filename, 'utf8'));
       if (!data || data.version !== 1 || !Array.isArray(data.players) || data.players.length > 100000) throw new Error('Invalid quest progress');
@@ -120,6 +121,7 @@ export class QuestProgress {
     const snapshot = JSON.stringify({ version: 1, players: [...this.players].map(([user, player]) => ({
       user, ...(player.current === undefined ? {} : { current: player.current }), steps: [...player.steps]
     })) });
+    if (this.journal) return this.writing = this.journal.write({ file: 'quests.json', data: Buffer.from(snapshot) });
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filename), { recursive: true });
       const temporary = `${this.filename}.tmp`;

@@ -1,16 +1,27 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodeRegion, encodeTextures,
+import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
-  HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, type Position, type PlayerState, type Actor, type BlockTexture,
+  HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
-import { SNOW, type WorldStore } from './world.js';
-import type { Npcs } from './npcs.js';
+import { SNOW, terrainHeight, type WorldStore } from './world.js';
+import { npcCombatKey, type Npcs } from './npcs.js';
 import type { PlayerStatsStore } from './stats.js';
 import type { QuestProgress } from './quest-progress.js';
 import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
-import { forestBears } from './bears.js';
+import { forestBears, forestBearCandidates } from './bears.js';
+import type { BearSpawnStore } from './bear-spawns.js';
+import type { GoldStore } from './gold.js';
+import { BearCombat, bearCanStand, moveBear, planBear } from './bear-combat.js';
+import { findRespawn } from './respawn.js';
+import type { CombatJournal } from './combat-journal.js';
+import { clearCombatSight } from './combat-geometry.js';
+import { CombatRecovery, FISTS, resolveAttack, splitXp } from './combat.js';
+import type { CombatObjectTexture } from './resources.js';
+import type { CombatEntity } from './combat.js';
+import type { EntityCombatStore } from './combat-state.js';
+import { dropNpcItems, restoreNpcStock } from './combat-inventory.js';
 
 const REACH = 7;
 const HIT_MEMORY_MS = 5000;
@@ -28,17 +39,23 @@ interface Options {
   stats?: PlayerStatsStore;
   questProgress?: QuestProgress;
   clock?: { now(): number };
+  random?: () => number;
+  journal?: CombatJournal;
+  combat?: EntityCombatStore;
+  bearSpawns?: BearSpawnStore;
+  gold?: GoldStore;
+  saveWorld?: () => Promise<void>;
   port?: number;
-  textures: { blocks: BlockTexture[]; entities: EntityTexture[]; objects?: EntityTexture[] };
+  textures: { blocks: BlockTexture[]; entities: (EntityTexture & { combat?: CombatEntity })[]; objects?: CombatObjectTexture[] };
 }
 
-interface Player { userId: string; login: string; state?: PlayerState; unsaved: boolean }
+interface Player { userId: string; login: string; state?: PlayerState; unsaved: boolean; moveOrder: number }
 
 export async function startServer(options: Options): Promise<{
   server: Server;
   port: number;
   syncTime(): void;
-  damage(login: string, amount: number): number | undefined;
+  damage(login: string, amount: number): Promise<number | undefined>;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -51,15 +68,69 @@ export async function startServer(options: Options): Promise<{
   const timeSenders = new Map<Socket, () => void>();
   const signSenders = new Map<Socket, () => void>();
   const statsSenders = new Map<Socket, () => void>();
+  const goldSenders = new Map<Socket, () => void>();
   const shopSenders = new Map<Socket, (npc: number) => void>();
   const questSenders = new Map<Socket, () => void>();
+  const talkEnders = new Map<Socket, () => void>();
+  const npcTalkEnders = new Map<Socket, (npcId: number) => void>();
+  const respawnSenders = new Map<Socket, (state: PlayerState) => void>();
+  const awaitingRespawnReady = new Set<Socket>();
+  const transitions = new Set<Promise<void>>();
+  let transitioning = false;
+  let failed = false;
+  let closing = false;
   // A dead player (health zero) can no longer act: the game is over for them.
-  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem]);
+  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
   const hits = new Map<string, { count: number; last: number }>();
+  const attackTimes = new Map<string, number>();
+  const recovery = new CombatRecovery();
+  if (options.bearSpawns && !options.journal) throw new Error('Bear spawns require coordinated persistence');
+  if (options.gold && (!options.journal || !options.stats)) throw new Error('Gold requires coordinated persistence and player stats');
+  const pendingBearSpawns = new Set<string>();
+  const bearDefinition = options.textures.entities.find(entity => entity.name === 'bear' && entity.type === 'bear')?.combat;
+  const bearCombat = options.combat && options.bearSpawns && options.gold && options.stats && options.journal && bearDefinition?.mob
+    ? new BearCombat() : undefined;
+  const bearKey = (rx: number, rz: number) => `bear:${rx}:${rz}`;
+  const npcTargets = new Map<number, { userId: string; lastSeen: number; lastPlan: number; nextAttack: number }>();
+  const npcCombat = new Map<number, { key: string; definition: CombatEntity; maxHealth: number }>();
+  if (options.combat && options.npcs) {
+    if (!options.objects || !options.saveWorld || !options.journal) throw new Error('NPC combat requires coordinated world and object persistence');
+    const keys = new Set<string>();
+    for (const npc of options.npcs.all()) {
+      const definition = options.textures.entities.find(entity => entity.name === npc.home.entity)?.combat;
+      if (!definition) continue;
+      const key = npcCombatKey(npc.home);
+      if (keys.has(key)) throw new Error('Duplicate NPC combat identity');
+      keys.add(key);
+      const maxHealth = Math.max(1, Math.min(65535, definition.maxHealth + 2 *
+        (abilityModifier((npc.home.abilities ?? definition.abilities).constitution) - abilityModifier(definition.abilities.constitution))));
+      npcCombat.set(npc.id, { key, definition, maxHealth });
+      if (options.combat.ensure(key, maxHealth).health === 0) options.npcs.setAlive(npc.id, false);
+    }
+  }
   const solid = (type: number) => type !== EMPTY && !nonSolid.has(type);
+  const playerTarget = (player: Player): CombatTarget | undefined => {
+    const id = Number(player.userId);
+    return Number.isSafeInteger(id) && id > 0 && id <= 0xffffffff ? { kind: CombatTargetKind.Player, id } : undefined;
+  };
+  const broadcastCombat = (attacker: CombatTarget | undefined, result: CombatResult, at: Position, exclude?: Socket) => {
+    if (!attacker) return;
+    for (const [socket, player] of players) {
+      if (socket === exclude || socket.destroyed || !player.state ||
+          Math.hypot(player.state.x - at.x, player.state.y - at.y, player.state.z - at.z) > 48) continue;
+      const id = Number(player.userId);
+      const role = attacker.kind === CombatTargetKind.Player && attacker.id === id ? 1 :
+        result.kind === CombatTargetKind.Player && result.id === id ? 2 : 0;
+      const data = frame(Opcode.CombatEvent, 1, encodeCombatEvent({ attacker, result, role }));
+      if (socket.writableLength > 1024 * 1024) socket.destroy();
+      else socket.write(data);
+    }
+  };
+  const spawn = () => findRespawn(p => options.world.getBlock(p), solid,
+    (x, z) => terrainHeight(x, z, options.world.seed));
   // An object released at (x, y, z) falls until something solid is below it.
   const land = (x: number, y: number, z: number) => {
     for (let i = 0; i < 256; i++) {
@@ -82,8 +153,75 @@ export async function startServer(options: Options): Promise<{
     for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
   };
   let playersChanged = false;
+  let moveOrder = 0;
   let objectRevision = -1;
   let authenticating = 0;
+  const transition = (update: (save: (operation: Promise<void>) => void) => void, committed?: () => void): Promise<void> => {
+    if (transitioning || failed) return Promise.reject(new Error('Combat transition unavailable'));
+    transitioning = true;
+    for (const socket of sockets) socket.pause();
+    const writes: Promise<void>[] = [];
+    const save = (operation: Promise<void>) => { writes.push(operation); void operation.catch(() => {}); };
+    const operation = (async () => {
+      try {
+        if (options.journal) await options.journal.transaction(() => update(save));
+        else update(save);
+        await Promise.all(writes);
+        committed?.();
+      } catch (error) {
+        failed = true;
+        for (const socket of sockets) socket.destroy();
+        if (server.listenerCount('error')) server.emit('error', error instanceof Error ? error : new Error('Combat transition failed'));
+        throw error;
+      } finally {
+        transitioning = false;
+        if (!failed && !closing) for (const socket of sockets) socket.resume();
+      }
+    })();
+    transitions.add(operation);
+    void operation.then(() => transitions.delete(operation), () => transitions.delete(operation));
+    return operation;
+  };
+  const clearTalk = (userId: string) => {
+    for (const [socket, player] of players) if (player.userId === userId) talkEnders.get(socket)?.();
+  };
+  const damagePlayer = async (account: Player, amount: number): Promise<number> => {
+    const stats = options.stats!;
+    const player = [...players.values()].filter(p => p.userId === account.userId)
+      .reduce((latest, candidate) => candidate.moveOrder > latest.moveOrder ? candidate : latest, account);
+    const current = stats.get(player.userId);
+    if (!Number.isSafeInteger(amount) || amount < 0 || current.health === 0) return current.health;
+    if (amount > 0) recovery.damaged(player.userId, Date.now());
+    let health = current.health;
+    let at: Position | undefined;
+    let deathState: PlayerState | undefined;
+    if (amount >= current.health) {
+      const previous = player.state ?? options.positions?.get?.(player.userId) ?? spawn();
+      if (!previous) throw new Error('Cannot locate player inventory');
+      at = { x: Math.floor(previous.x), y: Math.floor(previous.y), z: Math.floor(previous.z) };
+      deathState = { ...previous, walking: false };
+    }
+    await transition(save => {
+      health = stats.damage(player.userId, amount);
+      if (at) {
+        options.objects?.dropPlayerInventory(player.userId, at);
+        stats.addGold(player.userId, -current.gold);
+        if (options.objects) save(options.objects.save());
+        if (options.positions && deathState) save(options.positions.save(player.userId, deathState));
+        if (options.saveWorld) save(options.saveWorld());
+        for (const other of players.values()) if (other.userId === player.userId) {
+          other.state = deathState && { ...deathState };
+          other.unsaved = false;
+        }
+        clearTalk(player.userId);
+        attackTimes.delete(player.userId);
+        playersChanged = true;
+        objectRevision = -1;
+      }
+      save(stats.save());
+    });
+    return health;
+  };
   const savePlayer = (player: Player) => {
     if (!options.positions || !player.state || !player.unsaved) return;
     player.unsaved = false;
@@ -95,8 +233,9 @@ export async function startServer(options: Options): Promise<{
   const entityBody = encodeEntities(options.textures.entities);
   const bearsEnabled = options.textures.entities.some(entity => entity.name === 'bear' && entity.type === 'bear');
   const server = createServer(socket => {
-    if (sockets.size >= 64) { socket.destroy(); return; }
+    if (failed || closing || sockets.size >= 64) { socket.destroy(); return; }
     sockets.add(socket);
+    if (transitioning) socket.pause();
     socket.setNoDelay(true);
     socket.setKeepAlive(true, 30000);
     const decoder = new Decoder();
@@ -104,6 +243,7 @@ export async function startServer(options: Options): Promise<{
     // The NPC this player is being offered an item by; it stands still until the offer is answered.
     let talkingTo: number | undefined;
     const endTalk = () => { if (talkingTo !== undefined) options.npcs?.setTalking(talkingTo, false); talkingTo = undefined; };
+    talkEnders.set(socket, endTalk);
     let credits = 256;
     let lastRefill = Date.now();
     const timer = setTimeout(() => socket.destroy(), 10000);
@@ -112,12 +252,21 @@ export async function startServer(options: Options): Promise<{
       if (socket.writableLength > 1024 * 1024) { socket.destroy(); return; }
       socket.write(frame(opcode, id, body));
     };
+    npcTalkEnders.set(socket, npcId => {
+      if (talkingTo !== npcId) return;
+      endTalk();
+      send(Opcode.EndTalk, 1, encodeHold(npcId));
+    });
     const deny = (id: number, message: string) => {
       state = 'closed';
       socket.end(frame(Opcode.Error, id, Buffer.from(message)));
       // Do not allow a peer that stops reading to keep this connection alive.
       timer.refresh();
     };
+    respawnSenders.set(socket, next => {
+      awaitingRespawnReady.add(socket);
+      send(Opcode.Respawned, 1, encodePlayerState(next));
+    });
     const sendShop = (npcId: number) => {
       if (talkingTo !== npcId) return;
       const npc = options.npcs?.find(npcId);
@@ -133,13 +282,16 @@ export async function startServer(options: Options): Promise<{
     };
     shopSenders.set(socket, sendShop);
     socket.on('data', data => {
+      if (closing || failed) return;
       try {
         const messages = decoder.push(data);
         for (const message of messages) {
+          if (failed) break;
           const now = Date.now();
           credits = Math.min(256, credits + (now - lastRefill) * 0.064);
           lastRefill = now;
           if (--credits < 0) { socket.destroy(); break; }
+          if (transitioning && ![Opcode.GetRegion, Opcode.GetActors, Opcode.GetTextures, Opcode.GetEntities].includes(message.opcode)) continue;
           if (state === 'login' && message.opcode === Opcode.Login) {
             const credentials = decodeLogin(message.body);
             if (authenticating >= 8) { deny(message.id, 'Server busy'); break; }
@@ -153,9 +305,13 @@ export async function startServer(options: Options): Promise<{
                 clearTimeout(timer);
                 let saved: PlayerState | null = null;
                 try { saved = await options.positions?.load(user.id) ?? null; } catch { /* Start at the default position. */ }
-                if (socket.destroyed || state !== 'authenticating') return;
+                await Promise.all(transitions);
+                if (socket.destroyed || state !== 'authenticating' || failed || closing) return;
+                // A respawn could have changed the position while authentication was waiting.
+                saved = options.positions?.get?.(user.id) ?? saved;
                 state = 'ready';
-                players.set(socket, { userId: user.id, login: credentials.login, state: saved ?? undefined, unsaved: false });
+                players.set(socket, { userId: user.id, login: credentials.login, state: saved ?? undefined, unsaved: false, moveOrder: 0 });
+                recovery.connected(user.id, Date.now());
                 let lastSent = '', lastSigns = '';
                 ready.set(socket, actors => {
                   const body = encodeActors(actors);
@@ -239,18 +395,32 @@ export async function startServer(options: Options): Promise<{
                 }
                 if (options.stats) {
                   const stats = options.stats;
-                  let lastStats = '';
+                  let lastStats = '', lastProgression = '';
                   const sendStats = () => {
                     const body = encodeStats(stats.get(user.id));
                     const text = body.toString('base64');
                     if (text !== lastStats) { lastStats = text; send(Opcode.Stats, 1, body); }
+                    const progression = encodeProgression(stats.progression(user.id));
+                    const progressText = progression.toString('base64');
+                    if (progressText !== lastProgression) { lastProgression = progressText; send(Opcode.Progression, 1, progression); }
                   };
                   statsSenders.set(socket, sendStats);
                   sendStats();
                 }
+                if (options.gold) {
+                  const gold = options.gold;
+                  let lastGold = '';
+                  goldSenders.set(socket, () => {
+                    const player = players.get(socket);
+                    if (!player?.state) return;
+                    const center = { x: Math.floor(player.state.x / 16), y: Math.floor(player.state.y / 16), z: Math.floor(player.state.z / 16) };
+                    const body = encodeGoldDrops(gold.near(center));
+                    const text = body.toString('base64');
+                    if (text !== lastGold) { lastGold = text; send(Opcode.GoldDrops, 1, body); }
+                  });
+                }
                 if (options.objects && objectDefBody) {
                   const objects = options.objects;
-                  objects.ensureStarterItems(user.id, objectDefs);
                   send(Opcode.ObjectDefs, 1, objectDefBody);
                   let lastWorld = '', lastInventory = '', lastHeld = -1, lastLabels = '';
                   objectSenders.set(socket, () => {
@@ -280,7 +450,38 @@ export async function startServer(options: Options): Promise<{
             })();
             authentications.add(operation);
             void operation.finally(() => authentications.delete(operation));
-          } else if (state === 'ready' && ACTIONS.has(message.opcode) && options.stats?.isDead(players.get(socket)?.userId ?? '')) {
+          } else if (state === 'ready' && message.opcode === Opcode.RespawnReady && message.body.length === 0) {
+            awaitingRespawnReady.delete(socket);
+          } else if (state === 'ready' && message.opcode === Opcode.Respawn && message.body.length === 0) {
+            const player = players.get(socket);
+            if (!player || !options.stats?.isDead(player.userId) || transitioning || awaitingRespawnReady.has(socket)) continue;
+            let next: PlayerState | undefined;
+            try { next = spawn(); } catch { /* Leave the player dead if terrain is unavailable. */ }
+            if (!next) { send(Opcode.RespawnFailed, 1, Buffer.from('No safe spawn is available.')); continue; }
+            const target = next;
+            const previous = player.state ?? options.positions?.get?.(player.userId) ?? target;
+            const at = { x: Math.floor(previous.x), y: Math.floor(previous.y), z: Math.floor(previous.z) };
+            const operation = transition(save => {
+              options.objects?.dropPlayerInventory(player.userId, at);
+              if (!options.stats!.respawn(player.userId)) throw new Error('Player is not dead');
+              save(options.stats!.save());
+              if (options.objects) save(options.objects.save());
+              if (options.positions) save(options.positions.save(player.userId, target));
+              if (options.saveWorld) save(options.saveWorld());
+              for (const other of players.values()) if (other.userId === player.userId) {
+                other.state = { ...target }; other.unsaved = false;
+              }
+              clearTalk(player.userId);
+              recovery.damaged(player.userId, Date.now());
+              playersChanged = true;
+              objectRevision = -1;
+            }, () => {
+              for (const [otherSocket, other] of players) if (other.userId === player.userId) respawnSenders.get(otherSocket)?.(target);
+              for (const [otherSocket, other] of players) if (other.userId === player.userId) statsSenders.get(otherSocket)?.();
+            });
+            void operation.catch(() => {});
+            continue;
+          } else if (state === 'ready' && ACTIONS.has(message.opcode) && (awaitingRespawnReady.has(socket) || options.stats?.isDead(players.get(socket)?.userId ?? ''))) {
             continue;
           } else if (state === 'ready' && message.opcode === Opcode.GetTextures && message.body.length === 0) {
             send(Opcode.Textures, message.id, textureBody);
@@ -289,12 +490,69 @@ export async function startServer(options: Options): Promise<{
           } else if (state === 'ready' && message.opcode === Opcode.GetActors) {
             const center = decodePosition(message.body);
             send(Opcode.Actors, message.id, encodeActors([]));
-            send(Opcode.Bears, 1, encodeActors(bearsEnabled ? forestBears(options.world, center) : []));
+            const spawns = options.bearSpawns;
+            const sendHealth = (bears: Actor[]) => {
+              if (!options.stats || !options.combat || transitioning) return;
+              const entries: CombatHealth[] = [];
+              const near = (p: Position) => Math.abs(Math.floor(p.x / 16) - center.x) <= 2 &&
+                Math.abs(Math.floor(p.y / 16) - center.y) <= 2 && Math.abs(Math.floor(p.z / 16) - center.z) <= 2;
+              const seen = new Set<number>();
+              for (const player of players.values()) {
+                const actor = playerTarget(player);
+                if (!actor || seen.has(actor.id) || !player.state || !near(player.state)) continue;
+                seen.add(actor.id);
+                const { health, maxHealth } = options.stats.get(player.userId);
+                entries.push({ ...actor, health, maxHealth });
+              }
+              for (const npc of options.npcs?.all() ?? []) {
+                const config = npcCombat.get(npc.id);
+                if (!config || !options.npcs?.find(npc.id) || !near(npc)) continue;
+                const { health, maxHealth } = options.combat.ensure(config.key, config.maxHealth);
+                if (health) entries.push({ kind: CombatTargetKind.Npc, id: npc.id, health, maxHealth });
+                if (entries.length >= 256) break;
+              }
+              for (const bear of bears) {
+                if (entries.length >= 256 || !spawns || !bearDefinition) break;
+                const spawn = spawns.find(bear.id);
+                if (!spawn) continue;
+                const { health, maxHealth } = options.combat.ensure(bearKey(spawn.rx, spawn.rz), bearDefinition.maxHealth);
+                if (health) entries.push({ kind: CombatTargetKind.Bear, id: bear.id, health, maxHealth });
+              }
+              send(Opcode.CombatHealth, 1, encodeCombatHealth(entries));
+            };
+            if (!bearsEnabled || !spawns) {
+              send(Opcode.Bears, 1, encodeActors(bearsEnabled ? forestBears(options.world, center) : []));
+              sendHealth([]);
+              continue;
+            }
+            const sendBears = () => {
+              const actors = spawns.near(center).filter(bear => !pendingBearSpawns.has(`${bear.rx},${bear.rz}`)).flatMap(spawn => {
+                if (!bearCombat || !options.combat || !bearDefinition) return [spawn];
+                const bear = bearCombat.visit(spawn, Date.now());
+                if (!bear || !options.combat.ensure(bearKey(spawn.rx, spawn.rz), bearDefinition.maxHealth).health) return [];
+                return [{ ...bear.actor }];
+              });
+              send(Opcode.Bears, 1, encodeActors(actors));
+              sendHealth(actors);
+            };
+            const missing = spawns.canAdd && !transitioning ? forestBearCandidates(options.world, center)
+              .filter(bear => !spawns.get(bear.rx, bear.rz)) : [];
+            if (!missing.length) { sendBears(); continue; }
+            for (const bear of missing) pendingBearSpawns.add(`${bear.rx},${bear.rz}`);
+            const operation = transition(save => {
+              for (const bear of missing) spawns.ensure(bear);
+              save(spawns.save());
+            }, () => {
+              for (const bear of missing) pendingBearSpawns.delete(`${bear.rx},${bear.rz}`);
+              sendBears();
+            });
+            void operation.catch(() => {});
           } else if (state === 'ready' && message.opcode === Opcode.Move) {
             const player = players.get(socket);
             if (!player) throw new Error('Missing player');
             const previous = player.state;
             player.state = decodePlayerState(message.body);
+            player.moveOrder = ++moveOrder;
             player.unsaved = true;
             playersChanged = true;
             options.objects?.pickup(player.userId, player.state, previous);
@@ -312,6 +570,145 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             if (player) options.objects?.setHeld(player.userId, decodeHold(message.body));
             objectRevision = -1;
+          } else if (state === 'ready' && message.opcode === Opcode.Attack) {
+            const target = decodeCombatTarget(message.body);
+            const attacker = players.get(socket);
+            const stats = options.stats;
+            if (!attacker?.state || !stats || !options.objects) continue;
+            const held = options.objects.heldBy(attacker.userId);
+            const item = held ? options.objects.inventory(attacker.userId).find(entry => entry.id === held) : undefined;
+            const weapon = held ? (item && !(item.def & BLOCK_DEF) ? objectDefs[item.def]?.weapon : undefined) : FISTS;
+            if (!weapon || now - (attackTimes.get(attacker.userId) ?? -Infinity) < weapon.cooldownMs) continue;
+            const from = { x: attacker.state.x, y: attacker.state.y + 1.6, z: attacker.state.z };
+            if (target.kind === CombatTargetKind.Bear) {
+              const bear = bearCombat?.get(target.id);
+              const combat = options.combat, gold = options.gold, definition = bearDefinition;
+              if (!bear || !combat || !gold || !definition || (definition.gold > 0 && !gold.canAdd)) continue;
+              const key = bearKey(bear.spawn.rx, bear.spawn.rz);
+              const before = combat.ensure(key, definition.maxHealth);
+              if (!before.health) continue;
+              const to = { x: bear.actor.x, y: bear.actor.y + 0.9, z: bear.actor.z };
+              if (Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > weapon.reach ||
+                  !clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid)) continue;
+              attackTimes.set(attacker.userId, now);
+              const result = resolveAttack(stats.get(attacker.userId), definition.abilities,
+                weapon, stats.progression(attacker.userId).level, options.random);
+              const report = (health: number) => {
+                const outcome = { ...target, hit: result.hit, critical: result.critical,
+                  damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth };
+                send(Opcode.CombatResult, 1, encodeCombatResult(outcome));
+                broadcastCombat(playerTarget(attacker), outcome, to, socket);
+              };
+              if (!result.hit) { report(before.health); continue; }
+              recovery.damaged(attacker.userId, now);
+              let health = before.health;
+              const operation = transition(save => {
+                const damage = combat.damage(key, result.damage, attacker.userId, now, definition.respawnMs);
+                if (!damage) throw new Error('Bear combat state changed during attack');
+                health -= damage.damage;
+                if (damage.killed) {
+                  bear.path = [];
+                  bear.segment = undefined;
+                  bear.actor.walking = false;
+                  if (definition.gold && !gold.add({ x: Math.floor(bear.actor.x), y: Math.floor(bear.actor.y), z: Math.floor(bear.actor.z) }, definition.gold)) {
+                    throw new Error('Cannot create bear gold drop');
+                  }
+                  for (const [userId, xp] of splitXp(definition.xp, damage.contributions)) {
+                    const amount = Math.min(xp, 0xffffffff - stats.progression(userId).xp);
+                    if (!stats.addXp(userId, amount)) throw new Error('Cannot award bear XP');
+                  }
+                  save(gold.save());
+                  save(stats.save());
+                }
+                save(combat.save());
+              }, () => report(health));
+              void operation.catch(() => {});
+              continue;
+            }
+            if (target.kind === CombatTargetKind.Npc) {
+              const npc = options.npcs?.find(target.id);
+              const config = npcCombat.get(target.id);
+              const combat = options.combat;
+              if (!npc || !config || !combat) continue;
+              if (config.definition.mob && config.definition.gold > 0 && !options.gold?.canAdd) continue;
+              const before = combat.ensure(config.key, config.maxHealth);
+              if (!before.health) continue;
+              const to = { x: npc.x, y: npc.y + 1, z: npc.z };
+              if (Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > weapon.reach ||
+                  !clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid)) continue;
+              attackTimes.set(attacker.userId, now);
+              const result = resolveAttack(stats.get(attacker.userId), npc.home.abilities ?? config.definition.abilities,
+                weapon, stats.progression(attacker.userId).level, options.random);
+              const prior = npcTargets.get(target.id);
+              npcTargets.set(target.id, { userId: attacker.userId, lastSeen: now, lastPlan: 0, nextAttack: prior?.nextAttack ?? now });
+              for (const end of npcTalkEnders.values()) end(target.id);
+              const report = (health: number) => {
+                const outcome = { ...target, hit: result.hit, critical: result.critical,
+                  damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth };
+                send(Opcode.CombatResult, 1, encodeCombatResult(outcome));
+                broadcastCombat(playerTarget(attacker), outcome, to, socket);
+              };
+              if (!result.hit) { report(before.health); continue; }
+              recovery.damaged(attacker.userId, now);
+              let health = before.health;
+              const operation = transition(save => {
+                const damage = combat.damage(config.key, result.damage, attacker.userId, now, config.definition.respawnMs);
+                if (!damage) throw new Error('NPC combat state changed during attack');
+                health -= damage.damage;
+                if (damage.killed) {
+                  dropNpcItems(options.world, options.objects!, npc.home,
+                    { x: Math.floor(npc.x), y: Math.floor(npc.y), z: Math.floor(npc.z) });
+                  options.npcs!.setAlive(target.id, false);
+                  npcTargets.delete(target.id);
+                  if (config.definition.mob) {
+                    if (config.definition.gold && !options.gold!.add(
+                      { x: Math.floor(npc.x), y: Math.floor(npc.y), z: Math.floor(npc.z) }, config.definition.gold)) {
+                      throw new Error('Cannot create mob gold drop');
+                    }
+                    for (const [userId, xp] of splitXp(config.definition.xp, damage.contributions)) {
+                      const amount = Math.min(xp, 0xffffffff - stats.progression(userId).xp);
+                      if (!stats.addXp(userId, amount)) throw new Error('Cannot award mob XP');
+                    }
+                    if (config.definition.gold) save(options.gold!.save());
+                    save(stats.save());
+                  }
+                  save(options.objects!.save());
+                  save(options.saveWorld!());
+                  objectRevision = -1;
+                }
+                save(combat.save());
+              }, () => {
+                if (!health) for (const end of npcTalkEnders.values()) end(target.id);
+                report(health);
+              });
+              void operation.catch(() => {});
+              continue;
+            }
+            if (target.kind !== CombatTargetKind.Player) continue;
+            const candidates = [...players.entries()].filter(([peer, player]) =>
+              Number(player.userId) === target.id && player.userId !== attacker.userId &&
+              player.state && !awaitingRespawnReady.has(peer));
+            const defender = candidates.reduce<Player | undefined>((latest, [, candidate]) =>
+              !latest || candidate.moveOrder > latest.moveOrder ? candidate : latest, undefined);
+            if (!defender?.state || stats.isDead(defender.userId)) continue;
+            const to = { x: defender.state.x, y: defender.state.y + 1, z: defender.state.z };
+            if (Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > weapon.reach ||
+                !clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid)) continue;
+            attackTimes.set(attacker.userId, now);
+            const result = resolveAttack(stats.get(attacker.userId), stats.get(defender.userId), weapon,
+              stats.progression(attacker.userId).level, options.random);
+            const before = stats.get(defender.userId);
+            const report = (health: number) => {
+              const outcome = { ...target, hit: result.hit, critical: result.critical,
+                damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth };
+              send(Opcode.CombatResult, 1, encodeCombatResult(outcome));
+              broadcastCombat(playerTarget(attacker), outcome, to, socket);
+            };
+            if (result.hit) {
+              recovery.damaged(attacker.userId, now);
+              void damagePlayer(defender, result.damage).then(report).catch(() => {});
+            }
+            else report(before.health);
           } else if (state === 'ready' && message.opcode === Opcode.Drop) {
             const item = decodeHold(message.body);
             const player = players.get(socket);
@@ -433,8 +830,8 @@ export async function startServer(options: Options): Promise<{
             const npcId = purchase?.npc ?? gift?.npc ?? decodeHold(message.body);
             const player = players.get(socket);
             const npc = options.npcs?.find(npcId);
-            if (!player?.state || !npc) continue;
-            if (Math.hypot(npc.x - player.state.x, npc.home.y + 1 - player.state.y, npc.z - player.state.z) > REACH) {
+            if (!player?.state || !npc || npcTargets.has(npcId)) continue;
+            if (Math.hypot(npc.x - player.state.x, npc.y + 1 - player.state.y, npc.z - player.state.z) > REACH) {
               if (talkingTo === npcId) send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: true, text: 'You are too far away.' }));
               continue;
             }
@@ -528,9 +925,14 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); shopSenders.delete(socket); questSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket);
+      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); shopSenders.delete(socket); questSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); goldSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket); talkEnders.delete(socket); npcTalkEnders.delete(socket); respawnSenders.delete(socket); awaitingRespawnReady.delete(socket);
       const player = players.get(socket);
-      if (player) { savePlayer(player); players.delete(socket); playersChanged = true; }
+      if (player) {
+        if (!failed) savePlayer(player);
+        players.delete(socket);
+        if (![...players.values()].some(other => other.userId === player.userId)) recovery.disconnected(player.userId);
+        playersChanged = true;
+      }
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -552,9 +954,205 @@ export async function startServer(options: Options): Promise<{
   let lastTick = Date.now();
   let lastNpcBroadcast = 0;
   let lastSignBroadcast = 0;
+  let lastGoldBroadcast = 0;
   const simulation = setInterval(() => {
+    if (transitioning || failed) return;
     const now = Date.now();
+    if (options.combat && options.npcs && options.objects) {
+      for (const npc of options.npcs.all()) {
+        const config = npcCombat.get(npc.id);
+        if (!config) continue;
+        const state = options.combat.ensure(config.key, config.maxHealth);
+        if (state.health || now < state.respawnAt) continue;
+        const combat = options.combat;
+        const operation = transition(save => {
+          if (!combat.respawn(config.key, now)) throw new Error('NPC respawn state changed');
+          restoreNpcStock(options.world, options.objects!, npc.home);
+          options.npcs!.setAlive(npc.id, true);
+          save(combat.save());
+          save(options.saveWorld!());
+        });
+        void operation.catch(() => {});
+        return;
+      }
+    }
+    for (const [userId, time] of attackTimes) if (now - time >= 60000) attackTimes.delete(userId);
+    if (options.stats) for (const userId of new Set([...players.values()].map(player => player.userId))) {
+      if (recovery.due(userId, now)) options.stats.heal(userId, 1);
+    }
+    if (options.gold && options.stats) {
+      const gold = options.gold, stats = options.stats;
+      for (const [socket, player] of players) {
+        if (!player.state || awaitingRespawnReady.has(socket) || stats.isDead(player.userId)) continue;
+        const p = player.state;
+        const center = { x: Math.floor(p.x / 16), y: Math.floor(p.y / 16), z: Math.floor(p.z / 16) };
+        const drop = gold.near(center, 1).find(item =>
+          Math.hypot(item.x + 0.5 - p.x, item.y + 0.5 - (p.y + 0.9), item.z + 0.5 - p.z) <= 1.5);
+        if (!drop) continue;
+        const amount = Math.min(drop.amount, 0xffffffff - stats.get(player.userId).gold);
+        if (!amount) continue;
+        const operation = transition(save => {
+          if (!gold.take(drop.id, amount) || !stats.addGold(player.userId, amount)) throw new Error('Gold pickup changed');
+          save(gold.save());
+          save(stats.save());
+        });
+        void operation.catch(() => {});
+        return;
+      }
+    }
+    if (bearCombat && bearDefinition && options.combat && options.stats) {
+      const combat = options.combat, stats = options.stats;
+      const candidates = new Map<string, Player>();
+      for (const [socket, player] of players) {
+        if (!player.state || awaitingRespawnReady.has(socket) || stats.isDead(player.userId)) continue;
+        const previous = candidates.get(player.userId);
+        if (!previous || player.moveOrder > previous.moveOrder) candidates.set(player.userId, player);
+      }
+      bearCombat.sweep(now);
+      let plans = 0;
+      for (const bear of bearCombat.active()) {
+        const key = bearKey(bear.spawn.rx, bear.spawn.rz);
+        const state = combat.ensure(key, bearDefinition.maxHealth);
+        if (!state.health) {
+          const spawnCell = { x: Math.floor(bear.spawn.x), y: Math.floor(bear.spawn.y), z: Math.floor(bear.spawn.z) };
+          if (now >= state.respawnAt && bearCanStand(spawnCell, p => options.world.getLoadedBlock(p), solid)) {
+            const operation = transition(save => {
+              if (!combat.respawn(key, now)) throw new Error('Bear respawn state changed');
+              bearCombat.reset(bear);
+              save(combat.save());
+            });
+            void operation.catch(() => {});
+            return;
+          }
+          continue;
+        }
+        let target: Player | undefined;
+        const stopMoving = () => {
+          if (bear.segment) {
+            bear.path = [bear.segment.to];
+            moveBear(bear, bearDefinition.speed * Math.min((now - lastTick) / 1000, 0.5),
+              p => options.world.getLoadedBlock(p), solid);
+          } else {
+            bear.path = [];
+            bear.actor.walking = false;
+          }
+        };
+        let nearest = bearDefinition.detectionRange;
+        for (const player of candidates.values()) {
+          const p = player.state!;
+          const distance = Math.hypot(p.x - bear.actor.x, p.y - bear.actor.y, p.z - bear.actor.z);
+          if (distance <= nearest && Math.hypot(p.x - bear.spawn.x, p.z - bear.spawn.z) <= 24) {
+            nearest = distance;
+            target = player;
+          }
+        }
+        if (!target?.state) {
+          stopMoving();
+          continue;
+        }
+        const from = { x: bear.actor.x, y: bear.actor.y + 0.9, z: bear.actor.z };
+        const to = { x: target.state.x, y: target.state.y + 1, z: target.state.z };
+        const inRange = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) <= bearDefinition.attack.reach;
+        const visible = clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid);
+        if (inRange && visible) {
+          stopMoving();
+          if (now >= bear.nextAttack) {
+            bear.nextAttack = now + bearDefinition.attack.cooldownMs;
+            const result = resolveAttack(bearDefinition.abilities, stats.get(target.userId), bearDefinition.attack, 1, options.random);
+            const before = stats.get(target.userId);
+            const victim = playerTarget(target);
+            const report = (health: number) => {
+              if (!victim) return;
+              broadcastCombat({ kind: CombatTargetKind.Bear, id: bear.actor.id }, {
+                ...victim, hit: result.hit, critical: result.critical,
+                damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth
+              }, from);
+            };
+            if (result.hit) {
+              void damagePlayer(target, result.damage).then(report).catch(() => {});
+              return;
+            } else report(before.health);
+          }
+        } else {
+          if (!bear.segment && now - bear.lastPlan >= 750 && plans < 4) {
+            bear.lastPlan = now;
+            plans++;
+            planBear(bear, target.state, p => options.world.getLoadedBlock(p), solid);
+          }
+          moveBear(bear, bearDefinition.speed * Math.min((now - lastTick) / 1000, 0.5),
+            p => options.world.getLoadedBlock(p), solid);
+        }
+      }
+    }
     if (options.npcs) {
+      let plans = 0;
+      if (options.stats) for (const npc of options.npcs.all()) {
+        const config = npcCombat.get(npc.id);
+        if (!config?.definition.mob || npcTargets.has(npc.id) || !options.npcs.find(npc.id)) continue;
+        let target: Player | undefined;
+        let nearest = config.definition.detectionRange;
+        for (const [socket, candidate] of players) {
+          if (!candidate.state || awaitingRespawnReady.has(socket) || options.stats.isDead(candidate.userId)) continue;
+          const p = candidate.state;
+          const distance = Math.hypot(p.x - npc.x, p.y - npc.y, p.z - npc.z);
+          if (distance <= nearest && Math.hypot(p.x - npc.home.spawnX - 0.5, p.z - npc.home.spawnZ - 0.5) <= 20) {
+            nearest = distance;
+            target = candidate;
+          }
+        }
+        if (target) {
+          npcTargets.set(npc.id, { userId: target.userId, lastSeen: now, lastPlan: 0, nextAttack: now });
+          for (const end of npcTalkEnders.values()) end(npc.id);
+        }
+      }
+      for (const [id, pursuit] of npcTargets) {
+        const npc = options.npcs.find(id);
+        const config = npcCombat.get(id);
+        const target = [...players.entries()].filter(([socket, player]) =>
+          player.userId === pursuit.userId && player.state && !awaitingRespawnReady.has(socket))
+          .reduce<Player | undefined>((latest, [, candidate]) =>
+            !latest || candidate.moveOrder > latest.moveOrder ? candidate : latest, undefined);
+        if (!npc || !config || !target?.state || !options.stats || options.stats.isDead(target.userId) ||
+            Math.hypot(target.state.x - npc.home.spawnX - 0.5, target.state.z - npc.home.spawnZ - 0.5) > 20 ||
+            Math.hypot(target.state.x - npc.x, target.state.z - npc.z) >
+              (config.definition.mob ? Math.max(16, config.definition.detectionRange + 4) : 16)) {
+          options.npcs.stopPursuit(id);
+          npcTargets.delete(id);
+          continue;
+        }
+        const from = { x: npc.x, y: npc.y + 1.6, z: npc.z };
+        const to = { x: target.state.x, y: target.state.y + 1, z: target.state.z };
+        const visible = clearCombatSight(from, to, p => options.world.getLoadedBlock(p), solid);
+        if (visible) pursuit.lastSeen = now;
+        if (now - pursuit.lastSeen > 10000) {
+          options.npcs.stopPursuit(id);
+          npcTargets.delete(id);
+          continue;
+        }
+        const weapon = config.definition.mob ? config.definition.attack : FISTS;
+        const inRange = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) <= weapon.reach;
+        if (now - pursuit.lastPlan >= 500 && plans < 4) {
+          pursuit.lastPlan = now;
+          plans++;
+          options.npcs.pursue(id, inRange && visible ? npc : target.state, config.definition.speed);
+        }
+        if (!inRange || !visible || now < pursuit.nextAttack) continue;
+        pursuit.nextAttack = now + weapon.cooldownMs;
+        const result = resolveAttack(npc.home.abilities ?? config.definition.abilities, options.stats.get(target.userId), weapon, 1, options.random);
+        const before = options.stats.get(target.userId);
+        const victim = playerTarget(target);
+        const report = (health: number) => {
+          if (!victim) return;
+          broadcastCombat({ kind: CombatTargetKind.Npc, id }, {
+            ...victim, hit: result.hit, critical: result.critical,
+            damage: result.hit ? before.health - health : 0, health, maxHealth: before.maxHealth
+          }, from);
+        };
+        if (result.hit) {
+          void damagePlayer(target, result.damage).then(report).catch(() => {});
+          return;
+        } else report(before.health);
+      }
       options.npcs.tick(Math.min((now - lastTick) / 1000, 0.5));
       if (now - lastNpcBroadcast >= 100) {
         lastNpcBroadcast = now;
@@ -569,6 +1167,10 @@ export async function startServer(options: Options): Promise<{
     }
     if (now - lastTime >= 10000) syncTime();
     for (const send of statsSenders.values()) { try { send(); } catch { /* Skip. */ } }
+    if (now - lastGoldBroadcast >= 250) {
+      lastGoldBroadcast = now;
+      for (const send of goldSenders.values()) { try { send(); } catch { /* Skip. */ } }
+    }
     for (const send of questSenders.values()) { try { send(); } catch { /* Skip. */ } }
     if (playersChanged && now - lastBroadcast >= 100) {
       playersChanged = false;
@@ -585,7 +1187,9 @@ export async function startServer(options: Options): Promise<{
       }
     }
     if (options.objects) {
-      for (const player of players.values()) if (player.state) options.objects.attract(player.userId, player.state, now);
+      for (const player of players.values()) {
+        if (player.state && !options.stats?.isDead(player.userId)) options.objects.attract(player.userId, player.state, now);
+      }
     }
     if (options.objects && (options.objects.revision !== objectRevision)) {
       objectRevision = options.objects.revision;
@@ -602,18 +1206,23 @@ export async function startServer(options: Options): Promise<{
     port: address.port,
     syncTime,
     // Hurts an online player (by login); returns their remaining health, or undefined when not online.
-    damage(login: string, amount: number): number | undefined {
-      const player = [...players.values()].find(p => p.login === login);
-      return player && options.stats ? options.stats.damage(player.userId, amount) : undefined;
+    async damage(login: string, amount: number): Promise<number | undefined> {
+      const account = [...players.values()].find(p => p.login === login);
+      if (!account || !options.stats) return undefined;
+      return damagePlayer(account, amount);
     },
     async close() {
+      closing = true;
       clearInterval(simulation);
+      for (const socket of sockets) socket.pause();
+      await Promise.allSettled(transitions);
+      if (!failed) for (const player of players.values()) savePlayer(player);
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       for (const socket of sockets) socket.destroy();
       await closed;
       await Promise.allSettled(authentications);
       await Promise.allSettled(saves);
-      await options.objects?.save().catch(() => {});
+      if (!failed) await options.objects?.save().catch(() => {});
     }
   };
 }

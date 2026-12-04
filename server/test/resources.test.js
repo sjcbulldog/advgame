@@ -20,6 +20,10 @@ test('loads the configured block PNGs using world type IDs', async () => {
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }, { name: 'shopkeeper', type: 'human' },
       { name: 'bear', type: 'bear' }]);
   assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap']);
+  assert.equal(entities.find(entity => entity.name === 'bear').mob, true);
+  assert.equal(entities.find(entity => entity.name === 'bear').combat.attack.sides, 6);
+  assert.equal(entities.find(entity => entity.name === 'shopkeeper').mob, false);
+  assert.deepEqual(objects.slice(0, 5).map(object => object.weapon.sides), [8, 6, 3, 4, 4]);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);
   for (const entity of entities) {
     assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);
@@ -81,6 +85,13 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await assert.rejects(() => loadTextures(manifest));
   await writeManifest(valid, [{ ...player, type: 'animal' }]);
   await assert.rejects(() => loadTextures(manifest));
+  await writeManifest(valid, [{ ...player, mob: true }]);
+  await assert.rejects(() => loadTextures(manifest), /Mob requires combat attributes/);
+  await writeManifest(valid, [{ ...player, mob: 'true' }]);
+  await assert.rejects(() => loadTextures(manifest), /mob/);
+  await writeManifest(valid, [player], { objects: [{ name: 'Bad sword', type: 'sword', image: 'textures/player.png',
+    weapon: { dice: 1, sides: 0, ability: 'strength', reach: 2, cooldownMs: 1000 } }] });
+  await assert.rejects(() => loadTextures(manifest), /combat weapon/);
   await writeManifest(valid);
   const broken = Buffer.alloc(24);
   Buffer.from('89504e470d0a1a0a', 'hex').copy(broken);

@@ -89,23 +89,46 @@
         {
             "name" : "player",
             "type" : "human",
-            "image" : "textures/player.png"
+            "image" : "textures/player.png",
+            "mob" : false,
+            "combat" : {
+                "abilities": { "strength": 10, "dexterity": 10, "constitution": 10, "intelligence": 10, "wisdom": 10, "charisma": 10 },
+                "maxHealth": 10, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
+                "speed": 0, "detectionRange": 0, "respawnMs": 300000, "xp": 0, "gold": 0
+            }
         },
         {
             "name" : "vampire",
             "type" : "human",
-            "image" : "textures/vampire.png"
+            "image" : "textures/vampire.png",
+            "mob" : true,
+            "combat" : {
+                "abilities": { "strength": 14, "dexterity": 14, "constitution": 12, "intelligence": 12, "wisdom": 10, "charisma": 12 },
+                "maxHealth": 14, "attack": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2, "cooldownMs": 1500 },
+                "speed": 2, "detectionRange": 12, "respawnMs": 120000, "xp": 40, "gold": 5
+            }
         },
         {
             "name" : "shopkeeper",
             "type" : "human",
-            "image" : "textures/shopkeeper.png"
+            "image" : "textures/shopkeeper.png",
+            "mob" : false,
+            "combat" : {
+                "abilities": { "strength": 10, "dexterity": 10, "constitution": 10, "intelligence": 10, "wisdom": 10, "charisma": 10 },
+                "maxHealth": 10, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
+                "speed": 1.2, "detectionRange": 0, "respawnMs": 300000, "xp": 0, "gold": 0
+            }
         },
         {
             "name" : "bear",
             "type" : "bear",
             "image" : "textures/bear.png",
-            "mob" : true
+            "mob" : true,
+            "combat" : {
+                "abilities": { "strength": 16, "dexterity": 10, "constitution": 14, "intelligence": 3, "wisdom": 12, "charisma": 6 },
+                "maxHealth": 16, "attack": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2, "cooldownMs": 1500 },
+                "speed": 2, "detectionRange": 12, "respawnMs": 120000, "xp": 30, "gold": 3
+            }
         }
     ],
     "objects" : [
@@ -113,31 +136,36 @@
             "id" : 0,
             "name" : "Simple Sword",
             "type" : "sword",
-            "image" : "textures/sword.png"
+            "image" : "textures/sword.png",
+            "weapon": { "dice": 1, "sides": 8, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
             "id" : 1,
             "name" : "Simple Axe",
             "type" : "axe",
-            "image" : "textures/axe.png"
+            "image" : "textures/axe.png",
+            "weapon": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
             "id" : 2,
             "name" : "Simple Shovel",
             "type" : "shovel",
-            "image" : "textures/shovel.png"
+            "image" : "textures/shovel.png",
+            "weapon": { "dice": 1, "sides": 3, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
             "id" : 3,
             "name" : "Simple Pick Axe",
             "type" : "pickaxe",
-            "image" : "textures/pickaxe.png"
+            "image" : "textures/pickaxe.png",
+            "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
             "id" : 4,
             "name" : "Simple Hammer",
             "type" : "hammer",
-            "image" : "textures/hammer.png"
+            "image" : "textures/hammer.png",
+            "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
             "id" : 5,

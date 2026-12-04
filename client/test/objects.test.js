@@ -2,6 +2,22 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { ObjectViews, BLOCK_DEF, loadBlockIcons, disposeObjectIcons } from '../dist/objects.js';
+import { GoldViews } from '../dist/gold.js';
+
+test('gold drops render, animate, and disappear when collected', () => {
+  const scene = new THREE.Scene();
+  const views = new GoldViews(scene);
+  views.snapshot([{ id: 5, x: 2, y: 3, z: -1, amount: 4 }]);
+  const coin = scene.getObjectByName('gold-5');
+  assert.ok(coin?.isMesh);
+  assert.deepEqual(coin.position.toArray(), [2.5, 3.5, -0.5]);
+  views.update(0.5);
+  assert.notEqual(coin.rotation.y, 0);
+  assert.notEqual(coin.position.y, 3.5);
+  views.snapshot([]);
+  assert.equal(scene.getObjectByName('gold-5'), undefined);
+  views.dispose();
+});
 
 test('sand blocks have a named inventory icon and six textured faces', async t => {
   const previous = globalThis.createImageBitmap;

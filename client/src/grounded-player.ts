@@ -63,8 +63,18 @@ export class GroundedPlayer {
     return false;
   }
 
-  spawn(minY: number, maxY: number, preferredY?: number): boolean {
+  spawnAt(y: number): boolean {
     const { x, z } = this.position;
+    if (!Number.isInteger(y) || !this.canOccupy(x, y, z) || !this.supported(x, y, z)) return false;
+    this.position.y = y;
+    this.velocityY = 0;
+    this.step = undefined;
+    this.flying = false;
+    this.spawned = this.grounded = true;
+    return true;
+  }
+
+  spawn(minY: number, maxY: number, preferredY?: number): boolean {
     const top = Math.floor(maxY - PLAYER_HEIGHT);
     const candidates: number[] = [];
     if (preferredY !== undefined && Number.isFinite(preferredY)) {
@@ -75,13 +85,7 @@ export class GroundedPlayer {
       for (let y = top; y > minY; y--) candidates.push(y);
     }
     for (const y of candidates) {
-      if (this.canOccupy(x, y, z) && this.supported(x, y, z)) {
-        this.position.y = y;
-        this.velocityY = 0;
-        this.step = undefined;
-        this.spawned = this.grounded = true;
-        return true;
-      }
+      if (this.spawnAt(y)) return true;
     }
     return false;
   }

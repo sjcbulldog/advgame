@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
-import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodeWelcome,
+import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodePlayerState, decodeWelcome,
   decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
-  type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
+  decodeCombatResult, decodeCombatEvent, decodeCombatHealth, encodeCombatTarget, decodeGoldDrops, decodeProgression, type CombatTarget, type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
 const MAX_IN_FLIGHT = 8;
@@ -69,6 +69,8 @@ export class WorldConnection extends EventEmitter {
       let earlyHeld: number | undefined;
       let earlyTime: number | undefined;
       let earlyStats: ReturnType<typeof decodeStats> | undefined;
+      let earlyGold: ReturnType<typeof decodeGoldDrops> | undefined;
+      let earlyProgression: ReturnType<typeof decodeProgression> | undefined;
       const earlyQuests: ReturnType<typeof decodeQuests>[] = [];
       const timer = setTimeout(() => socket.destroy(new Error('Login timed out')), 10000);
       socket.on('connect', () => {
@@ -99,6 +101,12 @@ export class WorldConnection extends EventEmitter {
             }
             if (message.opcode === Opcode.NpcSay) {
               if (authenticated) this.emit('npcsay', decodeNpcSay(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.EndTalk) {
+              const npc = decodeHold(message.body);
+              if (!authenticated || npc === 0) throw new Error('Invalid conversation close');
+              this.emit('end-talk', npc);
               continue;
             }
             if (message.opcode === Opcode.NpcInventory) {
@@ -133,6 +141,43 @@ export class WorldConnection extends EventEmitter {
             if (message.opcode === Opcode.Stats) {
               const stats = decodeStats(message.body);
               if (authenticated) this.emit('stats', stats); else earlyStats = stats;
+              continue;
+            }
+            if (message.opcode === Opcode.GoldDrops) {
+              const gold = decodeGoldDrops(message.body);
+              if (authenticated) this.emit('gold', gold); else earlyGold = gold;
+              continue;
+            }
+            if (message.opcode === Opcode.Progression) {
+              const progression = decodeProgression(message.body);
+              if (authenticated) this.emit('progression', progression); else earlyProgression = progression;
+              continue;
+            }
+            if (message.opcode === Opcode.CombatResult) {
+              if (!authenticated) throw new Error('Unexpected combat result');
+              this.emit('combat-result', decodeCombatResult(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.CombatEvent) {
+              const event = decodeCombatEvent(message.body);
+              if (authenticated) this.emit('combat-event', event);
+              continue;
+            }
+            if (message.opcode === Opcode.CombatHealth) {
+              const health = decodeCombatHealth(message.body);
+              if (authenticated) this.emit('combat-health', health);
+              continue;
+            }
+            if (message.opcode === Opcode.Respawned) {
+              if (!authenticated) throw new Error('Unexpected respawn');
+              const next = decodePlayerState(message.body);
+              if (next.walking) throw new Error('Invalid respawn');
+              this.emit('respawned', next);
+              continue;
+            }
+            if (message.opcode === Opcode.RespawnFailed) {
+              if (!authenticated || message.body.length > 256) throw new Error('Invalid respawn error');
+              this.emit('respawn-failed', message.body.toString('utf8'));
               continue;
             }
             if (message.opcode === Opcode.BlockChange) {
@@ -174,6 +219,8 @@ export class WorldConnection extends EventEmitter {
                   if (earlyHeld !== undefined) this.emit('held', earlyHeld);
                   if (earlyTime !== undefined) this.emit('time', earlyTime);
                   if (earlyStats) this.emit('stats', earlyStats);
+                  if (earlyGold) this.emit('gold', earlyGold);
+                  if (earlyProgression) this.emit('progression', earlyProgression);
                   for (const quests of earlyQuests) this.emit('quests', quests);
                 }
               }
@@ -266,6 +313,21 @@ export class WorldConnection extends EventEmitter {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     if (item === 0) throw new Error('Invalid item');
     this.socket.write(frame(Opcode.Drop, 4, encodeHold(item)));
+  }
+
+  respawn(): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Respawn, 4));
+  }
+
+  attack(target: CombatTarget): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.Attack, 4, encodeCombatTarget(target)));
+  }
+
+  respawnReady(): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.RespawnReady, 4));
   }
 
   hit(position: Position, item: number): void {

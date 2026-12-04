@@ -72,6 +72,69 @@ test('an NPC stands still while someone is talking to it and wanders again after
   assert.notDeepEqual([npcs.actors()[0].x, npcs.actors()[0].z], [start.x, start.z]);
 });
 
+test('pursuit routes around walls on loaded floor and stops when the route becomes obstructed', () => {
+  const world = new WorldStore(42);
+  for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) {
+    for (let y = 39; y <= 42; y++) world.setBlock({ x, y, z }, y === 39 || (x === 2 && z < 4 && (y === 40 || y === 41)) ? 0 : EMPTY);
+  }
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 4, minZ: 0, maxZ: 4, spawnX: 0, spawnZ: 0 });
+  const npcs = new Npcs(world, () => 0, type => type !== EMPTY);
+  const size = world.size;
+  for (let i = 0; i < 250; i++) {
+    if (i % 10 === 0) npcs.pursue(1, { x: 4.5, z: 0.5 }, 2);
+    npcs.tick(0.05);
+    const npc = npcs.actors()[0];
+    assert.equal(world.getLoadedBlock({ x: Math.floor(npc.x), y: 40, z: Math.floor(npc.z) }), EMPTY);
+  }
+  assert.ok(npcs.actors()[0].x > 3.5);
+  assert.equal(world.size, size, 'pursuit must not generate terrain');
+  npcs.pursue(1, { x: 4.5, z: 2.5 }, 2);
+  const previous = npcs.actors()[0];
+  world.setBlock({ x: 4, y: 40, z: 1 }, 0);
+  for (let i = 0; i < 20; i++) npcs.tick(0.05);
+  assert.equal(npcs.actors()[0].z, previous.z);
+});
+
+test('retaliating NPCs can leave their home and return after disengaging', () => {
+  const world = new WorldStore(42);
+  for (let x = -2; x <= 10; x++) for (let z = -2; z <= 2; z++) for (let y = 39; y <= 42; y++) {
+    world.setBlock({ x, y, z }, y === 39 ? 0 : EMPTY);
+  }
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 1, minZ: 0, maxZ: 0, spawnX: 0, spawnZ: 0 });
+  const npcs = new Npcs(world, () => 0, type => type !== EMPTY);
+  const size = world.size;
+  npcs.pursue(1, { x: 7.5, z: 0.5 }, 2);
+  for (let i = 0; i < 80; i++) npcs.tick(0.05);
+  assert.ok(npcs.actors()[0].x > 6);
+  npcs.stopPursuit(1);
+  for (let i = 0; i < 80; i++) npcs.tick(0.05);
+  assert.ok(npcs.actors()[0].x < 2);
+  assert.equal(world.size, size);
+});
+
+test('NPC pursuit crosses a one-block change in elevation and returns home', () => {
+  const world = new WorldStore(42);
+  for (let x = -2; x <= 8; x++) for (let z = -3; z <= 3; z++) for (let y = 39; y <= 43; y++) {
+    world.setBlock({ x, y, z }, y === 39 || (x >= 2 && y === 40) ? 0 : EMPTY);
+  }
+  world.addNpcHome({ entity: 'shopkeeper', y: 40, minX: 0, maxX: 1, minZ: 0, maxZ: 0, spawnX: 0, spawnZ: 0 });
+  const npcs = new Npcs(world, () => 0, type => type !== EMPTY);
+  const size = world.size;
+  for (let i = 0; i < 100; i++) {
+    if (i % 10 === 0) npcs.pursue(1, { x: 5.5, y: 41, z: 0.5 }, 2);
+    npcs.tick(0.05);
+    const npc = npcs.actors()[0];
+    assert.equal(world.getLoadedBlock({ x: Math.floor(npc.x), y: npc.y, z: Math.floor(npc.z) }), EMPTY);
+  }
+  assert.equal(npcs.actors()[0].y, 41);
+  assert.ok(npcs.actors()[0].x > 4);
+  npcs.stopPursuit(1);
+  for (let i = 0; i < 100; i++) npcs.tick(0.05);
+  assert.equal(npcs.actors()[0].y, 40);
+  assert.ok(npcs.actors()[0].x < 2);
+  assert.equal(world.size, size);
+});
+
 test('NPC actors round-trip through the protocol', () => {
   const npcs = [{ id: 1, entity: 2, x: 1.5, y: 6, z: -3.5, heading: 1, walking: true }];
   const decoded = decodeNpcs(encodeNpcs(npcs));

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EMPTY } from '@adv/protocol';
 import { loadTextures } from '../dist/resources.js';
-import { initializeTowns, loadQuests, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
+import { initializeTowns, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
 import { setBuildings, WorldStore } from '../dist/world.js';
 import { ObjectStore } from '../dist/objects.js';
 
@@ -232,6 +232,8 @@ test('older towns and named NPC quest items migrate without regenerating the wor
   delete raw.towns;
   delete raw.npcs[0].gives.questRef;
   delete raw.npcs[1].questRef;
+  delete raw.npcs[0].initialStock;
+  delete raw.npcs[1].initialStock;
   await writeFile(filename, gzipSync(JSON.stringify(raw)));
   const old = await WorldStore.load(filename, 0);
   const before = old.size;
@@ -241,4 +243,16 @@ test('older towns and named NPC quest items migrate without regenerating the wor
   assert.equal(old.npcHomes[0].gives.questRef, towns[0].buildings[0].contains.questRef);
   assert.equal(old.npcHomes[1].questRef, towns[0].buildings[1].questRef);
   assert.equal(old.size, before);
+  assert.equal(restoreNpcInitialStock(old, towns), true);
+  assert.deepEqual(old.npcHomes[0].initialStock, [{ id: 1, ...towns[0].buildings[0].contains }]);
+  assert.deepEqual(old.npcHomes[1].initialStock, []);
+  assert.equal(restoreNpcInitialStock(old, towns), false);
+  await old.save(filename);
+  const reopened = await WorldStore.load(filename, 0);
+  assert.deepEqual(reopened.npcHomes[0].initialStock, old.npcHomes[0].initialStock);
+  delete reopened.npcHomes[0].initialStock;
+  reopened.addNpcHome({ ...reopened.npcHomes[0] });
+  assert.equal(restoreNpcInitialStock(reopened, towns), false);
+  assert.equal(reopened.npcHomes[0].initialStock, undefined);
+  assert.equal(reopened.npcHomes[2].initialStock, undefined);
 });

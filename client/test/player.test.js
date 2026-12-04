@@ -12,6 +12,19 @@ function controller(height, maxY = 16) {
   return player;
 }
 
+test('server-directed spawn waits for the exact supported location to load', () => {
+  const position = { x: 0.5, y: 7, z: 0.5 };
+  let loaded = false;
+  const player = new GroundedPlayer(position, (_x, y) => y < 3 ? 0 : y < 6 ? EMPTY :
+    loaded ? y === 6 ? 0 : EMPTY : undefined);
+  assert.equal(player.spawnAt(7), false);
+  assert.equal(player.spawned, false);
+  loaded = true;
+  assert.equal(player.spawnAt(7), true);
+  assert.equal(player.position.y, 7);
+  assert.equal(player.grounded, true);
+});
+
 test('walking through water halves horizontal speed and restores it on dry ground', () => {
   const makePlayer = water => {
     const position = { x: 0.5, y: 1, z: 0.5 };

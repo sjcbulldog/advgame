@@ -6,6 +6,8 @@ const bridge: AdvBridge = {
   move: position => ipcRenderer.invoke('adv:move', position),
   hold: item => ipcRenderer.invoke('adv:hold', item),
   drop: item => ipcRenderer.invoke('adv:drop', item),
+  respawn: () => ipcRenderer.invoke('adv:respawn'),
+  respawnReady: () => ipcRenderer.invoke('adv:respawn-ready'),
   talkNpc: npc => ipcRenderer.invoke('adv:talknpc', npc),
   takeNpcItem: npc => ipcRenderer.invoke('adv:takenpcitem', npc),
   buyNpcItem: (npc, item) => ipcRenderer.invoke('adv:buynpcitem', npc, item),
@@ -21,6 +23,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, say: NpcSayData) => callback(say);
     ipcRenderer.on('adv:npcsay', handler);
     return () => ipcRenderer.removeListener('adv:npcsay', handler);
+  },
+  onEndTalk(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, npc: number) => callback(npc);
+    ipcRenderer.on('adv:end-talk', handler);
+    return () => ipcRenderer.removeListener('adv:end-talk', handler);
   },
   onNpcInventory(callback) {
     const handler = (_event: Electron.IpcRendererEvent, inventory: NpcInventoryData) => callback(inventory);
@@ -38,6 +45,7 @@ const bridge: AdvBridge = {
     return () => ipcRenderer.removeListener('adv:held', handler);
   },
   hit: (position, item) => ipcRenderer.invoke('adv:hit', position, item),
+  attack: target => ipcRenderer.invoke('adv:attack', target),
   place: (position, item, target) => ipcRenderer.invoke('adv:place', position, item, target),
   use: position => ipcRenderer.invoke('adv:use', position),
   placeSign: (item, sign) => ipcRenderer.invoke('adv:placesign', item, sign),
@@ -92,6 +100,41 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, stats: StatsData) => callback(stats);
     ipcRenderer.on('adv:stats', handler);
     return () => ipcRenderer.removeListener('adv:stats', handler);
+  },
+  onGold(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, drops: Parameters<typeof callback>[0]) => callback(drops);
+    ipcRenderer.on('adv:gold', handler);
+    return () => ipcRenderer.removeListener('adv:gold', handler);
+  },
+  onProgression(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, progression: Parameters<typeof callback>[0]) => callback(progression);
+    ipcRenderer.on('adv:progression', handler);
+    return () => ipcRenderer.removeListener('adv:progression', handler);
+  },
+  onCombatResult(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, result: Parameters<typeof callback>[0]) => callback(result);
+    ipcRenderer.on('adv:combat-result', handler);
+    return () => ipcRenderer.removeListener('adv:combat-result', handler);
+  },
+  onCombatEvent(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, event: Parameters<typeof callback>[0]) => callback(event);
+    ipcRenderer.on('adv:combat-event', handler);
+    return () => ipcRenderer.removeListener('adv:combat-event', handler);
+  },
+  onCombatHealth(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, health: Parameters<typeof callback>[0]) => callback(health);
+    ipcRenderer.on('adv:combat-health', handler);
+    return () => ipcRenderer.removeListener('adv:combat-health', handler);
+  },
+  onRespawn(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, position: Parameters<typeof callback>[0]) => callback(position);
+    ipcRenderer.on('adv:respawned', handler);
+    return () => ipcRenderer.removeListener('adv:respawned', handler);
+  },
+  onRespawnFailed(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, message: string) => callback(message);
+    ipcRenderer.on('adv:respawn-failed', handler);
+    return () => ipcRenderer.removeListener('adv:respawn-failed', handler);
   },
   onStatus(callback) {
     const handler = (_event: Electron.IpcRendererEvent, message: string) => callback(message);

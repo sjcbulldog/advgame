@@ -8,6 +8,7 @@ interface View {
   fromHeading: number;
   target: ActorData;
   elapsed: number;
+  hit: number;
 }
 
 export class VampireViews {
@@ -38,7 +39,7 @@ export class VampireViews {
         model.position.set(actor.x, actor.y, actor.z);
         model.rotation.y = actor.heading;
         this.scene.add(model);
-        view = { model, from: model.position.clone(), fromHeading: actor.heading, target: actor, elapsed: 0 };
+        view = { model, from: model.position.clone(), fromHeading: actor.heading, target: actor, elapsed: 0, hit: 0 };
         this.views.set(actor.id, view);
       }
       view.from.copy(view.model.position);
@@ -46,6 +47,15 @@ export class VampireViews {
       view.target = actor;
       view.elapsed = 0;
     }
+  }
+
+  hit(id: number): void {
+    const view = this.views.get(id);
+    if (view) view.hit = 0.3;
+  }
+
+  attack(id: number): void {
+    this.views.get(id)?.model.attack();
   }
 
   update(dt: number): void {
@@ -61,6 +71,8 @@ export class VampireViews {
       );
       const turn = Math.atan2(Math.sin(view.target.heading - view.fromHeading), Math.cos(view.target.heading - view.fromHeading));
       view.model.rotation.y = view.fromHeading + turn * alpha;
+      view.hit = Math.max(0, view.hit - dt);
+      view.model.rotation.z = Math.sin(view.hit / 0.3 * Math.PI) * 0.2;
       view.model.updateWalking(Math.hypot(view.model.position.x - oldX, view.model.position.z - oldZ), dt, true);
     }
   }

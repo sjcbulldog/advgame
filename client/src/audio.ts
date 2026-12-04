@@ -92,6 +92,21 @@ export class GameAudio {
     return this.musicEnabled;
   }
 
+  combat(hit: boolean): void {
+    const context = this.context, output = this.effectGain;
+    if (!context || !output || context.state !== 'running') return;
+    const now = context.currentTime, duration = hit ? 0.15 : 0.09;
+    const oscillator = context.createOscillator(), gain = context.createGain();
+    oscillator.type = hit ? 'triangle' : 'sine';
+    oscillator.frequency.setValueAtTime(hit ? 180 : 500, now);
+    oscillator.frequency.exponentialRampToValueAtTime(hit ? 65 : 220, now + duration);
+    gain.gain.setValueAtTime(hit ? 0.18 : 0.07, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    oscillator.connect(gain).connect(output);
+    oscillator.start(now);
+    oscillator.stop(now + duration + 0.02);
+  }
+
   footstep(surface: FootstepSurface): void {
     const context = this.context, output = this.effectGain, noise = this.noise;
     if (!context || !output || !noise || context.state !== 'running') return;

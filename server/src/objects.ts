@@ -1,8 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, validObjectLabel, type ObjectLabel } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW } from './world.js';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
+import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, type NpcStock } from './world.js';
+import type { CombatJournal } from './combat-journal.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
 export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap']);
@@ -29,10 +30,11 @@ export class ObjectStore {
   revision = 0;
   private dirty = false;
 
-  private constructor(private readonly filename: string, private readonly names: string[], private readonly types: string[]) {}
+  private constructor(private readonly filename: string, private readonly names: string[], private readonly types: string[],
+    private readonly journal?: CombatJournal) {}
 
-  static async open(directory: string, names: string[], types: string[] = []): Promise<ObjectStore> {
-    const store = new ObjectStore(path.join(directory, FILE), names, types);
+  static async open(directory: string, names: string[], types: string[] = [], journal?: CombatJournal): Promise<ObjectStore> {
+    const store = new ObjectStore(path.join(directory, FILE), names, types, journal);
     try {
       const data = JSON.parse(await readFile(store.filename, 'utf8'));
       store.nextId = Number.isSafeInteger(data.nextId) && data.nextId > 0 ? data.nextId : 1;
@@ -89,24 +91,47 @@ export class ObjectStore {
     return true;
   }
 
-  // Temporary test inventory: top up missing configured objects without granting doors.
-  ensureStarterItems(userId: string, definitions: { name: string; type: string }[]): void {
-    let carried = 0;
-    const existing = new Set<string>();
+  dropPlayerInventory(userId: string, at: Position): number {
+    validateWorldObjectPosition(at);
+    let count = 0;
     for (const object of this.objects.values()) {
       if (object.userId !== userId) continue;
-      carried++;
-      if (object.block === undefined && object.label === undefined) existing.add(object.name);
+      delete object.userId;
+      object.x = at.x; object.y = at.y; object.z = at.z;
+      this.attracted.delete(object.id);
+      count++;
     }
-    for (const { name, type } of definitions) {
-      if (carried >= MAX_INVENTORY) break;
-      if (type === 'door' || !this.names.includes(name) || existing.has(name)) continue;
-      this.objects.set(this.nextId, { id: this.nextId, name, userId });
+    const held = this.held.delete(userId);
+    if (count || held) this.change();
+    return count;
+  }
+
+  dropNpcInventory(home: number, stock: readonly NpcStock[], at: Position): number {
+    validateWorldObjectPosition(at);
+    if (!Number.isSafeInteger(home) || home <= 0 || !Array.isArray(stock) ||
+        this.nextId + stock.length - 1 > 0xffffffff || stock.some(item =>
+          !Number.isInteger(item.object) || item.object < 0 || item.object >= this.names.length ||
+          (item.label !== undefined && !validObjectLabel(item.label)) ||
+          (item.questRef !== undefined && (typeof item.questRef !== 'string' || !item.questRef.length || item.questRef.length > 1024)))) {
+      throw new Error('Invalid NPC inventory');
+    }
+    let count = 0;
+    for (const object of this.objects.values()) {
+      if (object.npcHome !== home) continue;
+      delete object.npcHome; delete object.npcSlot;
+      object.x = at.x; object.y = at.y; object.z = at.z;
+      this.attracted.delete(object.id);
+      count++;
+    }
+    for (const item of stock) {
+      this.objects.set(this.nextId, { id: this.nextId, name: this.names[item.object],
+        ...(item.label === undefined ? {} : { label: item.label }),
+        ...(item.questRef === undefined ? {} : { questRef: item.questRef }), x: at.x, y: at.y, z: at.z });
       this.nextId++;
-      carried++;
-      existing.add(name);
-      this.change();
+      count++;
     }
+    if (count) this.change();
+    return count;
   }
 
   // The tool type of an inventory item, if the user carries it and it is a tool.
@@ -304,6 +329,10 @@ export class ObjectStore {
     if (!this.dirty) return this.writing;
     this.dirty = false;
     const snapshot = JSON.stringify({ nextId: this.nextId, placed: [...this.placed], held: Object.fromEntries(this.held), objects: [...this.objects.values()] });
+    if (this.journal) {
+      this.writing = this.journal.write({ file: FILE, data: Buffer.from(snapshot) }).catch(error => { this.dirty = true; throw error; });
+      return this.writing;
+    }
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filename), { recursive: true });
       const temporary = `${this.filename}.tmp`;

@@ -17,6 +17,8 @@ interface BearView {
   target: ActorData;
   elapsed: number;
   stride: number;
+  hit: number;
+  attack: number;
 }
 
 function createBear(materials: BearMaterials): Pick<BearView, 'model' | 'detailMaterial' | 'legs'> {
@@ -53,6 +55,9 @@ export class BearViews {
   private readonly views = new Map<number, BearView>();
   constructor(private readonly scene: THREE.Scene, private readonly materials: BearMaterials) {}
   get size(): number { return this.views.size; }
+  positions(): { id: number; x: number; y: number; z: number }[] {
+    return [...this.views].map(([id, view]) => ({ id, x: view.model.position.x, y: view.model.position.y, z: view.model.position.z }));
+  }
 
   snapshot(actors: ActorData[]): void {
     const wanted = new Set(actors.map(actor => actor.id));
@@ -70,7 +75,7 @@ export class BearViews {
         bear.model.position.set(actor.x, actor.y, actor.z);
         bear.model.rotation.y = actor.heading;
         this.scene.add(bear.model);
-        view = { ...bear, from: bear.model.position.clone(), fromHeading: actor.heading, target: actor, elapsed: 0, stride: 0 };
+        view = { ...bear, from: bear.model.position.clone(), fromHeading: actor.heading, target: actor, elapsed: 0, stride: 0, hit: 0, attack: 0 };
         this.views.set(actor.id, view);
       }
       view.from.copy(view.model.position);
@@ -78,6 +83,16 @@ export class BearViews {
       view.target = actor;
       view.elapsed = 0;
     }
+  }
+
+  hit(id: number): void {
+    const view = this.views.get(id);
+    if (view) view.hit = 0.3;
+  }
+
+  attack(id: number): void {
+    const view = this.views.get(id);
+    if (view) view.attack = 0.35;
   }
 
   update(dt: number): void {
@@ -89,6 +104,10 @@ export class BearViews {
         THREE.MathUtils.lerp(view.from.y, view.target.y, alpha), THREE.MathUtils.lerp(view.from.z, view.target.z, alpha));
       const turn = Math.atan2(Math.sin(view.target.heading - view.fromHeading), Math.cos(view.target.heading - view.fromHeading));
       view.model.rotation.y = view.fromHeading + turn * alpha;
+      view.hit = Math.max(0, view.hit - dt);
+      view.model.rotation.z = Math.sin(view.hit / 0.3 * Math.PI) * 0.2;
+      view.attack = Math.max(0, view.attack - dt);
+      view.model.rotation.x = Math.sin(view.attack / 0.35 * Math.PI) * 0.25;
       const distance = Math.hypot(view.model.position.x - oldX, view.model.position.z - oldZ);
       if (distance > 1e-5) view.stride += distance * 5;
       const swing = distance > 1e-5 ? Math.sin(view.stride) * 0.45 : 0;

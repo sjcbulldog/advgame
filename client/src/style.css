@@ -113,6 +113,11 @@ footer { display: flex; align-items: center; min-height: 34px; padding: 4px 12px
 #scene:not(.online) { background: #0b1020 url('background.png') center / cover no-repeat; }
 #scene:not(.online) canvas { visibility: hidden; }
 #stats { position: absolute; right: 10px; bottom: 8px; z-index: 2; color: #f5d76e; font-size: 12px; text-shadow: 0 0 3px black; pointer-events: none; }
+#combat-result { position: absolute; top: 35%; left: 50%; transform: translateX(-50%); color: white; font-weight: bold; text-shadow: 0 0 4px black; text-align: center; pointer-events: none; }
+#target-health { display: block; width: 140px; height: 10px; accent-color: #bf3535; }
+#damage-flash { position: absolute; inset: 0; pointer-events: none; background: rgba(180, 0, 0, 0.3); opacity: 0; }
+#damage-flash.active { animation: damage-flash 0.45s ease-out; }
+@keyframes damage-flash { from { opacity: 1; } to { opacity: 0; } }
 #quest-hud { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 48%; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
 #quest-step { text-align: center; color: #f3f5ff; font-size: 17px; font-weight: 600; text-shadow: 0 0 3px black; }
 #quest-direction { display: flex; align-items: center; gap: 7px; color: #f5d76e; font-size: 14px; text-shadow: 0 0 4px black; }

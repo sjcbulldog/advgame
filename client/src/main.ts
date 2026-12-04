@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REGION_SIZE } from '@adv/protocol';
+import { REGION_SIZE, encodeCombatTarget, type CombatTarget } from '@adv/protocol';
 import { WorldConnection, VIEW_RADIUS } from './connection.js';
 
 function createWindow(): void {
@@ -44,6 +44,11 @@ function createWindow(): void {
     trusted(event);
     if (!position || ![position.x, position.y, position.z].every(Number.isInteger) || !Number.isInteger(item)) throw new Error('Invalid hit');
     connection.hit(position, item as number);
+  });
+  ipcMain.handle('adv:attack', (event, target: CombatTarget) => {
+    trusted(event);
+    encodeCombatTarget(target);
+    connection.attack(target);
   });
   ipcMain.handle('adv:place', (event, position, item: unknown, target) => {
     trusted(event);
@@ -101,6 +106,8 @@ function createWindow(): void {
     connection.drop(item as number);
   });
   ipcMain.handle('adv:disconnect', event => { trusted(event); connection.disconnect(); });
+  ipcMain.handle('adv:respawn', event => { trusted(event); connection.respawn(); });
+  ipcMain.handle('adv:respawn-ready', event => { trusted(event); connection.respawnReady(); });
   connection.on('region', region => {
     if (!window.isDestroyed()) window.webContents.send('adv:region', region);
   });
@@ -125,6 +132,9 @@ function createWindow(): void {
   connection.on('npcsay', say => {
     if (!window.isDestroyed()) window.webContents.send('adv:npcsay', say);
   });
+  connection.on('end-talk', npc => {
+    if (!window.isDestroyed()) window.webContents.send('adv:end-talk', npc);
+  });
   connection.on('npcinventory', inventory => {
     if (!window.isDestroyed()) window.webContents.send('adv:npcinventory', inventory);
   });
@@ -146,12 +156,33 @@ function createWindow(): void {
   connection.on('stats', stats => {
     if (!window.isDestroyed()) window.webContents.send('adv:stats', stats);
   });
+  connection.on('gold', drops => {
+    if (!window.isDestroyed()) window.webContents.send('adv:gold', drops);
+  });
+  connection.on('progression', progression => {
+    if (!window.isDestroyed()) window.webContents.send('adv:progression', progression);
+  });
+  connection.on('combat-result', result => {
+    if (!window.isDestroyed()) window.webContents.send('adv:combat-result', result);
+  });
+  connection.on('combat-event', event => {
+    if (!window.isDestroyed()) window.webContents.send('adv:combat-event', event);
+  });
+  connection.on('combat-health', health => {
+    if (!window.isDestroyed()) window.webContents.send('adv:combat-health', health);
+  });
+  connection.on('respawned', state => {
+    if (!window.isDestroyed()) window.webContents.send('adv:respawned', state);
+  });
+  connection.on('respawn-failed', message => {
+    if (!window.isDestroyed()) window.webContents.send('adv:respawn-failed', message);
+  });
   connection.on('status', message => {
     if (!window.isDestroyed()) window.webContents.send('adv:status', message);
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:attack', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:givenpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:drop', 'adv:respawn', 'adv:respawn-ready', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

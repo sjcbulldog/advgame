@@ -15,10 +15,14 @@ import { PlayerStatsStore } from './stats.js';
 import { ObjectStore } from './objects.js';
 import { WorldClock, parseGameTime } from './clock.js';
 import { startWorldAutosave } from './world-autosave.js';
-import { initializeTowns, restoreNpcPrices, restoreQuestWorld } from './quests.js';
+import { initializeTowns, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from './quests.js';
 import { QuestProgress } from './quest-progress.js';
 import { log, parseLogLevel } from './logger.js';
 import { Npcs } from './npcs.js';
+import { CombatJournal } from './combat-journal.js';
+import { EntityCombatStore } from './combat-state.js';
+import { BearSpawnStore } from './bear-spawns.js';
+import { GoldStore } from './gold.js';
 import { EMPTY } from '@adv/protocol';
 
 async function main(): Promise<void> {
@@ -38,29 +42,35 @@ async function main(): Promise<void> {
   const { worldDir, quests, questDefinitions, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
-    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json']) await rm(path.join(worldDir, file), { force: true });
+    for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
     log.info(`Cleared existing world data in ${worldDir}`);
   }
+  const journal = await CombatJournal.open(worldDir);
+  const combat = await EntityCombatStore.open(worldDir, journal);
+  const bearSpawns = await BearSpawnStore.open(worldDir, journal);
+  const gold = await GoldStore.open(worldDir, journal);
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
-    textures.objects.map(object => object.type));
+    textures.objects.map(object => object.type), journal);
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
-  const positions = await PlayerPositions.open(worldDir);
-  const stats = await PlayerStatsStore.open(worldDir);
+  const positions = await PlayerPositions.open(worldDir, journal);
+  const stats = await PlayerStatsStore.open(worldDir, Math.random, journal);
   const clock = await WorldClock.open(worldDir);
   const world = await WorldStore.load(filename, seed);
+  world.useJournal(journal, filename);
   if (values.seed !== undefined && world.seed !== seed) {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
   const towns = initializeTowns(world, quests, objects);
   const pricesRestored = restoreNpcPrices(world, quests);
   const restored = restoreQuestWorld(world, quests, objects);
+  const stockRestored = restoreNpcInitialStock(world, quests);
   if (restored.objectsChanged) await objects.save();
-  if (towns.length || pricesRestored || restored.worldChanged) {
+  if (towns.length || pricesRestored || restored.worldChanged || stockRestored) {
     await world.save(filename);
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
   }
-  const questProgress = await QuestProgress.open(worldDir, questDefinitions);
+  const questProgress = await QuestProgress.open(worldDir, questDefinitions, journal);
   const passable = new Set(textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name),
     type => type !== EMPTY && !passable.has(type));
@@ -68,8 +78,9 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress,
-      positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state) } });
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress, journal, combat, bearSpawns, gold,
+      saveWorld: () => world.save(filename),
+      positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state), get: id => positions.get(id) } });
   } catch (error) {
     await database.pool.end();
     throw error;
@@ -165,8 +176,9 @@ async function main(): Promise<void> {
     else if (/^damage(?:\s|$)/u.test(line.trim())) {
       const match = /^damage\s+(\S+)\s+(\d+)$/u.exec(line.trim());
       if (!match) { console.log('Usage: damage <login> <amount>'); return; }
-      const health = service.damage(match[1], Number(match[2]));
-      console.log(health === undefined ? `${match[1]} is not online` : health === 0 ? `${match[1]} is dead` : `${match[1]} has ${health} health left`);
+      commandTask = service.damage(match[1], Number(match[2])).then(health => {
+        console.log(health === undefined ? `${match[1]} is not online` : health === 0 ? `${match[1]} is dead` : `${match[1]} has ${health} health left`);
+      }).catch(error => log.error('Damage failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
     }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {
       const match = /^adduser\s+(\S+)$/u.exec(line.trim());

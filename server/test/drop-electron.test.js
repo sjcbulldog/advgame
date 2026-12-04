@@ -16,6 +16,10 @@ import { loadTextures } from '../dist/resources.js';
 import { Npcs } from '../dist/npcs.js';
 import { PlayerStatsStore } from '../dist/stats.js';
 import { QuestProgress } from '../dist/quest-progress.js';
+import { CombatJournal } from '../dist/combat-journal.js';
+import { EntityCombatStore } from '../dist/combat-state.js';
+import { BearSpawnStore } from '../dist/bear-spawns.js';
+import { GoldStore } from '../dist/gold.js';
 
 async function eventually(fn) {
   const end = Date.now() + 20000;
@@ -27,13 +31,14 @@ async function eventually(fn) {
   throw new Error('Timed out waiting for inventory drop');
 }
 
-test('Electron inventory drops and NPC shopping dialogs', {
+test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   skip: !process.env.ADV_ELECTRON_TEST, timeout: 60000
 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-drop-electron-'));
   let electron;
   let ws;
   let service;
+  let stats;
   t.after(async () => {
     ws?.close();
     if (electron && electron.exitCode === null && electron.signalCode === null) {
@@ -42,18 +47,28 @@ test('Electron inventory drops and NPC shopping dialogs', {
       await exited;
     }
     await service?.close();
+    await stats?.save();
     await rm(directory, { recursive: true, force: true });
   });
   const textures = await loadTextures();
   textures.objects = textures.objects.filter(def => def.type === 'hammer');
+  const bearTexture = textures.entities.find(entity => entity.name === 'bear');
+  bearTexture.combat = { ...bearTexture.combat, maxHealth: 1, speed: 0, detectionRange: 0, xp: 30, gold: 3 };
   const hammer = textures.objects[0].name;
   await writeFile(path.join(directory, 'objects.json'), JSON.stringify({
     nextId: 3, held: { '1': 1 }, objects: [
       { id: 1, name: hammer, userId: '1' }, { id: 2, name: hammer, userId: '1' }
     ]
   }));
-  const objects = await ObjectStore.open(directory, [hammer], ['hammer']);
+  const journal = await CombatJournal.open(directory);
+  const combat = await EntityCombatStore.open(directory, journal);
+  const bearSpawns = await BearSpawnStore.open(directory, journal);
+  const gold = await GoldStore.open(directory, journal);
+  const testBear = bearSpawns.ensure({ rx: 0, rz: 0, x: 2.5, y: 40, z: 0.5, heading: 0 });
+  await bearSpawns.save();
+  const objects = await ObjectStore.open(directory, [hammer], ['hammer'], journal);
   const world = new WorldStore(7);
+  world.useJournal(journal, path.join(directory, 'world.adv.gz'));
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
     for (let y = 39; y <= 44; y++) world.setBlock({ x, y, z }, y === 39 ? 2 : EMPTY);
   }
@@ -61,7 +76,7 @@ test('Electron inventory drops and NPC shopping dialogs', {
     stock: [{ id: 1, object: 0, label: 'Gift hammer', cost: 0, questRef: 'test-object' }, { id: 2, object: 0, label: 'Gold hammer', cost: 5 },
       { id: 3, object: 0, label: 'Costly hammer', cost: 50 }] });
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name));
-  const stats = await PlayerStatsStore.open(directory);
+  stats = await PlayerStatsStore.open(directory, Math.random, journal);
   world.addTown({ key: 'test-town', x: 10, z: 10, level: 39, width: 5, length: 5, height: 8 });
   const questProgress = await QuestProgress.open(directory, [
     { key: 'test', name: 'Test Quest', steps: [{ type: 'find-town', target: 'test-town', text: 'Find Test Town' },
@@ -69,9 +84,11 @@ test('Electron inventory drops and NPC shopping dialogs', {
       { type: 'give-object', target: 'test-building', object: 'test-object', text: 'Give Quest Hammer' }] },
     { key: 'other', name: 'Other Quest', steps: [{ type: 'get-object', target: 'other', text: 'Get Other Item' }] },
     { key: 'instant', name: 'Instant Quest', steps: [{ type: 'get-object', target: 'instant-item', text: 'Get Instant Item' }] }
-  ]);
+  ], journal);
+  let roll = 0;
   service = await startServer({
-    world, objects, npcs, stats, questProgress, textures, port: 0,
+    world, objects, npcs, stats, questProgress, textures, journal, combat, bearSpawns, gold, saveWorld: () => world.save(path.join(directory, 'world.adv.gz')),
+    random: () => roll, port: 0,
     authenticate: async () => ({ id: '1', displayName: 'Drop test' }),
     positions: {
       load: async () => ({ x: 0.5, y: 40, z: 0.5, heading: 0, walking: false }),
@@ -165,6 +182,7 @@ test('Electron inventory drops and NPC shopping dialogs', {
     };
     window.adv.onWorldObjects(items => window.__droppedObjects = items);
     window.adv.onNpcs(items => window.__npcReady = items.length > 0);
+    window.adv.onCombatResult(result => window.__combatResult = result);
     document.querySelector('#login').value = 'drop';
     document.querySelector('#password').value = 'test';
     document.querySelector('#login-form').requestSubmit(); return true; })()`);
@@ -202,6 +220,8 @@ test('Electron inventory drops and NPC shopping dialogs', {
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.querySelector('#scene > canvas') });
     document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
     true`);
+  assert.equal(await evaluate(`document.querySelector('#npc-dialog').hidden`), true);
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true })); true`);
   await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden && document.querySelectorAll('#npc-items button').length === 3`));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#npc-items button')).map(b => [b.textContent.trim(), b.disabled])`),
     [['Gift hammer — 0 gold', false], ['Gold hammer — 5 gold', false], ['Costly hammer — 50 gold', true]]);
@@ -239,7 +259,7 @@ test('Electron inventory drops and NPC shopping dialogs', {
   await eventually(() => evaluate(`Math.abs(parseFloat(document.querySelector('#quest-arrow').style.transform.slice(7))) < 0.01`));
   objects.createItem(0, { userId: '1' }, 'Quest hammer', 'test-object');
   await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Give Quest Hammer'`));
-  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true })); true`);
   await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden && document.querySelectorAll('#npc-items button').length === 2`));
   await evaluate(`document.querySelector('#npc-tab-give').click(); true`);
   await eventually(() => evaluate(`Array.from(document.querySelectorAll('#npc-give-items button')).some(b => b.textContent === 'Quest hammer')`));
@@ -254,6 +274,44 @@ test('Electron inventory drops and NPC shopping dialogs', {
   objects.createItem(0, { userId: '1' }, 'Instant hammer', 'instant-item');
   await evaluate(`document.querySelectorAll('#quest-list button')[2].click(); true`);
   await eventually(() => evaluate(`document.querySelector('#quest-celebration-title').textContent === 'Quest Completed' && document.querySelector('#quest-celebration-steps').textContent === 'Get Instant Item'`));
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden`));
+  await evaluate(`(async () => {
+    await window.adv.move({ x: 0.5, y: 40, z: -0.5, heading: 0, walking: false, report: true });
+    document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    return true;
+  })()`);
+  await eventually(() => evaluate(`document.querySelector('#npc-dialog').hidden && window.__combatResult?.kind === 2 &&
+    window.__combatResult.hit === false`));
+  npcs.setAlive(1, false);
+  roll = 0.99;
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: 628, movementY: 100 })); true`);
+  await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
+    document.querySelector('#combat-message').textContent === 'Target HP 1/1'`));
+  await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
+  await eventually(() => combat.ensure(`bear:${testBear.rx}:${testBear.rz}`, 1).health === 0);
+  await eventually(() => evaluate(`document.querySelector('#combat-result').textContent.includes('Critical hit') &&
+    document.querySelector('#target-health').value === 0`));
+  assert.equal(stats.progression('1').xp, 30);
+  assert.equal(gold.near({ x: 0, y: 2, z: 0 })[0].amount, 3);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
+  await eventually(() => evaluate(`document.querySelector('#character-stats').textContent.includes('30')`));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' })); true`);
+  await evaluate(`window.adv.move({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false, report: true }); true`);
+  await eventually(() => stats.get('1').gold === 8);
+  await eventually(() => evaluate(`document.querySelector('#stats').textContent.includes('Gold 8')`));
   await questProgress.save();
+  const carried = objects.inventory('1').map(item => item.id);
+  assert.ok(carried.length);
+  assert.equal(await service.damage('drop', 1000), 0);
+  await eventually(() => evaluate(`!document.querySelector('#death').hidden`));
+  assert.equal(stats.get('1').gold, 0);
+  assert.equal(objects.inventory('1').length, 0);
+  await evaluate(`document.querySelector('#respawn').click(); true`);
+  await eventually(() => evaluate(`document.querySelector('#death').hidden && document.querySelector('#stats').textContent.includes('Gold 0')`));
+  await eventually(() => evaluate(`document.querySelector('#coordinates').textContent.includes('Grounded')`));
+  assert.equal(stats.get('1').health, stats.get('1').maxHealth);
+  assert.ok(carried.every(id => objects.near({ x: 0, y: 2, z: 0 }, 3).some(item => item.id === id)));
   assert.deepEqual(exceptions, []);
 });

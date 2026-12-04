@@ -250,9 +250,12 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite, objec
     const room = interiorOf(site);
     const { contains } = building;
     if (building.def.npc) {
+      const initialStock = (contains ? Array.isArray(contains) ? contains : [contains] : [])
+        .map((item, i) => ({ id: i + 1, ...item }));
       world.addNpcHome({ entity: building.def.npc, y: level + 1, ...(building.questRef ? { questRef: building.questRef } : {}),
         minX: bx + room.minX, maxX: bx + room.maxX, minZ: site.z + room.minZ, maxZ: site.z + room.maxZ,
         spawnX: bx + room.spawnX, spawnZ: site.z + room.spawnZ, abilities: rollAbilities(),
+        initialStock,
         ...(contains ? Array.isArray(contains) ? { stock: contains.map((item, i) => ({ id: i + 1, ...item })) } : { gives: contains } : {}) });
       log.info(`Placed ${building.def.npc} in "${building.name}" in town "${town.name}"`);
     } else if (contains) {
@@ -280,6 +283,37 @@ export function initializeTowns(world: WorldStore, quests: TownInit[], objects?:
     created.push(site);
   }
   return created;
+}
+
+// Recover original stock only when a saved NPC and its original building match uniquely.
+export function restoreNpcInitialStock(world: WorldStore, quests: TownInit[]): boolean {
+  const candidates = new Map<(typeof world.npcHomes)[number], TownInit['buildings'][number]>();
+  const counts = new Map<(typeof world.npcHomes)[number], number>();
+  for (const town of quests) {
+    const site = world.getTown(town.key);
+    if (!site) continue;
+    for (const place of layoutTown(town).placements) {
+      const building = place.building;
+      if (!building.def.npc) continue;
+      const buildingSite: Site = { def: building.def, x: site.x + place.dx, z: site.z + place.dz, level: site.level, windowSide: place.index % 3 };
+      const room = interiorOf(buildingSite);
+      const matches = world.npcHomes.filter(home => home.entity === building.def.npc && home.y === site.level + 1 &&
+        home.spawnX === buildingSite.x + room.spawnX && home.spawnZ === buildingSite.z + room.spawnZ &&
+        (!home.questRef || home.questRef === building.questRef));
+      if (matches.length !== 1) continue;
+      const home = matches[0];
+      counts.set(home, (counts.get(home) ?? 0) + 1);
+      candidates.set(home, building);
+    }
+  }
+  let changed = false;
+  for (const [home, building] of candidates) {
+    if (home.initialStock !== undefined || counts.get(home) !== 1) continue;
+    const contains = building.contains ? Array.isArray(building.contains) ? building.contains : [building.contains] : [];
+    home.initialStock = contains.map((item, i) => ({ id: i + 1, ...item }));
+    changed = true;
+  }
+  return changed;
 }
 
 // Older snapshots have no town locations or quest item identities. Migrate only unambiguous matches.

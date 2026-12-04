@@ -32,6 +32,7 @@ export class PlayerView extends THREE.Group {
   private readonly limbs: Limbs[] = [];
   private phase = 0;
   private walkingBlend = 0;
+  private attackTime = 0;
   private readonly originalMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
 
   constructor() {
@@ -100,11 +101,17 @@ export class PlayerView extends THREE.Group {
   }
 
   resetWalking(): void {
-    this.phase = this.walkingBlend = 0;
+    this.phase = this.walkingBlend = this.attackTime = 0;
+    this.pose();
+  }
+
+  attack(): void {
+    this.attackTime = 0.35;
     this.pose();
   }
 
   updateWalking(distance: number, dt: number, grounded: boolean): void {
+    this.attackTime = Math.max(0, this.attackTime - dt);
     const walking = grounded && distance > 1e-6;
     this.walkingBlend = THREE.MathUtils.lerp(this.walkingBlend, walking ? 1 : 0, 1 - Math.exp(-12 * dt));
     if (walking) {
@@ -120,7 +127,8 @@ export class PlayerView extends THREE.Group {
       const phase = this.phase + (limb.side === 1 ? Math.PI : 0);
       const swing = Math.cos(phase) * this.walkingBlend;
       const shoulder = new THREE.Vector3(limb.side * 0.24, 1.3, 0);
-      const armRotation = new THREE.Euler(-swing * 0.6, 0, 0);
+      const attack = limb.side === 1 ? Math.sin(this.attackTime / 0.35 * Math.PI) : 0;
+      const armRotation = new THREE.Euler(-swing * 0.6 - attack * 1.4, 0, 0);
       const elbow = new THREE.Vector3(limb.side * 0.06, -0.25, 0).applyEuler(armRotation).add(shoulder);
       const hand = new THREE.Vector3(limb.side * 0.04, -0.47, 0).applyEuler(armRotation).add(shoulder);
       poseTube(limb.upperArm, shoulder, elbow);

@@ -5,13 +5,17 @@ import { PNG } from 'pngjs';
 import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
 import { loadQuests, type TownInit, type QuestDefinition } from './quests.js';
+import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
 import { encodeTextures, encodeEntities, MAX_TEXTURE_BYTES, MAX_TEXTURES, type BlockTexture, type EntityTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
 
+export type CombatEntityTexture = EntityTexture & { mob: boolean; combat?: CombatEntity };
+export type CombatObjectTexture = EntityTexture & { weapon?: Weapon };
+
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: EntityTexture[]; objects: EntityTexture[]; buildings: BuildingDef[]; quests: TownInit[]; questDefinitions: QuestDefinition[]; worldDir: string
+  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; questDefinitions: QuestDefinition[]; worldDir: string
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -62,18 +66,22 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (!Array.isArray(manifest.entities) || manifest.entities.length < 1 || manifest.entities.length > MAX_TEXTURES) {
     throw new Error('Invalid entity manifest');
   }
-  const entities: EntityTexture[] = [];
+  const entities: CombatEntityTexture[] = [];
   for (const entity of manifest.entities) {
     if (!entity || typeof entity.name !== 'string' || typeof entity.type !== 'string') {
       throw new Error('Invalid entity definition');
     }
-    entities.push({ name: entity.name, type: entity.type, png: await loadImage(entity.image, 128) });
+    const mob = entity.mob ?? false;
+    if (typeof mob !== 'boolean') throw new Error('Entity "mob" must be true or false');
+    const combat = entity.combat === undefined ? undefined : parseCombatEntity(mob, entity.combat);
+    if (mob && !combat) throw new Error('Mob requires combat attributes');
+    entities.push({ name: entity.name, type: entity.type, png: await loadImage(entity.image, 128), mob, ...(combat ? { combat } : {}) });
   }
   encodeEntities(entities);
   if (!entities.some(entity => entity.name === 'player' && entity.type === 'human')) {
     throw new Error('Missing human player entity');
   }
-  const objects: EntityTexture[] = [];
+  const objects: CombatObjectTexture[] = [];
   const definitions = manifest.objects ?? [];
   if (!Array.isArray(definitions) || definitions.length > MAX_TEXTURES) {
     throw new Error('Invalid object manifest');
@@ -83,7 +91,8 @@ export async function loadTextures(filename = defaultManifest): Promise<{
       throw new Error('Invalid object definition');
     }
     if (!OBJECT_TYPES.has(object.type)) throw new Error(`Unknown object type "${object.type}"`);
-    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32) });
+    const weapon = object.weapon === undefined ? undefined : parseWeapon(object.weapon);
+    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...(weapon ? { weapon } : {}) });
   }
   if (objects.length) encodeEntities(objects);
   const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));

@@ -3,7 +3,50 @@ import { test } from 'node:test';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
-  encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking } from '../dist/index.js';
+  encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking,
+  CombatTargetKind, encodeCombatTarget, decodeCombatTarget, encodeCombatResult, decodeCombatResult, encodeCombatEvent, decodeCombatEvent, encodeCombatHealth, decodeCombatHealth,
+  encodeGoldDrops, decodeGoldDrops, encodeProgression, decodeProgression } from '../dist/index.js';
+
+test('gold and progression messages round-trip and reject malformed values', () => {
+  const drops = [{ id: 1, x: -123456, y: 7, z: 31, amount: 0xffffffff }];
+  assert.deepEqual(decodeGoldDrops(encodeGoldDrops(drops)), drops);
+  assert.deepEqual(decodeProgression(encodeProgression({ xp: 300, level: 3 })), { xp: 300, level: 3 });
+  assert.throws(() => encodeGoldDrops([...drops, drops[0]]));
+  assert.throws(() => encodeGoldDrops([{ ...drops[0], amount: 0 }]));
+  assert.throws(() => decodeGoldDrops(encodeGoldDrops(drops).subarray(0, -1)));
+  assert.throws(() => encodeProgression({ xp: -1, level: 1 }));
+  assert.throws(() => decodeProgression(Buffer.alloc(6)));
+});
+
+test('combat messages round-trip and reject malformed targets and results', () => {
+  const target = { kind: CombatTargetKind.Player, id: 0xffffffff };
+  assert.deepEqual(decodeCombatTarget(encodeCombatTarget(target)), target);
+  const result = { ...target, hit: true, critical: true, damage: 4, health: 0, maxHealth: 10 };
+  assert.deepEqual(decodeCombatResult(encodeCombatResult(result)), result);
+  assert.equal(new Decoder().push(frame(Opcode.CombatResult, 1, encodeCombatResult(result)))[0].opcode, Opcode.CombatResult);
+  assert.throws(() => decodeCombatTarget(Buffer.alloc(5)));
+  assert.throws(() => decodeCombatTarget(Buffer.alloc(6)));
+  assert.throws(() => encodeCombatTarget({ kind: 4, id: 1 }));
+  assert.throws(() => encodeCombatResult({ ...result, hit: false }));
+  assert.throws(() => encodeCombatResult({ ...result, health: 11 }));
+  const invalid = encodeCombatResult(result);
+  invalid[5] = 4;
+  assert.throws(() => decodeCombatResult(invalid));
+  const event = { attacker: { kind: CombatTargetKind.Bear, id: 2 }, result, role: 2 };
+  assert.deepEqual(decodeCombatEvent(encodeCombatEvent(event)), event);
+  assert.equal(new Decoder().push(frame(Opcode.CombatEvent, 1, encodeCombatEvent(event)))[0].opcode, Opcode.CombatEvent);
+  assert.throws(() => encodeCombatEvent({ ...event, role: 3 }));
+  assert.throws(() => decodeCombatEvent(encodeCombatEvent(event).subarray(1)));
+  const invalidEvent = encodeCombatEvent(event);
+  invalidEvent[17] = 3;
+  assert.throws(() => decodeCombatEvent(invalidEvent));
+  const health = [{ ...target, health: 4, maxHealth: 10 }, { kind: CombatTargetKind.Bear, id: 2, health: 16, maxHealth: 16 }];
+  assert.deepEqual(decodeCombatHealth(encodeCombatHealth(health)), health);
+  assert.equal(new Decoder().push(frame(Opcode.CombatHealth, 1, encodeCombatHealth(health)))[0].opcode, Opcode.CombatHealth);
+  assert.throws(() => encodeCombatHealth([health[0], health[0]]));
+  assert.throws(() => encodeCombatHealth([{ ...health[0], health: 11 }]));
+  assert.throws(() => decodeCombatHealth(encodeCombatHealth(health).subarray(1)));
+});
 
 test('quest list and selection round-trip and reject invalid state', () => {
   const quests = [{ id: 0, name: 'A', active: true, completed: false, step: 'Find town', progress: 1, target: { x: -2.5, z: 42.25 }, recentSteps: ['First step'] },
@@ -162,6 +205,9 @@ test('texture solid flag, world objects and inventory round trip', () => {
   assert.deepEqual(decodeEntities(encodeEntities(named)), named);
   const objects = [{ id: 7, def: 1, x: -3, y: 4, z: 90 }];
   assert.deepEqual(decodeWorldObjects(encodeWorldObjects(objects)), objects);
+  const distant = [{ id: 8, def: 0, x: 70000, y: 1, z: -70000 }];
+  assert.deepEqual(decodeWorldObjects(encodeWorldObjects(distant)), distant);
+  assert.throws(() => encodeWorldObjects([{ ...distant[0], x: 2000000 }]));
   assert.throws(() => decodeWorldObjects(Buffer.from([0, 1, 0])));
   const items = [{ id: 7, def: 1 }, { id: 8, def: 0 }];
   assert.deepEqual(decodeInventory(encodeInventory(items)), items);

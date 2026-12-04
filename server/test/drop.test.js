@@ -6,6 +6,8 @@ import path from 'node:path';
 import { EMPTY, BLOCK_DEF } from '@adv/protocol';
 import { ObjectStore } from '../dist/objects.js';
 import { dropPosition } from '../dist/drop.js';
+import { WorldStore } from '../dist/world.js';
+import { dropNpcItems, restoreNpcStock } from '../dist/combat-inventory.js';
 
 const state = { x: 0.5, y: 5, z: 0.5, heading: 0, walking: false };
 const solid = type => type !== EMPTY && type !== 5;
@@ -54,4 +56,63 @@ test('dropping transfers exactly one owned item, clears its held state, persists
   assert.equal(restored.inventory('2').length, 2);
   assert.equal(restored.drop('2', 3, at), true);
   assert.ok(restored.near({ x: 0, y: 0, z: 0 }, 2).some(item => item.def === (BLOCK_DEF | 1)));
+});
+
+test('death inventory transfers retain IDs, blocks, labels and quest references across restart', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-death-drops-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(path.join(directory, 'objects.json'), JSON.stringify({ nextId: 5, objects: [
+    { id: 1, name: 'hammer', userId: '1', label: 'Quest hammer', questRef: 'quest-1' },
+    { id: 2, name: '', block: 1, userId: '1' },
+    { id: 3, name: 'hammer', userId: '2' },
+    { id: 4, name: 'hammer', npcHome: 1, npcSlot: 2, label: 'Gift', questRef: 'quest-2' }
+  ] }));
+  const objects = await ObjectStore.open(directory, ['hammer']);
+  const world = new WorldStore(42);
+  const home = { entity: 'shopkeeper', y: 1, minX: 0, maxX: 2, minZ: 0, maxZ: 2, spawnX: 1, spawnZ: 1,
+    gives: { object: 0, label: 'Stock', questRef: 'quest-3' } };
+  world.addNpcHome(home);
+  objects.setHeld('1', 1);
+  const at = { x: 0, y: 5, z: 0 };
+  assert.throws(() => objects.dropPlayerInventory('1', { ...at, x: NaN }));
+  assert.equal(objects.inventory('1').length, 2);
+  assert.equal(objects.dropPlayerInventory('1', at), 2);
+  assert.equal(objects.heldBy('1'), 0);
+  assert.throws(() => objects.dropNpcInventory(1, [{ id: 1, object: 99 }], at), /Invalid NPC inventory/);
+  assert.equal(objects.npcInventory(1).length, 1);
+  assert.equal(home.gives.questRef, 'quest-3');
+  assert.equal(dropNpcItems(world, objects, home, at), 2);
+  assert.equal(dropNpcItems(world, objects, home, at), 0);
+  assert.deepEqual(home.stock, []);
+  assert.equal(home.gives, undefined);
+  assert.deepEqual(objects.inventory('2'), [{ id: 3, def: 0 }]);
+  await objects.save();
+  const restored = await ObjectStore.open(directory, ['hammer']);
+  assert.deepEqual(restored.near({ x: 0, y: 0, z: 0 }, 1).map(item => [item.id, item.def]),
+    [[1, 0], [2, BLOCK_DEF | 1], [4, 0], [5, 0]]);
+  assert.deepEqual(restored.labels([1, 4, 5]).map(label => label.text), ['Quest hammer', 'Gift', 'Stock']);
+  for (const ref of ['quest-1', 'quest-2', 'quest-3']) assert.deepEqual(restored.questItemLocation(ref), { x: 0.5, z: 0.5 });
+});
+
+test('NPC respawn stock does not duplicate quest items in objects or other NPC stock', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-stock-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const objects = await ObjectStore.open(directory, ['hammer']);
+  const world = new WorldStore(42);
+  const home = { entity: 'shopkeeper', y: 1, minX: 0, maxX: 2, minZ: 0, maxZ: 2, spawnX: 1, spawnZ: 1,
+    initialStock: [{ id: 1, object: 0 }, { id: 2, object: 0, questRef: 'carried' },
+      { id: 3, object: 0, questRef: 'other-stock' }, { id: 4, object: 0, questRef: 'absent' },
+      { id: 5, object: 0, questRef: 'given' }] };
+  world.addNpcHome(home);
+  world.addNpcHome({ entity: 'shopkeeper', y: 1, minX: 3, maxX: 5, minZ: 0, maxZ: 2, spawnX: 4, spawnZ: 1,
+    gives: { object: 0, questRef: 'other-stock' } });
+  objects.createItem(0, { userId: '1' }, undefined, 'carried');
+  objects.createItem(0, { userId: '1' }, undefined, 'given');
+  objects.giveNpc('1', objects.inventory('1')[1].id, 2, [1]);
+  assert.equal(restoreNpcStock(world, objects, home), true);
+  assert.deepEqual(home.stock.map(item => item.id), [1, 4]);
+  assert.equal(restoreNpcStock(world, objects, home), false);
+  assert.equal(dropNpcItems(world, objects, home, { x: 1, y: 1, z: 1 }), 2);
+  assert.equal(restoreNpcStock(world, objects, home), true);
+  assert.deepEqual(home.stock.map(item => item.id), [1]);
 });

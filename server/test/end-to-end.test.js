@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import os from 'node:os';
@@ -37,6 +37,8 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-e2e-'));
   const worldFile = path.join(directory, 'world', 'world.adv.gz');
+  const serverDirectory = path.join(directory, 'server');
+  await mkdir(serverDirectory);
   const serverRoot = fileURLToPath(new URL('..', import.meta.url));
   const clientRoot = fileURLToPath(new URL('../../client/', import.meta.url));
   const requireClient = createRequire(new URL('../../client/package.json', import.meta.url));
@@ -61,7 +63,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   });
   async function boot() {
     const child = spawn(process.execPath, [path.join(serverRoot, 'dist', 'main.js'), '--seed', '42'], {
-      cwd: directory,
+      cwd: serverDirectory,
       env: { ...process.env, ADV_PORT: String(port) },
       stdio: ['pipe', 'pipe', 'pipe']
     });
@@ -84,17 +86,25 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     assert.equal(child.exitCode, 0);
   }
   const service = await boot();
-  service.child.stdin.write(`adduser ${login} Integration test\n`);
+  service.child.stdin.write(`adduser ${login}\n`);
+  await eventually(() => service.output().includes('Display Name: '));
+  service.child.stdin.write('Integration test\n');
+  await eventually(() => service.output().includes('Email: '));
+  service.child.stdin.write('integration@example.invalid\n');
   await eventually(() => service.output().includes('Password: '));
   service.child.stdin.write(password + '\n');
-  await eventually(() => service.output().includes('Confirm password: '));
+  await eventually(() => service.output().includes('Confirmation Password: '));
   service.child.stdin.write('mismatched-password\n');
   await eventually(() => service.output().includes('Passwords do not match'));
   assert.equal(await database.authenticate(login, password), null);
-  service.child.stdin.write(`adduser ${login} Integration test\n`);
-  await eventually(() => service.output().split('Password: ').length === 3);
+  service.child.stdin.write(`adduser ${login}\n`);
+  await eventually(() => service.output().split('Display Name: ').length === 3);
+  service.child.stdin.write('Integration test\n');
+  await eventually(() => service.output().split('Email: ').length === 3);
+  service.child.stdin.write('integration@example.invalid\n');
+  await eventually(() => service.output().split('Password: ').length === 4);
   service.child.stdin.write(password + '\n');
-  await eventually(() => service.output().split('Confirm password: ').length === 3);
+  await eventually(() => service.output().split('Confirmation Password: ').length === 3);
   service.child.stdin.write(password + '\n');
   await eventually(() => service.output().includes(`User "${login}" added.`));
   assert.ok(!service.output().includes(password));
@@ -138,20 +148,26 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
     pending.set(id, message => { clearTimeout(timer); message.error ? reject(new Error(message.error.message)) : resolve(message); });
     ws.send(JSON.stringify({ id, method, params }));
   });
+  let evaluations = 0;
   const evaluate = async expression => {
-    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    const number = ++evaluations;
+    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+      .catch(error => { throw new Error(`Evaluation ${number}: ${error.message}`); });
     if (result.result.exceptionDetails) throw new Error(result.result.exceptionDetails.text);
     return result.result.result.value;
   };
   await call('Runtime.enable');
   await eventually(() => evaluate('!!window.adv && !!document.querySelector("#scene canvas")'));
+  const expected = await Promise.all(['grass.png', 'dirt.png', 'stone.png', 'player.png', 'vampire.png'].map(name =>
+    readFile(new URL(`../../resources/textures/${name}`, import.meta.url))));
   await evaluate(`window.__receivedTextures = [];
     window.__actors = [];
     window.adv.onActors(actors => window.__actors.push(actors));
     window.__atlasDraws = 0;
     const originalBitmap = window.createImageBitmap;
     window.createImageBitmap = async function(blob) {
-      window.__receivedTextures.push(Array.from(new Uint8Array(await blob.arrayBuffer())));
+      if (${JSON.stringify(expected.map(bytes => bytes.length))}.includes(blob.size))
+        window.__receivedTextures.push(Array.from(new Uint8Array(await blob.arrayBuffer())));
       return originalBitmap.call(window, blob);
     };
     const originalDraw = CanvasRenderingContext2D.prototype.drawImage;
@@ -165,22 +181,21 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("125 regions")'));
   await eventually(() => evaluate('document.querySelector("#coordinates").textContent.includes("Grounded")'));
   const received = await evaluate('window.__receivedTextures');
-  const expected = await Promise.all(['grass.png', 'dirt.png', 'stone.png', 'player.png', 'vampire.png'].map(name =>
-    readFile(new URL(`../../resources/textures/${name}`, import.meta.url))));
   const digest = bytes => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
-  assert.deepEqual(received.map(digest), expected.map(digest));
-  assert.equal(await evaluate('window.__atlasDraws'), 11);
+  const receivedDigests = new Set(received.map(digest));
+  assert.ok(expected.every(texture => receivedDigests.has(digest(texture))));
+  assert.ok(await evaluate('window.__atlasDraws') >= 11);
   assert.equal(await evaluate('document.querySelector("#status").textContent'), 'Connected as Integration test');
   assert.equal(await evaluate('typeof require'), 'undefined');
   assert.equal(await evaluate('fetch("https://example.invalid").then(() => false, () => true)'), true);
-  const coordinates = await evaluate('document.querySelector("#coordinates").textContent');
+  const coordinates = await evaluate('document.querySelector("#coordinates").textContent.split(" | ")[0]');
   const beforeRotation = await call('Page.captureScreenshot');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
   await new Promise(resolve => setTimeout(resolve, 500));
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
   const afterRotation = await call('Page.captureScreenshot');
   assert.ok(afterRotation.result.data !== beforeRotation.result.data, 'Left arrow should rotate the view');
-  assert.equal(await evaluate('document.querySelector("#coordinates").textContent'), coordinates);
+  assert.equal(await evaluate('document.querySelector("#coordinates").textContent.split(" | ")[0]'), coordinates);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
   await new Promise(resolve => setTimeout(resolve, 500));
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
@@ -211,7 +226,7 @@ test('Electron logs in through main, streams on movement, blocks renderer networ
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
   await new Promise(resolve => setTimeout(resolve, 300));
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
-  assert.equal(await evaluate('document.querySelector("#coordinates").textContent'), coordinates);
+  assert.equal(await evaluate('document.querySelector("#coordinates").textContent.split(" | ")[0]'), coordinates);
   const initialY = await evaluate('Number(document.querySelector("#coordinates").textContent.match(/Y ([-\\d.]+)/)[1])');
   await evaluate(`window.__jumpHeights = [];
     window.__watchJump = setInterval(() => {

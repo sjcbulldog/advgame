@@ -47,7 +47,7 @@ Left/Right arrows remain turn aliases at 90 degrees/second. Up/Down
 arrows and Q/E no longer move vertically. Press Space to jump up to 1.5 blocks;
 release and press again after landing to jump again.
 
-Click an NPC to see its available items and gold prices; unaffordable items are disabled.
+Right-click an NPC to see its available items and gold prices; unaffordable items are disabled.
 Use its Give tab to hand over an inventory item. Gifts remain with the NPC and can be
 taken back for free.
 Inventory (I), character stats (H), and NPC shopping share the top-right location and
@@ -59,8 +59,9 @@ target. When its location is unknown, the HUD says so. Completing a step display
 celebration; completed quests are disabled in the list. Quest progress is
 per player and is retained when switching quests or reconnecting.
 
-Stationary bears use the server-provided bear entity texture and appear in clear forest areas. Their locations are shared by clients
-and are derived from the world seed.
+Bears use the server-provided bear entity texture, spawn in clear forest areas,
+and pursue nearby players. Left-click a bear to attack; gold drops are collected
+automatically nearby. Bear positions and deaths are shared by clients.
 
 Walking plays footsteps based on the surface under the player's feet, including
 grass, dirt, stone, wood, sand, snow, leaves, and glass; wading through water

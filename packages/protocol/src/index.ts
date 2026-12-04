@@ -6,8 +6,8 @@ export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 8;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears }
+export const VERSION = 13;
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -34,6 +34,10 @@ export function validatePosition(p: Position): void {
   requireValid(p && [p.x, p.y, p.z].every(v => Number.isInteger(v) && Math.abs(v) <= MAX_COORD));
 }
 
+export function validateWorldObjectPosition(p: Position): void {
+  requireValid(p && [p.x, p.y, p.z].every(v => Number.isInteger(v) && Math.abs(v) <= (MAX_COORD + 3) * REGION_SIZE));
+}
+
 export function frame(opcode: Opcode, id: number, body: Uint8Array = Buffer.alloc(0)): Buffer {
   requireValid(Number.isInteger(id) && id > 0 && id <= 0xffffffff && body.length + 6 <= MAX_FRAME);
   const result = Buffer.alloc(10 + body.length);
@@ -58,7 +62,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Bears);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.CombatHealth);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -431,6 +435,54 @@ export function decodeNpcs(body: Buffer): NpcActor[] {
 
 export const MAX_WORLD_OBJECTS = 256;
 export const MAX_INVENTORY = 512;
+export interface GoldDrop extends Position { id: number; amount: number }
+
+export function encodeGoldDrops(drops: GoldDrop[]): Buffer {
+  requireValid(Array.isArray(drops) && drops.length <= MAX_WORLD_OBJECTS);
+  const body = Buffer.alloc(2 + drops.length * 20);
+  body.writeUInt16BE(drops.length);
+  const ids = new Set<number>();
+  for (const [i, drop] of drops.entries()) {
+    requireValid(Number.isInteger(drop.id) && drop.id > 0 && drop.id <= 0xffffffff && !ids.has(drop.id) &&
+      Number.isInteger(drop.amount) && drop.amount > 0 && drop.amount <= 0xffffffff);
+    validateWorldObjectPosition(drop);
+    ids.add(drop.id);
+    const offset = 2 + i * 20;
+    body.writeUInt32BE(drop.id, offset);
+    body.writeInt32BE(drop.x, offset + 4);
+    body.writeInt32BE(drop.y, offset + 8);
+    body.writeInt32BE(drop.z, offset + 12);
+    body.writeUInt32BE(drop.amount, offset + 16);
+  }
+  return body;
+}
+
+export function decodeGoldDrops(body: Buffer): GoldDrop[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= MAX_WORLD_OBJECTS && body.length === 2 + body.readUInt16BE() * 20);
+  const drops: GoldDrop[] = [];
+  for (let offset = 2; offset < body.length; offset += 20) drops.push({
+    id: body.readUInt32BE(offset), x: body.readInt32BE(offset + 4), y: body.readInt32BE(offset + 8),
+    z: body.readInt32BE(offset + 12), amount: body.readUInt32BE(offset + 16)
+  });
+  encodeGoldDrops(drops);
+  return drops;
+}
+
+export function encodeProgression(progression: { xp: number; level: number }): Buffer {
+  requireValid(Number.isInteger(progression.xp) && progression.xp >= 0 && progression.xp <= 0xffffffff &&
+    Number.isInteger(progression.level) && progression.level >= 1 && progression.level <= 65535);
+  const body = Buffer.alloc(6);
+  body.writeUInt32BE(progression.xp);
+  body.writeUInt16BE(progression.level, 4);
+  return body;
+}
+
+export function decodeProgression(body: Buffer): { xp: number; level: number } {
+  requireValid(body.length === 6);
+  const progression = { xp: body.readUInt32BE(), level: body.readUInt16BE(4) };
+  encodeProgression(progression);
+  return progression;
+}
 // Objects and inventory items whose def has this flag are mined blocks; the low bits hold the block type.
 export const BLOCK_DEF = 0x8000;
 export const HITS_TO_BREAK = 8;
@@ -472,7 +524,7 @@ export function encodeWorldObjects(objects: WorldObject[]): Buffer {
     const offset = 2 + i * 18;
     requireValid(Number.isInteger(object.id) && object.id > 0 && object.id <= 0xffffffff &&
       isValidDef(object.def));
-    validatePosition(object);
+    validateWorldObjectPosition(object);
     body.writeUInt32BE(object.id, offset);
     body.writeUInt16BE(object.def, offset + 4);
     body.writeInt32BE(object.x, offset + 6);
@@ -558,6 +610,92 @@ export function encodeHold(item: number): Buffer {
 export function decodeHold(body: Buffer): number {
   requireValid(body.length === 4);
   return body.readUInt32BE();
+}
+
+export enum CombatTargetKind { Player = 1, Npc, Bear }
+export interface CombatTarget { kind: CombatTargetKind; id: number }
+export interface CombatResult extends CombatTarget {
+  hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number;
+}
+export interface CombatEvent {
+  attacker: CombatTarget;
+  result: CombatResult;
+  role: 0 | 1 | 2;
+}
+export interface CombatHealth extends CombatTarget { health: number; maxHealth: number }
+
+export function encodeCombatTarget(target: CombatTarget): Buffer {
+  requireValid(Number.isInteger(target.kind) && target.kind >= CombatTargetKind.Player && target.kind <= CombatTargetKind.Bear &&
+    Number.isInteger(target.id) && target.id > 0 && target.id <= 0xffffffff);
+  return Buffer.concat([Buffer.from([target.kind]), encodeHold(target.id)]);
+}
+
+export function decodeCombatTarget(body: Buffer): CombatTarget {
+  requireValid(body.length === 5 && body[0] >= CombatTargetKind.Player && body[0] <= CombatTargetKind.Bear);
+  const id = body.readUInt32BE(1);
+  requireValid(id > 0);
+  return { kind: body[0], id };
+}
+
+export function encodeCombatResult(result: CombatResult): Buffer {
+  requireValid(typeof result.hit === 'boolean' && typeof result.critical === 'boolean' &&
+    (!result.critical || result.hit) && Number.isInteger(result.damage) && result.damage >= 0 && result.damage <= 65535 &&
+    (result.hit ? result.damage > 0 : result.damage === 0) &&
+    Number.isInteger(result.maxHealth) && result.maxHealth >= 1 && result.maxHealth <= 65535 &&
+    Number.isInteger(result.health) && result.health >= 0 && result.health <= result.maxHealth);
+  const body = Buffer.alloc(12);
+  encodeCombatTarget(result).copy(body);
+  body[5] = Number(result.hit) | (Number(result.critical) << 1);
+  body.writeUInt16BE(result.damage, 6);
+  body.writeUInt16BE(result.health, 8);
+  body.writeUInt16BE(result.maxHealth, 10);
+  return body;
+}
+
+export function decodeCombatResult(body: Buffer): CombatResult {
+  requireValid(body.length === 12 && (body[5] & ~3) === 0);
+  const result = { ...decodeCombatTarget(body.subarray(0, 5)), hit: !!(body[5] & 1), critical: !!(body[5] & 2),
+    damage: body.readUInt16BE(6), health: body.readUInt16BE(8), maxHealth: body.readUInt16BE(10) };
+  encodeCombatResult(result);
+  return result;
+}
+
+export function encodeCombatEvent(event: CombatEvent): Buffer {
+  requireValid(event && (event.role === 0 || event.role === 1 || event.role === 2));
+  return Buffer.concat([encodeCombatTarget(event.attacker), encodeCombatResult(event.result), Buffer.from([event.role])]);
+}
+
+export function decodeCombatEvent(body: Buffer): CombatEvent {
+  requireValid(body.length === 18 && body[17] <= 2);
+  return { attacker: decodeCombatTarget(body.subarray(0, 5)), result: decodeCombatResult(body.subarray(5, 17)), role: body[17] as 0 | 1 | 2 };
+}
+
+export function encodeCombatHealth(entries: CombatHealth[]): Buffer {
+  requireValid(Array.isArray(entries) && entries.length <= 256);
+  const body = Buffer.alloc(2 + entries.length * 9);
+  body.writeUInt16BE(entries.length);
+  const seen = new Set<string>();
+  entries.forEach((entry, index) => {
+    const key = `${entry.kind}:${entry.id}`;
+    requireValid(!seen.has(key) && Number.isInteger(entry.maxHealth) && entry.maxHealth >= 1 && entry.maxHealth <= 65535 &&
+      Number.isInteger(entry.health) && entry.health >= 0 && entry.health <= entry.maxHealth);
+    seen.add(key);
+    const offset = 2 + index * 9;
+    encodeCombatTarget(entry).copy(body, offset);
+    body.writeUInt16BE(entry.health, offset + 5);
+    body.writeUInt16BE(entry.maxHealth, offset + 7);
+  });
+  return body;
+}
+
+export function decodeCombatHealth(body: Buffer): CombatHealth[] {
+  requireValid(body.length >= 2 && body.readUInt16BE() <= 256 && body.length === 2 + body.readUInt16BE() * 9);
+  const entries = Array.from({ length: body.readUInt16BE() }, (_, index) => {
+    const offset = 2 + index * 9;
+    return { ...decodeCombatTarget(body.subarray(offset, offset + 5)), health: body.readUInt16BE(offset + 5), maxHealth: body.readUInt16BE(offset + 7) };
+  });
+  encodeCombatHealth(entries);
+  return entries;
 }
 
 // World time as seconds into the game day, in [0, DAY_SECONDS). Clients keep the clock running between updates.

@@ -6,12 +6,21 @@ const NPC_HEIGHT = 1.9;
 
 // The nearest NPC (a box around its feet position) the view ray hits within `reach`.
 export function pickNpc(position: WorldPosition, heading: number, pitch: number, reach: number, npcs: Iterable<{ id: number } & WorldPosition>): { id: number; distance: number } | undefined {
+  return pickActor(position, heading, pitch, reach, npcs, NPC_RADIUS, NPC_HEIGHT);
+}
+
+export function pickBear(position: WorldPosition, heading: number, pitch: number, reach: number, bears: Iterable<{ id: number } & WorldPosition>): { id: number; distance: number } | undefined {
+  return pickActor(position, heading, pitch, reach, bears, 1.3, 1.45);
+}
+
+function pickActor(position: WorldPosition, heading: number, pitch: number, reach: number,
+  actors: Iterable<{ id: number } & WorldPosition>, radius: number, height: number): { id: number; distance: number } | undefined {
   const origin = [position.x, position.y + EYE_HEIGHT, position.z];
   const dir = [-Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), -Math.cos(heading) * Math.cos(pitch)];
   let best: { id: number; distance: number } | undefined;
-  for (const npc of npcs) {
-    const min = [npc.x - NPC_RADIUS, npc.y, npc.z - NPC_RADIUS];
-    const max = [npc.x + NPC_RADIUS, npc.y + NPC_HEIGHT, npc.z + NPC_RADIUS];
+  for (const npc of actors) {
+    const min = [npc.x - radius, npc.y, npc.z - radius];
+    const max = [npc.x + radius, npc.y + height, npc.z + radius];
     let near = 0, far = reach;
     for (let axis = 0; axis < 3 && near <= far; axis++) {
       if (Math.abs(dir[axis]) < 1e-9) {

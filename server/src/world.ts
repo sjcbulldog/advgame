@@ -6,6 +6,7 @@ import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
 import { validObjectLabel, validAbilities, type Abilities, signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
 import { buildingBlock, levelAt, nearBuilding, siteInCell, type Site } from './buildings.js';
+import type { CombatJournal } from './combat-journal.js';
 export { setBuildings, parseBuildings, CELL as BUILDING_CELL } from './buildings.js';
 
 export const MAX_REGIONS = 4096;
@@ -209,6 +210,7 @@ export interface NpcHome {
   // An object (by definition index, with an optional custom name) the NPC carries until a player accepts it.
   gives?: { object: number; label?: string; cost?: number; questRef?: string };
   stock?: NpcStock[];
+  initialStock?: NpcStock[];
   abilities?: Abilities;
 }
 
@@ -226,18 +228,21 @@ function validNpcHome(home: unknown): home is NpcHome {
     (item.label === undefined || validObjectLabel(item.label)) &&
     (item.questRef === undefined || (typeof item.questRef === 'string' && item.questRef.length > 0 && item.questRef.length <= 1024)) &&
     (item.cost === undefined || (Number.isInteger(item.cost) && item.cost >= 0 && item.cost <= 0xffffffff));
+  const validStock = (stock: NpcStock[]) => Array.isArray(stock) && stock.length <= 64 &&
+    stock.every(item => validItem(item) && Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffff) &&
+    new Set(stock.map(item => item.id)).size === stock.length;
   return !!h && typeof h.entity === 'string' && h.entity.length > 0 && h.entity.length <= 64 &&
     (h.questRef === undefined || (typeof h.questRef === 'string' && h.questRef.length > 0 && h.questRef.length <= 1024)) &&
     [h.y, h.minX, h.maxX, h.minZ, h.maxZ, h.spawnX, h.spawnZ].every(v => Number.isInteger(v) && Math.abs(v) <= 1_000_000) &&
     h.minX <= h.spawnX && h.spawnX <= h.maxX && h.minZ <= h.spawnZ && h.spawnZ <= h.maxZ &&
     (h.abilities === undefined || validAbilities(h.abilities)) &&
     (h.gives === undefined || validItem(h.gives)) &&
-    (h.stock === undefined || (h.gives === undefined && Array.isArray(h.stock) && h.stock.length <= 64 &&
-      h.stock.every(item => validItem(item) && Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffff) &&
-      new Set(h.stock.map(item => item.id)).size === h.stock.length));
+    (h.stock === undefined || (h.gives === undefined && validStock(h.stock))) &&
+    (h.initialStock === undefined || validStock(h.initialStock));
 }
 
 export class WorldStore {
+  private journal?: { coordinator: CombatJournal; filename: string };
   private readonly npcHomeList: NpcHome[] = [];
   private readonly towns = new Map<string, TownBounds>();
   private readonly signList = new Map<number, Sign>();
@@ -250,6 +255,10 @@ export class WorldStore {
   }
 
   get size(): number { return this.regions.size; }
+
+  useJournal(coordinator: CombatJournal, filename: string): void {
+    this.journal = { coordinator, filename: path.resolve(filename) };
+  }
 
   get npcHomes(): readonly NpcHome[] { return this.npcHomeList; }
   getTown(key: string): TownBounds | undefined { return this.towns.get(key); }
@@ -361,7 +370,7 @@ export class WorldStore {
     return mod(p.x) + REGION_SIZE * (mod(p.y) + REGION_SIZE * mod(p.z));
   }
 
-  async save(filename: string): Promise<void> {
+  save(filename: string): Promise<void> {
     const snapshot = gzipSync(JSON.stringify({
       version: 1, generator: 1, seed: this.seed,
       questInits: [...this.completedQuestInits],
@@ -370,14 +379,20 @@ export class WorldStore {
       signs: [...this.signList.values()],
       regions: [...this.regions.values()].map(r => encodeRegion(r).toString('base64'))
     }));
-    await mkdir(path.dirname(filename), { recursive: true });
-    const temporary = `${filename}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, snapshot, { flag: 'wx' });
-      await rename(temporary, filename);
-    } finally {
-      await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (this.journal) {
+      if (path.resolve(filename) !== this.journal.filename) throw new Error('Unexpected world save path');
+      return this.journal.coordinator.write({ file: 'world.adv.gz', data: snapshot });
     }
+    return (async () => {
+      await mkdir(path.dirname(filename), { recursive: true });
+      const temporary = `${filename}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, snapshot, { flag: 'wx' });
+        await rename(temporary, filename);
+      } finally {
+        await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      }
+    })();
   }
 
   static async load(filename: string, defaultSeed: number): Promise<WorldStore> {

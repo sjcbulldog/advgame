@@ -8,15 +8,16 @@ import { Terrain, EMPTY } from './terrain.js';
 import { VampireViews } from './vampires.js';
 import { BearViews, type BearMaterials } from './bears.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, createBearMaterials, disposeBearMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData } from './bridge.js';
+import type { WorldPosition, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
-import { pickNpc } from './npc-pick.js';
+import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
 import { DoorViews } from './door-views.js';
 import { SignViews, pickSign } from './signs.js';
 import { FootstepCadence, GameAudio, footstepSurface } from './audio.js';
+import { GoldViews } from './gold.js';
 
 const REACH = 5;
 const SWING_MS = 350;
@@ -30,7 +31,18 @@ const status = document.getElementById('status');
 const coordinates = document.getElementById('coordinates');
 const crosshair = document.getElementById('crosshair');
 const statsBox = document.getElementById('stats');
+const combatResult = document.getElementById('combat-result');
+const combatMessage = document.getElementById('combat-message');
+const targetHealth = document.querySelector<HTMLProgressElement>('#target-health');
+const damageFlash = document.getElementById('damage-flash');
+let combatResultTimer: ReturnType<typeof setTimeout> | undefined;
+let combatFeedbackUntil = 0;
+let lastTargetUpdate = 0;
+const combatHealth = new Map<string, CombatHealthData>();
+let latestPlayers: ActorData[] = [];
 const deathScreen = document.getElementById('death');
+const respawnButton = document.querySelector<HTMLButtonElement>('#respawn');
+const respawnError = document.getElementById('respawn-error');
 const underwater = document.getElementById('underwater');
 const inventoryPanel = document.getElementById('inventory');
 const characterPanel = document.getElementById('character');
@@ -63,7 +75,7 @@ if (!questPanel || !questList || !questStep || !questDirection || !questArrow ||
     !questCelebrationTitle || !questCelebrationSteps) throw new Error('Missing quest elements');
 const signCancel = document.getElementById('sign-cancel');
 if (!signForm || !signWidth || !signHeight || !signText || !signError || !signCancel) throw new Error('Missing sign dialog elements');
-if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater ||
+if (!container || !form || !loginInput || !passwordInput || !submit || !disconnect || !status || !coordinates || !crosshair || !underwater || !respawnButton || !respawnError ||
   !inventoryPanel || !inventoryList || !inventoryEmpty) {
   throw new Error('Missing world viewer elements');
 }
@@ -123,6 +135,7 @@ function clearNpcs(): void {
 }
 let savedY: number | undefined;
 let objectViews: ObjectViews | undefined;
+let goldViews: GoldViews | undefined;
 let heldView: HeldItemView | undefined;
 let doorViews: DoorViews | undefined;
 let signViews: SignViews | undefined;
@@ -161,6 +174,7 @@ function showCelebration(): void {
   celebrationTimer = setTimeout(showCelebration, 4000);
 }
 let worldObjects: ObjectData[] = [];
+let goldDrops: GoldData[] = [];
 let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
 // Doors and snowcaps are placed against a block face with the held item.
@@ -177,6 +191,8 @@ let lastMove = 0;
 let previousTime = 0;
 let movePending = false;
 let connectionGeneration = 0;
+let pendingRespawn: (WorldPosition & { heading: number }) | undefined;
+let respawnY: number | undefined;
 let heading = 0;
 let pitch = 0;
 let lastSwing = 0;
@@ -210,11 +226,13 @@ const renderHand = (): void => {
 };
 
 let currentStats: StatsData | undefined;
+let currentProgression: ProgressionData | undefined;
 const renderCharacter = (): void => {
   if (!characterStats) return;
   const s = currentStats;
   const rows: [string, string][] = s ? [
     ['Health', `${s.health} / ${s.maxHealth}`], ['Gold', String(s.gold)],
+    ['Level', String(currentProgression?.level ?? 1)], ['XP', String(currentProgression?.xp ?? 0)],
     ['Strength', String(s.strength)], ['Dexterity', String(s.dexterity)], ['Constitution', String(s.constitution)],
     ['Intelligence', String(s.intelligence)], ['Wisdom', String(s.wisdom)], ['Charisma', String(s.charisma)]
   ] : [['Health', '-']];
@@ -436,6 +454,8 @@ form.addEventListener('submit', async event => {
     signViews = new SignViews(scene);
     objectIcons = loadedIcons;
     objectViews = new ObjectViews(scene, loadedIcons);
+    goldViews = new GoldViews(scene);
+    goldViews.snapshot(goldDrops);
     heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms);
     objectViews.setObjects(worldObjects);
     renderInventory();
@@ -459,6 +479,7 @@ form.addEventListener('submit', async event => {
     position.y = result.position?.y ?? 12;
     position.z = result.position?.z ?? 0.5;
     savedY = result.position?.y;
+    respawnY = undefined;
     heading = result.position?.heading ?? 0;
     pitch = 0;
     walking = false;
@@ -475,6 +496,7 @@ form.addEventListener('submit', async event => {
     container.classList.add('online');
     status.textContent = `Connected as ${result.displayName}`;
     await updateStream();
+    if (pendingRespawn) applyRespawn(pendingRespawn);
   } catch (error) {
     if (generation !== connectionGeneration) return;
     submit.disabled = false;
@@ -488,8 +510,53 @@ form.addEventListener('submit', async event => {
 });
 
 disconnect.addEventListener('click', () => void window.adv.disconnect());
+respawnButton.addEventListener('click', () => {
+  respawnButton.disabled = true;
+  respawnError.hidden = true;
+  void window.adv.respawn().catch(error => {
+    respawnButton.disabled = false;
+    respawnError.textContent = `Respawn failed: ${(error as Error).message}`;
+    respawnError.hidden = false;
+  });
+});
+function applyRespawn(next: WorldPosition & { heading: number }): void {
+  if (!connected) { pendingRespawn = next; return; }
+  pendingRespawn = undefined;
+  keys.clear();
+  Object.assign(position, { x: next.x, y: next.y, z: next.z });
+  Object.assign(streamedPosition, position);
+  heading = next.heading;
+  pitch = 0;
+  walking = false;
+  savedY = next.y;
+  respawnY = next.y;
+  player = new GroundedPlayer(position, (x, y, z) => terrain.getBlock(x, y, z), isSolid);
+  if (player.spawnAt(next.y)) respawnY = undefined;
+  playerView.resetWalking();
+  if (deathScreen) deathScreen.hidden = true;
+  respawnButton!.disabled = false;
+  renderQuests();
+  void updateStream().then(() => window.adv.respawnReady()).catch(error => {
+    if (status) status.textContent = `Respawn failed: ${(error as Error).message}`;
+    void window.adv.disconnect();
+  });
+}
+window.adv.onRespawn(applyRespawn);
+window.adv.onRespawnFailed(message => {
+  respawnButton.disabled = false;
+  respawnError.textContent = message;
+  respawnError.hidden = false;
+});
 window.adv.onStats(stats => {
   if (!statsBox || !deathScreen) return;
+  if (connected && currentStats && stats.health < currentStats.health) {
+    audio.combat(true);
+    if (damageFlash) {
+      damageFlash.classList.remove('active');
+      void damageFlash.offsetWidth;
+      damageFlash.classList.add('active');
+    }
+  }
   currentStats = stats;
   renderShop();
   if (characterPanel?.hidden === false) renderCharacter();
@@ -534,6 +601,16 @@ window.adv.onStatus(message => {
     questData = [];
     questSnapshotReceived = false;
     currentStats = undefined;
+    currentProgression = undefined;
+    latestPlayers = [];
+    clearTimeout(combatResultTimer);
+    combatFeedbackUntil = 0;
+    combatHealth.clear();
+    if (combatResult) combatResult.hidden = true;
+    pendingRespawn = undefined;
+    respawnY = undefined;
+    respawnButton.disabled = false;
+    respawnError.hidden = true;
     if (deathScreen) deathScreen.hidden = true;
     document.exitPointerLock();
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
@@ -558,6 +635,9 @@ window.adv.onStatus(message => {
     clearNpcs();
     objectViews?.dispose();
     objectViews = undefined;
+    goldViews?.dispose();
+    goldViews = undefined;
+    goldDrops = [];
     disposeObjectIcons(objectIcons.values());
     objectIcons = new Map();
     worldObjects = [];
@@ -591,6 +671,14 @@ window.adv.onWorldObjects(objects => {
   worldObjects = objects;
   objectViews?.setObjects(objects);
 });
+window.adv.onGold(drops => {
+  goldDrops = drops;
+  goldViews?.snapshot(drops);
+});
+window.adv.onProgression(progression => {
+  currentProgression = progression;
+  if (characterPanel?.hidden === false) renderCharacter();
+});
 window.adv.onObjectLabels(labels => {
   objectLabels = new Map(labels.map(label => [label.id, label.text]));
   objectViews?.setLabels(labels);
@@ -612,6 +700,11 @@ window.adv.onNpcSay(say => {
   npcClose.hidden = false;
   document.exitPointerLock();
 });
+window.adv.onEndTalk(npc => {
+  if (talkingTo !== npc) return;
+  closeNpcDialog();
+  recaptureMouse();
+});
 window.adv.onNpcInventory(data => {
   if (!connected || data.npc !== talkingTo) return;
   shop = data;
@@ -632,11 +725,77 @@ window.adv.onSigns(signs => {
 });
 window.adv.onNpcs(npcs => {
   latestNpcs = npcs;
+  if (talkingTo !== undefined && !npcDialog.hidden && !npcs.some(npc => npc.id === talkingTo)) {
+    closeNpcDialog();
+    recaptureMouse();
+  }
   if (connected) applyNpcs();
 });
 window.adv.onPlayers(players => {
-  if (connected) otherPlayers?.snapshot(players);
+  if (connected) { latestPlayers = players; otherPlayers?.snapshot(players); }
 });
+const animateCombatant = (target: CombatTargetData, action: 'hit' | 'attack') => {
+  if (target.kind === 3) bears?.[action](target.id);
+  else if (target.kind === 1) otherPlayers?.[action](target.id);
+  else if (target.kind === 2) for (const group of npcGroups.values()) group.views[action](target.id);
+};
+const showCombatResult = (result: CombatResultData, victim = false) => {
+  if (!connected || !combatResult || !combatMessage || !targetHealth) return;
+  combatMessage.textContent = `${victim ? (result.hit ? `Damage taken: ${result.damage}` : 'Attack missed you') :
+    (result.hit ? `${result.critical ? 'Critical hit' : 'Hit'}: ${result.damage}` : 'Miss')}  HP ${result.health}/${result.maxHealth}`;
+  targetHealth.max = result.maxHealth;
+  targetHealth.value = result.health;
+  combatResult.hidden = false;
+  combatFeedbackUntil = performance.now() + 2500;
+  clearTimeout(combatResultTimer);
+  combatResultTimer = setTimeout(() => { combatResult.hidden = true; }, 2500);
+};
+window.adv.onCombatResult(result => {
+  if (!connected) return;
+  combatHealth.set(`${result.kind}:${result.id}`, result);
+  showCombatResult(result);
+  audio.combat(result.hit);
+  if (result.hit) animateCombatant(result, 'hit');
+});
+window.adv.onCombatEvent(event => {
+  if (!connected) return;
+  combatHealth.set(`${event.result.kind}:${event.result.id}`, event.result);
+  animateCombatant(event.attacker, 'attack');
+  if (event.result.hit) animateCombatant(event.result, 'hit');
+  if (event.role === 1) {
+    heldView?.swing();
+    showCombatResult(event.result);
+  } else if (event.role === 2) showCombatResult(event.result, true);
+  if (event.role !== 2 || !event.result.hit) audio.combat(event.result.hit);
+});
+window.adv.onCombatHealth(entries => {
+  combatHealth.clear();
+  for (const entry of entries) combatHealth.set(`${entry.kind}:${entry.id}`, entry);
+});
+
+function updateTargetHealth(): void {
+  if (!combatResult || !combatMessage || !targetHealth || !player.spawned ||
+      performance.now() < combatFeedbackUntil) return;
+  const aim = (x: number, y: number, z: number) => {
+    const type = terrain.getBlock(x, y, z);
+    return type === 5 ? EMPTY : type;
+  };
+  const targets = [
+    { kind: 2, hit: pickNpc(position, heading, pitch, REACH, latestNpcs) },
+    { kind: 1, hit: pickNpc(position, heading, pitch, REACH, latestPlayers) },
+    { kind: 3, hit: pickBear(position, heading, pitch, REACH, bears?.positions() ?? []) }
+  ].filter(entry => entry.hit).sort((a, b) => a.hit!.distance - b.hit!.distance);
+  const nearest = targets[0];
+  const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
+  const sign = pickSign(position, heading, pitch, REACH, signViews?.signs ?? []);
+  const health = nearest && (!face || nearest.hit!.distance <= face.distance) &&
+    (!sign || nearest.hit!.distance <= sign.distance) ? combatHealth.get(`${nearest.kind}:${nearest.hit!.id}`) : undefined;
+  if (!health) { combatResult.hidden = true; return; }
+  combatMessage.textContent = `Target HP ${health.health}/${health.maxHealth}`;
+  targetHealth.max = health.maxHealth;
+  targetHealth.value = health.health;
+  combatResult.hidden = false;
+}
 window.adv.onRegion(region => {
   if (!connected || !atlas || !regionIsNearby(region, streamedPosition, regionSize, radius)) return;
   const key = regionKey(region);
@@ -648,13 +807,17 @@ window.adv.onRegion(region => {
   doorViews?.setRegion(key, region, regionSize);
   terrain.setRegion(region);
   if (!player.spawned) {
-    const centerY = Math.floor(streamedPosition.y / regionSize);
-    player.spawn((centerY - radius) * regionSize, (centerY + radius + 1) * regionSize, savedY);
+    if (respawnY !== undefined) {
+      if (player.spawnAt(respawnY)) respawnY = undefined;
+    } else {
+      const centerY = Math.floor(streamedPosition.y / regionSize);
+      player.spawn((centerY - radius) * regionSize, (centerY + radius + 1) * regionSize, savedY);
+    }
   }
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || document.pointerLockElement || !inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
+  if (!connected || !player.spawned || deathScreen?.hidden === false || document.pointerLockElement || !inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -686,12 +849,16 @@ renderer.domElement.addEventListener('mousedown', event => {
   const isPlaceableHeld = held !== undefined && placeableDefs.has(held.def);
   const npcFace = targetFace(position, heading, pitch, REACH, aim, EMPTY);
   const npc = pickNpc(position, heading, pitch, REACH, latestNpcs);
-  if (npc && (!npcFace || npc.distance <= npcFace.distance)) {
-    talkingTo = npc.id;
-    void window.adv.talkNpc(npc.id).catch(() => undefined);
-    return;
-  }
+  const other = pickNpc(position, heading, pitch, REACH, latestPlayers);
+  const bear = pickBear(position, heading, pitch, REACH, bears?.positions() ?? []);
+  const sign = pickSign(position, heading, pitch, REACH, signViews?.signs ?? []);
   if (event.button === 2) {
+    if (npc && (!other || npc.distance <= other.distance) && (!bear || npc.distance <= bear.distance) &&
+        (!sign || npc.distance <= sign.distance) && (!npcFace || npc.distance <= npcFace.distance)) {
+      talkingTo = npc.id;
+      void window.adv.talkNpc(npc.id).catch(() => undefined);
+      return;
+    }
     const face = npcFace;
     if (face && isDoor(terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY)) void window.adv.use(face.block).catch(() => undefined);
     return;
@@ -701,6 +868,21 @@ renderer.domElement.addEventListener('mousedown', event => {
   if (now - lastSwing < SWING_MS) return;
   lastSwing = now;
   heldView?.swing();
+  if (npc && (!other || npc.distance <= other.distance) && (!bear || npc.distance <= bear.distance) &&
+      (!sign || npc.distance <= sign.distance) && (!npcFace || npc.distance <= npcFace.distance)) {
+    void window.adv.attack({ kind: 2, id: npc.id }).catch(() => undefined);
+    return;
+  }
+  if (other && (!npc || other.distance < npc.distance) && (!bear || other.distance <= bear.distance) &&
+      (!sign || other.distance <= sign.distance) && (!npcFace || other.distance <= npcFace.distance)) {
+    void window.adv.attack({ kind: 1, id: other.id }).catch(() => undefined);
+    return;
+  }
+  if (bear && (!npc || bear.distance < npc.distance) && (!other || bear.distance < other.distance) &&
+      (!sign || bear.distance <= sign.distance) && (!npcFace || bear.distance <= npcFace.distance)) {
+    void window.adv.attack({ kind: 3, id: bear.id }).catch(() => undefined);
+    return;
+  }
   // Water does not stop the targeting ray, so blocks on the lake bed can still be mined.
   const face = targetFace(position, heading, pitch, REACH, aim, EMPTY);
   if (heldId === undefined) return;
@@ -708,7 +890,6 @@ renderer.domElement.addEventListener('mousedown', event => {
     if (face?.before) openSignForm(held.id, face.block, face.before);
     return;
   }
-  const sign = pickSign(position, heading, pitch, REACH, signViews?.signs ?? []);
   if (sign && (!face || sign.distance <= face.distance + 0.05)) {
     void window.adv.hitSign(sign.sign.id, heldId).catch(() => undefined);
     return;
@@ -888,12 +1069,14 @@ renderer.setAnimationLoop((time) => {
   const dt = Math.min((time - previousTime) / 1000, 0.1);
   previousTime = time;
   if (connected) {
+    if (time - lastTargetUpdate >= 150) { lastTargetUpdate = time; updateTargetHealth(); }
     vampires?.update(dt);
     bears?.update(dt);
     otherPlayers?.update(dt);
     for (const group of npcGroups.values()) group.views.update(dt);
     doorViews?.update(dt);
     objectViews?.update(dt, { x: position.x, y: position.y + 0.9, z: position.z });
+    goldViews?.update(dt);
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;
     const motion = cameraRelativeMovement(new THREE.Vector3(
       Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
@@ -905,7 +1088,7 @@ renderer.setAnimationLoop((time) => {
     const dz = THREE.MathUtils.clamp(position.z + motion.z, -limit, limit) - position.z;
     const oldX = position.x;
     const oldZ = position.z;
-    player.update(dx, dz, dt, Number(keys.has('Space')) - Number(keys.has('ShiftLeft')));
+    if (deathScreen?.hidden !== false) player.update(dx, dz, dt, Number(keys.has('Space')) - Number(keys.has('ShiftLeft')));
     const moved = Math.hypot(position.x - oldX, position.z - oldZ);
     walking = moved > 1e-4;
     playerView.updateWalking(moved, dt, player.grounded);

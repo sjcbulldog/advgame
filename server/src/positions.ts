@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlayerState } from '@adv/protocol';
+import type { CombatJournal } from './combat-journal.js';
 
 const FILE = 'players.json';
 
@@ -8,9 +9,10 @@ const FILE = 'players.json';
 export class PlayerPositions {
   private writing: Promise<void> = Promise.resolve();
 
-  private constructor(private readonly filename: string, private readonly states: Map<string, PlayerState>) {}
+  private constructor(private readonly filename: string, private readonly states: Map<string, PlayerState>,
+    private readonly journal?: CombatJournal) {}
 
-  static async open(directory: string): Promise<PlayerPositions> {
+  static async open(directory: string, journal?: CombatJournal): Promise<PlayerPositions> {
     const filename = path.join(directory, FILE);
     const states = new Map<string, PlayerState>();
     try {
@@ -23,7 +25,7 @@ export class PlayerPositions {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    return new PlayerPositions(filename, states);
+    return new PlayerPositions(filename, states, journal);
   }
 
   async load(userId: string): Promise<PlayerState | null> {
@@ -35,6 +37,7 @@ export class PlayerPositions {
   save(userId: string, state: PlayerState): Promise<void> {
     this.states.set(userId, { ...state, walking: false });
     const snapshot = JSON.stringify(Object.fromEntries(this.states));
+    if (this.journal) return this.writing = this.journal.write({ file: FILE, data: Buffer.from(snapshot) });
     this.writing = this.writing.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filename), { recursive: true });
       const temporary = `${this.filename}.tmp`;

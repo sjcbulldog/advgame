@@ -103,7 +103,7 @@ with the world, so only towns created after this feature get NPCs.
 A building entry in a town may have `"contains": { "object": 0, "name": "Sir Lancelot Sword" }`,
 where `object` is an object definition index (or name) and the optional `name` is a custom display
 name. Optional `cost` is a nonnegative integer gold price; omitted prices are zero. `contains` may
-also be an array of up to 64 objects. NPCs carry these as limited stock: clicking an NPC opens its
+also be an array of up to 64 objects. NPCs carry these as limited stock: right-clicking an NPC opens its
 inventory and the server checks distance, stock, inventory capacity and gold on each purchase.
 Without an NPC the objects float inside the building. Existing NPC gifts keep their stock; missing
 prices are restored from matching quest definitions when unambiguous. Changes to quest stock do not
@@ -150,9 +150,8 @@ both processes if needed. No server address is accepted from renderer input.
 The client finds a ground-supported spawn near `(0.5, 0.5)` horizontally on each
 login. Positions refer to player feet, not user profile fields or saved positions.
 
-For testing, each login tops up the player's inventory with one of each configured
-object except doors. Existing items, including doors, are retained; missing objects
-are replenished on later logins, subject to the inventory capacity.
+New players start without equipment. Existing inventory is retained on login;
+missing items are not replenished.
 
 ## User-table contract for the external web application
 
@@ -223,9 +222,12 @@ Objects no longer spawn on their own; they come from mined blocks, float one blo
 the ground bobbing a quarter block, and move into a player's inventory when the
 player enters their block. Objects and inventories persist in `objects.json` in
 `worlddir`. Press I in the client to show the inventory.
-When the bear entity is configured, stationary bears are generated deterministically in clear, loaded forest terrain. Players
-in the same area see the same bears; modified or obstructed ground can change their spawn
-locations. Bears do not require separate saved state. Vampire actor requests remain empty.
+When the bear entity is configured, bears spawn in clear, loaded forest terrain. Their
+spawn identities and positions persist in `bears.json`, even if terrain changes.
+Living hostile bears pursue and attack nearby players; death and respawn deadlines
+persist in `combat.json`, and gold drops persist in `gold.json`. Pursuit uses loaded
+terrain only and can cross one-block ledges when there is sufficient clearance.
+Vampire actor requests remain empty.
 Regions contain 16x16x16 cells. The shared `@adv/world` package defines
 the region representation; `@adv/protocol` defines framing and wire encoding.
 
@@ -270,4 +272,20 @@ It requires local Electron dependencies and a configured MySQL connection.
 
 ## Player stats
 
-Each player has strength, dexterity, constitution, intelligence, wisdom and charisma (4d6 drop lowest), health and gold (start: 10), saved in `stats.json` in the world directory (cleared by `--clear`). At zero health the player is dead: the server ignores their actions and the client shows a game-over screen. NPC homes get abilities when a town is generated. Console command: `damage <login> <amount>`.
+Each player has strength, dexterity, constitution, intelligence, wisdom and charisma (4d6 drop lowest), health and gold (start: 10), saved in `stats.json` in the world directory (cleared by `--clear`). At zero health, inventory drops at the death location and gold is lost. The respawn button returns the player to a safe location near world spawn with full health and no equipment or gold. NPC homes get abilities when a town is generated. Console command: `damage <login> <amount>`.
+
+Players can attack other players and configured NPCs with an empty hand or a held weapon. The server
+checks the held item, cooldown, reach, and line of sight against loaded terrain;
+movement is still client-reported and is not protected against movement cheating.
+Players regenerate 1 HP every 5 seconds after 10 seconds without dealing or
+receiving damage. Reconnecting starts a fresh recovery delay.
+
+NPC deaths and timed respawns persist with inventory drops and stock restoration.
+Neutral NPCs retaliate; NPCs whose entity has `mob: true` also attack nearby
+players unprovoked and award their configured XP and gold. NPCs pursue on loaded
+terrain around their home, disengaging
+when their attacker leaves the area, disconnects, or remains out of sight. They
+then attempt to return home. Bear kills award
+XP proportionally to actual damage, including contributions from disconnected
+players; XP is capped at 32 bits and excess is discarded. Gold is collected
+automatically nearby. Bear respawns wait for clear, loaded ground at their spawn.

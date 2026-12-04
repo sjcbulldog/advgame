@@ -18,12 +18,14 @@
       <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
         <div id="underwater" aria-hidden="true" hidden></div>
         <div id="stats" aria-live="off" hidden></div>
+        <div id="combat-result" role="status" hidden><span id="combat-message"></span><progress id="target-health" max="1" value="1" aria-label="Target health"></progress></div>
+        <div id="damage-flash" aria-hidden="true"></div>
         <div id="quest-hud">
           <div id="quest-direction" aria-live="off" hidden><span id="quest-arrow" aria-hidden="true"><svg viewBox="0 0 24 28"><path d="M12 1 23 12 16 12 16 27 8 27 8 12 1 12Z"/></svg></span><span id="quest-distance"></span></div>
           <div id="quest-step" aria-live="polite" hidden></div>
         </div>
         <div id="quest-celebration" role="status" hidden><div id="quest-celebration-title"></div><div id="quest-celebration-steps"></div></div>
-        <div id="death" role="alert" hidden><h2>You have died</h2><p>Game over. Disconnect and reconnect to see your final state.</p></div>
+        <div id="death" role="alert" hidden><h2>You have died</h2><p id="respawn-error" role="status" hidden></p><button id="respawn" type="button">Respawn</button></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
         <form id="sign-form" aria-label="New sign" hidden>
           <h2>New sign</h2>

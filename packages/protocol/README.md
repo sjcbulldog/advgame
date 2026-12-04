@@ -12,7 +12,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
-| Version | 1 | 8 |
+| Version | 1 | 13 |
 | Opcode | 1 | Message type below |
 | Request ID | 4 | Unsigned, nonzero; response echoes the request |
 | Body | Variable | Opcode-specific payload |
@@ -38,14 +38,25 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 36 Quests | Server to client | u8 count; per quest: u8 id, u8 flags (active 1, completed 2, target present 4), u16 name bytes, u16 step bytes, u16 completed step count, u16 newly completed count, UTF-8 name and step, optional f64 target x and z, then newly completed steps (each u16 byte length and UTF-8 text) |
 | 37 SelectQuest | Client to server | u8 quest ID |
 | 38 GiveNpcItem | Client to server | u32 NPC ID, u32 carried object ID |
+| 32 EndTalk | Either direction | u32 NPC ID; the server also sends this when a conversation is forcibly closed |
 | 39 Bears | Server to client | Bear snapshot in the same format as Actors, sent after each GetActors response |
+| 40 Respawn | Client to server | Empty; requests respawn while dead |
+| 41 Respawned | Server to client | PlayerState (f64 x/y/z, f32 heading, u8 walking); sent to every session of the account |
+| 42 RespawnReady | Client to server | Empty; acknowledges the new position before actions resume |
+| 43 RespawnFailed | Server to client | UTF-8 error, at most 256 bytes |
+| 44 Attack | Client to server | u8 target kind (1 player, 2 NPC, 3 bear), u32 actor ID |
+| 45 CombatResult | Server to client | u8 target kind, u32 actor ID, u8 flags (hit 1, critical 2), u16 damage, u16 remaining HP, u16 max HP |
+| 46 GoldDrops | Server to client | u16 count; per drop u32 ID, i32 x/y/z and u32 gold amount |
+| 47 Progression | Server to client | u32 XP and u16 level |
+| 48 CombatEvent | Server to client | Attacker target (u8 kind, u32 ID), 12-byte CombatResult, u8 recipient role (0 observer, 1 attacker, 2 victim); sent to nearby clients after committed hits and on misses |
+| 49 CombatHealth | Server to client | u16 count (at most 256); per actor u8 kind, u32 ID, u16 HP, u16 max HP; nearby health snapshot after GetActors |
 
 The first request must be Login. Wait for Welcome before requesting regions.
 Login names contain 1-64 UTF-8 bytes and passwords 1-256 bytes; malformed UTF-8 is
 rejected. Failed logins receive Error followed by connection close. Unsupported
 versions, malformed messages, and request flooding close the connection.
 Region-unavailable errors carry the failed request ID. The client requests and
-validates block and entity textures before requesting regions; protocol version 8
+validates block and entity textures before requesting regions; protocol version 13
 is required by both client and server. Block catalogs contain 1-64 unique IDs.
 Entity catalogs contain 1-64 uniquely named entities; names and types contain
 1-64 ASCII letters, digits, underscores, or hyphens. Each PNG is at most 65536
@@ -53,7 +64,7 @@ bytes and each complete frame must fit the frame size limit.
 
 Actor snapshots contain at most 128 vampires within two regions of the viewing
 center. Clients poll twice per second and interpolate between snapshots. Actor
-requests require login; client and server must both be rebuilt for version 8.
+requests require login; client and server must both be rebuilt for version 13.
 
 Region coordinates are integers in [-65535, 65535], with world origin
 `(x * 16, y * 16, z * 16)`. Negative block positions map to regions with floor

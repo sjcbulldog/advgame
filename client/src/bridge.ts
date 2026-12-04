@@ -6,9 +6,15 @@ export interface WorldPosition { x: number; y: number; z: number }
 export interface RegionData extends WorldPosition { blocks: Uint16Array }
 export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean }
 export interface ObjectData extends WorldPosition { id: number; def: number }
+export interface GoldData extends WorldPosition { id: number; amount: number }
+export interface ProgressionData { xp: number; level: number }
 export interface InventoryData { id: number; def: number }
 export interface EntityTextureData { name: string; type: string; png: Uint8Array }
 export interface ActorData extends WorldPosition { id: number; heading: number; walking: boolean }
+export interface CombatTargetData { kind: 1 | 2 | 3; id: number }
+export interface CombatResultData extends CombatTargetData { hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number }
+export interface CombatEventData { attacker: CombatTargetData; result: CombatResultData; role: 0 | 1 | 2 }
+export interface CombatHealthData extends CombatTargetData { health: number; maxHealth: number }
 export interface NpcData extends ActorData { entity: number }
 // A sign's (x, y, z) is its bottom-left empty cell; face is its outward normal (0 +z, 1 +x, 2 -z, 3 -x).
 export interface SignData extends WorldPosition { id: number; face: number; width: number; height: number; text: string }
@@ -32,6 +38,7 @@ export interface AdvBridge {
   login(login: string, password: string): Promise<LoginResult>;
   move(position: MoveData): Promise<void>;
   hit(position: WorldPosition, item: number): Promise<void>;
+  attack(target: CombatTargetData): Promise<void>;
   place(position: WorldPosition, item: number, target: WorldPosition): Promise<void>;
   use(position: WorldPosition): Promise<void>;
   placeSign(item: number, sign: Omit<SignData, 'id'>): Promise<void>;
@@ -44,6 +51,8 @@ export interface AdvBridge {
   selectQuest(id: number): Promise<void>;
   endTalk(npc: number): Promise<void>;
   drop(item: number): Promise<void>;
+  respawn(): Promise<void>;
+  respawnReady(): Promise<void>;
   disconnect(): Promise<void>;
   onRegion(callback: (region: RegionData) => void): () => void;
   onActors(callback: (actors: ActorData[]) => void): () => void;
@@ -53,6 +62,7 @@ export interface AdvBridge {
   onSigns(callback: (signs: SignData[]) => void): () => void;
   onObjectLabels(callback: (labels: ObjectLabelData[]) => void): () => void;
   onNpcSay(callback: (say: NpcSayData) => void): () => void;
+  onEndTalk(callback: (npc: number) => void): () => void;
   onNpcInventory(callback: (inventory: NpcInventoryData) => void): () => void;
   onQuests(callback: (quests: QuestData[]) => void): () => void;
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
@@ -60,6 +70,13 @@ export interface AdvBridge {
   onHeld(callback: (item: number) => void): () => void;
   onTime(callback: (seconds: number) => void): () => void;
   onStats(callback: (stats: StatsData) => void): () => void;
+  onGold(callback: (drops: GoldData[]) => void): () => void;
+  onProgression(callback: (progression: ProgressionData) => void): () => void;
+  onCombatResult(callback: (result: CombatResultData) => void): () => void;
+  onCombatEvent(callback: (event: CombatEventData) => void): () => void;
+  onCombatHealth(callback: (health: CombatHealthData[]) => void): () => void;
+  onRespawn(callback: (position: WorldPosition & { heading: number }) => void): () => void;
+  onRespawnFailed(callback: (message: string) => void): () => void;
   onStatus(callback: (message: string) => void): () => void;
 }
 
