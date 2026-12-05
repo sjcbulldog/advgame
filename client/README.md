@@ -36,6 +36,11 @@ Feet, with one item per slot. Click an equipped item to unequip it. Items withou
 a configured slot use Hands, which controls the visible held item and its light
 or tool use. Equipment is saved per player across reconnects and restarts.
 
+Hold a block from the **Blocks** tab and right-click a block face to place it in the
+empty (or water) cell on that face. Placement is refused inside any player, and the
+next carried block of the same type moves into your hand so you can keep building.
+Right-clicking a door, torch, chest, or NPC still uses it instead.
+
 Right-click an inventory or equipped entry to drop one item. It becomes a
 shared, persistent floating item on nearby clear ground, preferably ahead of you,
 outside automatic pickup range. Dropping an equipped item also clears its slot.

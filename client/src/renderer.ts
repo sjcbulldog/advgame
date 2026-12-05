@@ -1168,9 +1168,12 @@ renderer.domElement.addEventListener('mousedown', event => {
     if (face) {
       const type = terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY;
       if (isDoor(type) || isTorch(type)) void window.adv.use(face.block).catch(() => undefined);
-      if (isChest(type)) {
+      else if (isChest(type)) {
         chestRequested = `${face.block.x},${face.block.y},${face.block.z}`;
         void window.adv.use(face.block).catch(() => { chestRequested = undefined; });
+      } else if (held && heldId !== undefined && (held.def & BLOCK_DEF) && face.before) {
+        heldView?.swing();
+        void window.adv.place(face.before, heldId, face.block).catch(() => undefined);
       }
     }
     return;

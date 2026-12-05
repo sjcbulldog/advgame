@@ -190,6 +190,21 @@ export class ObjectStore {
     return object?.userId === userId && object.block === undefined ? this.types[this.names.indexOf(object.name)] : undefined;
   }
 
+  // The block type of a carried block item, if the item is one.
+  blockOf(userId: string, itemId: number): number | undefined {
+    const object = this.objects.get(itemId);
+    return object?.userId === userId ? object.block : undefined;
+  }
+
+  consumeBlock(userId: string, itemId: number): boolean {
+    const object = this.objects.get(itemId);
+    if (object?.userId !== userId || object.block === undefined) return false;
+    this.objects.delete(itemId);
+    this.clearEquippedItem(userId, itemId);
+    this.change();
+    return true;
+  }
+
   // Objects resting on a mined block fall until something solid is below them.
   settleAbove(at: Position, land: (x: number, y: number, z: number) => number): void {
     for (const object of this.objects.values()) {

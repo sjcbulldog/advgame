@@ -169,7 +169,7 @@ test('gold collection is shared across sessions, persisted, and leaves overflow 
   t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
   const one = await peer(service.port), two = await peer(service.port);
   const waitFor = async (p, opcode, predicate = () => true) => {
-    for (;;) { const m = await p.next(); if (m.opcode === opcode && predicate(m.body)) return m; }
+    for (;;) { const m = await p.next(); console.log('OP', m.opcode, m.opcode === Opcode.Hold ? decodeHold(m.body) : ''); if (m.opcode === opcode && predicate(m.body)) return m; }
   };
   for (const p of [one, two]) {
     p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
@@ -430,7 +430,7 @@ test('bear death shares XP, saves one gold drop, survives restart and respawns',
   };
   const openServer = () => startServer({ world, authenticate, textures: catalog, journal, combat, bearSpawns, gold, stats, objects, random: () => 0.99, port: 0 });
   const waitFor = async (p, opcode, predicate = () => true) => {
-    for (;;) { const m = await p.next(); if (m.opcode === opcode && predicate(m.body)) return m; }
+    for (;;) { const m = await p.next(); console.log('OP', m.opcode, m.opcode === Opcode.Hold ? decodeHold(m.body) : ''); if (m.opcode === opcode && predicate(m.body)) return m; }
   };
   const connect = async login => {
     const p = await peer(service.port);
@@ -1153,6 +1153,37 @@ test('sand can be mined with a shovel and collected as a sand block', { timeout:
     const message = await p.next();
     if (message.opcode === Opcode.Inventory && decodeInventory(message.body).some(item => item.def === (BLOCK_DEF | 28))) break;
   }
+});
+
+test('a held block is placed on the aimed face, never inside a player, and the next one is held', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-place-block-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 4, objects: [{ id: 1, name: '', block: 1, userId: '1' }, { id: 2, name: '', block: 1, userId: '1' }, { id: 3, name: '', block: 2, userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, [], []);
+  const world = new WorldStore(7);
+  world.setBlock({ x: 0, y: 40, z: 0 }, 2);
+  world.setBlock({ x: 2, y: 39, z: 0 }, 2);
+  service = await startServer({ world, objects, port: 0, authenticate: auth, textures });
+  const p = await peer(service.port);
+  const until = async condition => { while (!condition()) await new Promise(resolve => setTimeout(resolve, 20)); };
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  p.socket.write(frame(Opcode.Hold, 5, encodeHold(1)));
+  await until(() => objects.heldBy('1') === 1);
+  // The player's own cell is refused.
+  p.socket.write(frame(Opcode.Place, 6, encodePlace({ x: 2, y: 40, z: 0, item: 1, target: { x: 2, y: 39, z: 0 } })));
+  // Not adjacent to the aimed block is refused.
+  p.socket.write(frame(Opcode.Place, 7, encodePlace({ x: 0, y: 42, z: 0, item: 1, target: { x: 0, y: 40, z: 0 } })));
+  p.socket.write(frame(Opcode.Place, 8, encodePlace({ x: 0, y: 41, z: 0, item: 1, target: { x: 0, y: 40, z: 0 } })));
+  await until(() => objects.heldBy('1') === 2);
+  assert.equal(world.getBlock({ x: 0, y: 41, z: 0 }), 1);
+  assert.equal(world.getBlock({ x: 2, y: 40, z: 0 }), EMPTY);
+  assert.equal(world.getBlock({ x: 0, y: 42, z: 0 }), EMPTY);
+  assert.deepEqual(objects.inventory('1').map(item => item.id).sort(), [2, 3]);
 });
 
 test('stone and bricks need a pickaxe; a shovel cannot break them', { timeout: 10000 }, async t => {

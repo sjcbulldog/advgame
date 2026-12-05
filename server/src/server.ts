@@ -5,7 +5,7 @@ import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
   type EntityTexture } from '@adv/protocol';
 import type { User } from './database.js';
-import { GRASS, SAND, SNOW, terrainHeight, type NpcHome, type WorldStore } from './world.js';
+import { GRASS, SAND, SNOW, WATER, terrainHeight, type NpcHome, type WorldStore } from './world.js';
 import { npcCombatKey, type Npcs } from './npcs.js';
 import type { PlayerStatsStore } from './stats.js';
 import type { QuestProgress } from './quest-progress.js';
@@ -27,6 +27,7 @@ import { dropNpcItems, restoreNpcStock } from './combat-inventory.js';
 import { dropMobItem, rollNpcGold } from './combat-loot.js';
 
 const REACH = 7;
+const PLAYER_RADIUS = 0.35, PLAYER_HEIGHT = 1.8;
 const HIT_MEMORY_MS = 5000;
 
 interface Options {
@@ -906,6 +907,26 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             const objects = options.objects;
             const kind = player?.state && objects ? objects.toolOf(player.userId, place.item) : undefined;
+            const blockType = player?.state && objects ? objects.blockOf(player.userId, place.item) : undefined;
+            if (player?.state && objects && blockType !== undefined) {
+              // A block fills the empty (or water) cell on the face of the block aimed at, never inside a player.
+              const dx = place.x + 0.5 - player.state.x, dy = place.y + 0.5 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
+              if (Math.hypot(dx, dy, dz) > REACH) continue;
+              if (Math.abs(place.x - place.target.x) + Math.abs(place.y - place.target.y) + Math.abs(place.z - place.target.z) !== 1) continue;
+              const cell = options.world.getLoadedBlock(place), target = options.world.getLoadedBlock(place.target);
+              if ((cell !== EMPTY && cell !== WATER) || target === undefined || target === EMPTY || target === WATER) continue;
+              const occupied = [...players.values()].some(other => other.state &&
+                other.state.x + PLAYER_RADIUS > place.x && other.state.x - PLAYER_RADIUS < place.x + 1 &&
+                other.state.z + PLAYER_RADIUS > place.z && other.state.z - PLAYER_RADIUS < place.z + 1 &&
+                other.state.y + PLAYER_HEIGHT > place.y && other.state.y < place.y + 1);
+              if (occupied || !objects.consumeBlock(player.userId, place.item)) continue;
+              setBlock(place, blockType);
+              // Keep building: the next carried block of the same type goes into the hand.
+              const next = objects.inventory(player.userId).find(entry => entry.def === (BLOCK_DEF | blockType));
+              if (next) objects.setHeld(player.userId, next.id);
+              objectRevision = -1;
+              continue;
+            }
             if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap' && kind !== 'torch' && kind !== 'bed' && kind !== 'chest')) continue;
             const dx = place.x + 0.5 - player.state.x, dy = place.y + 1 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
             if (Math.hypot(dx, dy, dz) > REACH) continue;
