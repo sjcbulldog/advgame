@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   const scorpionSpawns = await BearSpawnStore.open(worldDir, journal, 'scorpions.json');
   const gold = await GoldStore.open(worldDir, journal);
   const objects = await ObjectStore.open(worldDir, textures.objects.map(object => object.name),
-    textures.objects.map(object => object.type), journal);
+    textures.objects.map(object => object.type), journal, textures.objects.map(object => object.id));
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
   const positions = await PlayerPositions.open(worldDir, journal);
@@ -76,7 +76,7 @@ async function main(): Promise<void> {
     const { towns, caves: createdCaves, objects: createdObjects } = initializeQuestFeatures(world, quests, caves, objects, questObjects);
     const pricesRestored = restoreNpcPrices(world, quests);
     const restored = restoreQuestWorld(world, quests, objects);
-    const torchesStocked = initializeTorchStock(world, quests, objects, textures.objects.findIndex(object => object.type === 'torch'));
+    const torchesStocked = initializeTorchStock(world, quests, objects, textures.objects.find(object => object.type === 'torch')?.id ?? -1);
     const stockRestored = restoreNpcInitialStock(world, quests);
     if (towns.length || createdCaves.length || createdObjects || pricesRestored || recovered.worldChanged || restored.worldChanged || stockRestored || torchesStocked) {
       void world.save(filename).catch(() => {});

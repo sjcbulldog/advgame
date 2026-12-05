@@ -57,8 +57,10 @@ function parseConstraint(raw: unknown, questKey: string): { constraint?: Placeme
 }
 
 export async function loadQuests(directory: string, raw: unknown, buildings: BuildingDef[],
-  blocks: ReadonlyMap<string, number>, objectNames: readonly string[] = [], definitionsOut: QuestDefinition[] = [],
+  blocks: ReadonlyMap<string, number>, objectDefinitions: readonly (string | { id: number; name: string })[] = [], definitionsOut: QuestDefinition[] = [],
   cavesOut: CaveInit[] = [], objectsOut: ObjectInit[] = []): Promise<TownInit[]> {
+  const objectNames = new Map<number, string>(objectDefinitions.map((object, index) =>
+    typeof object === 'string' ? [index, object] : [object.id, object.name]));
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid quests list');
   const result: TownInit[] = [];
@@ -124,7 +126,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         if (entry.name !== undefined && !validObjectLabel(entry.name)) throw new Error(`Invalid object name in "${filename}" at ${index}`);
         const parsed = parseContains({ object: entry.id ?? entry.object, name: entry.name, qindex: entry.qindex },
           '', '', objectNames, questKey, `object init ${index} in "${filename}"`).contains as QuestItem;
-        if (parsed.questRef) addTarget(entry.qindex, { type: 'get-object', target: parsed.questRef, name: parsed.label ?? objectNames[parsed.object] });
+        if (parsed.questRef) addTarget(entry.qindex, { type: 'get-object', target: parsed.questRef, name: parsed.label ?? objectNames.get(parsed.object)! });
         const init: ObjectInit = { key: JSON.stringify([questKey, index]), object: parsed.object,
           ...(parsed.label === undefined ? {} : { label: parsed.label }),
           ...(parsed.questRef ? { questRef: parsed.questRef } : {}), ...parseConstraint(entry.constraint, questKey) };
@@ -145,7 +147,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
           if (item.cost !== undefined) throw new Error(`Invalid object cost in cave "${entry.name}"`);
           if (item.questRef) {
             if (targets.has(item.questRef)) throw new Error(`Duplicate qindex in quest "${filename}"`);
-            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
+            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames.get(item.object)! });
           }
         }
         const cave: CaveInit = { key, name: entry.name, size: entry.size, ...(ref ? { questRef: ref } : {}),
@@ -166,7 +168,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         for (const item of parsed.contains ? Array.isArray(parsed.contains) ? parsed.contains : [parsed.contains] : []) {
           if (item.questRef) {
             if (targets.has(item.questRef)) throw new Error(`Duplicate qindex in quest "${filename}"`);
-            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
+            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames.get(item.object)! });
           }
         }
         const building: TownInit = { key, name: entry.name, roads: [], standalone: true,
@@ -202,7 +204,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         for (const item of parsed.contains ? Array.isArray(parsed.contains) ? parsed.contains : [parsed.contains] : []) {
           if (item.questRef) {
             if (targets.has(item.questRef)) throw new Error(`Duplicate qindex in quest "${filename}"`);
-            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
+            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames.get(item.object)! });
           }
         }
         return { name: building.name ?? def.name, def, ...(buildingRef ? { questRef: buildingRef } : {}), ...parsed };
@@ -278,7 +280,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
 }
 
 // A building's "contains" field names the object (by definition id or name) it holds and optionally a custom name for it.
-function parseContains(raw: unknown, building: string, town: string, objectNames: readonly string[], questKey: string,
+function parseContains(raw: unknown, building: string, town: string, objectNames: ReadonlyMap<number, string>, questKey: string,
   where = `building "${building}" in town "${town}"`): { contains?: TownInit['buildings'][number]['contains'] } {
   if (raw === undefined) return {};
   if (Array.isArray(raw)) {
@@ -287,8 +289,8 @@ function parseContains(raw: unknown, building: string, town: string, objectNames
   }
   const contains = raw as { object?: unknown; name?: unknown; cost?: unknown; qindex?: unknown };
   if (!contains || typeof contains !== 'object') throw new Error(`Invalid contains for ${where}`);
-  const object = typeof contains.object === 'string' ? objectNames.indexOf(contains.object) : contains.object;
-  if (typeof object !== 'number' || !Number.isInteger(object) || object < 0 || object >= objectNames.length) {
+  const object = typeof contains.object === 'string' ? [...objectNames].find(([, name]) => name === contains.object)?.[0] : contains.object;
+  if (typeof object !== 'number' || !objectNames.has(object)) {
     throw new Error(`Unknown object ${JSON.stringify(contains.object)} contained in ${where}`);
   }
   if (contains.name !== undefined && !validObjectLabel(contains.name)) throw new Error(`Invalid object name contained in ${where}`);

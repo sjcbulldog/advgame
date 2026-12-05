@@ -2,13 +2,13 @@ import { Buffer } from 'node:buffer';
 import { REGION_SIZE, REGION_VOLUME, EMPTY, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, type Position, type Region } from '@adv/world';
 
 export { REGION_SIZE, REGION_VOLUME, EMPTY, type Position, type Region };
-export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, BED_BASE, BED_TYPES, isBed, bedType, bedParts, bedPartner, type BedParts, CHEST_BASE, CHEST_TYPES, isChest, chestType, BLOCK_TOOLS, blockTool, type BlockTool } from '@adv/world';
+export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, BED_BASE, BED_TYPES, isBed, bedType, bedParts, bedPartner, type BedParts, CHEST_BASE, CHEST_TYPES, isChest, chestType, blockTools, matchesTool } from '@adv/world';
 export { EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment };
 export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 18;
+export const VERSION = 20;
 export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth, Equip, Equipment, MobDefeated, Snakes, Scorpions, ChestContents, ChestPut, ChestTake }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
@@ -16,11 +16,11 @@ export const DAY_SECONDS = 3600;
 export interface Frame { opcode: Opcode; id: number; body: Buffer }
 export interface PlayerState extends Position { heading: number; walking: boolean }
 // Blocks are solid unless `solid` is explicitly false.
-export interface BlockTexture { id: number; png: Uint8Array; solid?: boolean; equip?: EquipmentSlot }
+export interface BlockTexture { id: number; png: Uint8Array; solid?: boolean; equip?: EquipmentSlot; tools?: string }
 export interface WorldObject extends Position { id: number; def: number }
 export interface InventoryItem { id: number; def: number }
 export interface EntityTexture { name: string; type: string; png: Uint8Array }
-export interface ObjectTexture extends EntityTexture { equip?: EquipmentSlot }
+export interface ObjectTexture extends EntityTexture { id: number; equip?: EquipmentSlot; tools?: string; strength?: number }
 export interface Actor extends Position { id: number; heading: number; walking: boolean }
 // An NPC's ntity is its index in the entity list sent at login, which selects its skin.
 export interface NpcActor extends Actor { entity: number }
@@ -250,7 +250,7 @@ export function encodeTextures(textures: BlockTexture[]): Buffer {
       !ids.has(texture.id) && texture.png.length > 0 && texture.png.length <= MAX_TEXTURE_BYTES &&
       (texture.solid === undefined || typeof texture.solid === 'boolean'));
     ids.add(texture.id);
-    length += 7 + texture.png.length;
+    length += 9 + texture.png.length + toolBytes(texture.tools).length;
   }
   requireValid(length <= MAX_FRAME - 6);
   const body = Buffer.alloc(length);
@@ -260,8 +260,11 @@ export function encodeTextures(textures: BlockTexture[]): Buffer {
     body.writeUInt16BE(texture.id, offset);
     body[offset + 2] = Number(texture.solid === false) | (equipCode(texture.equip) << 1);
     body.writeUInt32BE(texture.png.length, offset + 3);
-    body.set(texture.png, offset + 7);
-    offset += 7 + texture.png.length;
+    const tools = toolBytes(texture.tools);
+    body.writeUInt16BE(tools.length, offset + 7);
+    body.set(texture.png, offset + 9);
+    body.set(tools, offset + 9 + texture.png.length);
+    offset += 9 + texture.png.length + tools.length;
   }
   return body;
 }
@@ -274,16 +277,20 @@ export function decodeTextures(body: Buffer): BlockTexture[] {
   const ids = new Set<number>();
   let offset = 2;
   for (let i = 0; i < count; i++) {
-    requireValid(offset + 7 <= body.length);
+    requireValid(offset + 9 <= body.length);
     const id = body.readUInt16BE(offset);
     const flags = body[offset + 2];
     const size = body.readUInt32BE(offset + 3);
-    requireValid(id < EMPTY && (flags >> 1) <= EQUIPMENT_SLOTS.length && !ids.has(id) && size > 0 && size <= MAX_TEXTURE_BYTES && offset + 7 + size <= body.length);
+    const toolsSize = body.readUInt16BE(offset + 7);
+    requireValid(id < EMPTY && (flags >> 1) <= EQUIPMENT_SLOTS.length && !ids.has(id) && size > 0 && size <= MAX_TEXTURE_BYTES && offset + 9 + size + toolsSize <= body.length);
     ids.add(id);
-    const png = Buffer.from(body.subarray(offset + 7, offset + 7 + size));
+    const png = Buffer.from(body.subarray(offset + 9, offset + 9 + size));
+    const tools = utf8.decode(body.subarray(offset + 9 + size, offset + 9 + size + toolsSize));
+    toolBytes(tools);
     textures.push({ id, png, ...(flags & 1 ? { solid: false } : {}),
+      ...(tools ? { tools } : {}),
       ...(flags >> 1 ? { equip: EQUIPMENT_SLOTS[(flags >> 1) - 1] } : {}) });
-    offset += 7 + size;
+    offset += 9 + size + toolsSize;
   }
   requireValid(offset === body.length);
   return textures;
@@ -518,27 +525,63 @@ export function decodePlace(body: Buffer): Position & { item: number; target: Po
 }
 
 export function isValidDef(def: number): boolean {
-  return Number.isInteger(def) && def >= 0 && (def < MAX_TEXTURES || (def >= BLOCK_DEF && def - BLOCK_DEF < EMPTY && def <= 0xffff));
+  return Number.isInteger(def) && def >= 0 && (def < BLOCK_DEF || (def >= BLOCK_DEF && def - BLOCK_DEF < EMPTY && def <= 0xffff));
 }
 
-// Object definitions are sent as entity-style records: name, object type and sprite PNG.
+function toolBytes(tools?: string): Buffer {
+  requireValid(tools === undefined || (typeof tools === 'string' && tools.length <= 1024 &&
+    (tools === '' || tools.split(',').every(type => /^[a-zA-Z0-9_-]{1,64}$/.test(type.trim())))));
+  return Buffer.from(tools ?? '');
+}
+
+// Entity-style sprites followed by bounded tool/equipment metadata.
 export function encodeObjectDefs(objects: ObjectTexture[]): Buffer {
-  const body = Buffer.concat([encodeEntities(objects), Buffer.from(objects.map(object => equipCode(object.equip)))]);
+  const ids = new Set<number>();
+  const metadata = Buffer.concat(objects.map(object => {
+    requireValid(Number.isInteger(object.id) && object.id >= 0 && object.id < BLOCK_DEF && !ids.has(object.id));
+    ids.add(object.id);
+    const tools = toolBytes(object.tools);
+    requireValid(object.strength === undefined || (Number.isInteger(object.strength) && object.strength >= 1 && object.strength <= 0xffffffff));
+    const header = Buffer.alloc(9);
+    header.writeUInt16BE(object.id);
+    header[2] = equipCode(object.equip);
+    header.writeUInt32BE(object.strength ?? 0, 3);
+    header.writeUInt16BE(tools.length, 7);
+    return Buffer.concat([header, tools]);
+  }));
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(metadata.length);
+  const body = Buffer.concat([encodeEntities(objects), metadata, size]);
   requireValid(body.length <= MAX_FRAME - 6);
   return body;
 }
 
 export function decodeObjectDefs(body: Buffer): ObjectTexture[] {
-  requireValid(body.length >= 2 && body.length <= MAX_FRAME - 6);
+  requireValid(body.length >= 6 && body.length <= MAX_FRAME - 6);
   const count = body.readUInt16BE();
-  requireValid(count > 0 && count <= MAX_TEXTURES && body.length > count + 2);
-  const objects = decodeEntities(body.subarray(0, body.length - count));
+  const end = body.length - 4;
+  const size = body.readUInt32BE(end);
+  requireValid(count > 0 && count <= MAX_TEXTURES && size >= count * 9 && size <= end - 2);
+  let offset = end - size;
+  const objects = decodeEntities(body.subarray(0, offset));
   requireValid(objects.length === count);
-  return objects.map((object, index) => {
-    const code = body[body.length - count + index];
+  const ids = new Set<number>();
+  const result = objects.map(object => {
+    requireValid(offset + 9 <= end);
+    const id = body.readUInt16BE(offset), code = body[offset + 2], strength = body.readUInt32BE(offset + 3), toolsSize = body.readUInt16BE(offset + 7);
+    requireValid(id < BLOCK_DEF && !ids.has(id));
+    ids.add(id);
+    offset += 9;
+    requireValid(offset + toolsSize <= end);
+    const tools = utf8.decode(body.subarray(offset, offset + toolsSize));
+    toolBytes(tools);
+    offset += toolsSize;
     requireValid(code <= EQUIPMENT_SLOTS.length);
-    return { ...object, ...(code ? { equip: EQUIPMENT_SLOTS[code - 1] } : {}) };
+    return { ...object, id, ...(code ? { equip: EQUIPMENT_SLOTS[code - 1] } : {}),
+      ...(tools ? { tools } : {}), ...(strength ? { strength } : {}) };
   });
+  requireValid(offset === end);
+  return result;
 }
 
 export function encodeWorldObjects(objects: WorldObject[]): Buffer {

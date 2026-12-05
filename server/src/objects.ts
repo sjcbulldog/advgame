@@ -1,15 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, MAX_CHEST_ITEMS, positionKey, type ChestItem, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
-import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, AMETHYST, CRYSTAL, type NpcStock } from './world.js';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, MAX_CHEST_ITEMS, positionKey, type ChestItem, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
+import type { NpcStock } from './world.js';
 import type { CombatJournal } from './combat-journal.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
 export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch', 'bed', 'chest']);
-
-// The tool type needed to break each kind of block; other blocks cannot be mined. Shared with the client.
-export { BLOCK_TOOLS } from '@adv/protocol';
 
 const FILE = 'objects.json';
 // Objects this close to a player (in blocks) fly to them at this speed (blocks per second); the client animates the same motion.
@@ -33,10 +30,13 @@ export class ObjectStore {
   private dirty = false;
 
   private constructor(private readonly filename: string, private readonly names: string[], private readonly types: string[],
-    private readonly journal?: CombatJournal) {}
+    private readonly journal?: CombatJournal, private readonly ids: number[] = names.map((_, index) => index)) {
+    if (ids.length !== names.length || new Set(ids).size !== ids.length ||
+        ids.some(id => !Number.isInteger(id) || id < 0 || id >= BLOCK_DEF)) throw new Error('Invalid object definition ids');
+  }
 
-  static async open(directory: string, names: string[], types: string[] = [], journal?: CombatJournal): Promise<ObjectStore> {
-    const store = new ObjectStore(path.join(directory, FILE), names, types, journal);
+  static async open(directory: string, names: string[], types: string[] = [], journal?: CombatJournal, ids?: number[]): Promise<ObjectStore> {
+    const store = new ObjectStore(path.join(directory, FILE), names, types, journal, ids);
     try {
       const data = JSON.parse(await readFile(store.filename, 'utf8'));
       store.nextId = Number.isSafeInteger(data.nextId) && data.nextId > 0 ? data.nextId : 1;
@@ -75,7 +75,7 @@ export class ObjectStore {
   private change(): void { this.revision++; this.dirty = true; }
 
   private def(object: Stored): number {
-    return object.block !== undefined ? BLOCK_DEF | object.block : this.names.indexOf(object.name);
+    return object.block !== undefined ? BLOCK_DEF | object.block : this.ids[this.names.indexOf(object.name)];
   }
 
   // The held item must still be carried by the user; 0 means nothing is held.
@@ -160,7 +160,7 @@ export class ObjectStore {
     validateWorldObjectPosition(at);
     if (!Number.isSafeInteger(home) || home <= 0 || !Array.isArray(stock) ||
         this.nextId + stock.length - 1 > 0xffffffff || stock.some(item =>
-          !Number.isInteger(item.object) || item.object < 0 || item.object >= this.names.length ||
+          !this.ids.includes(item.object) ||
           (item.label !== undefined && !validObjectLabel(item.label)) ||
           (item.questRef !== undefined && (typeof item.questRef !== 'string' || !item.questRef.length || item.questRef.length > 1024)))) {
       throw new Error('Invalid NPC inventory');
@@ -174,7 +174,7 @@ export class ObjectStore {
       count++;
     }
     for (const item of stock) {
-      this.objects.set(this.nextId, { id: this.nextId, name: this.names[item.object],
+      this.objects.set(this.nextId, { id: this.nextId, name: this.names[this.ids.indexOf(item.object)],
         ...(item.label === undefined ? {} : { label: item.label }),
         ...(item.questRef === undefined ? {} : { questRef: item.questRef }), x: at.x, y: at.y, z: at.z });
       this.nextId++;
@@ -224,11 +224,11 @@ export class ObjectStore {
     return true;
   }
 
-  // A quest item: an object of the given definition index, optionally with its own name, lying in a cell or carried by a user.
+  // A quest item: an object of the given definition id, optionally with its own name, lying in a cell or carried by a user.
   createItem(def: number, where: { at: Position } | { userId: string }, label?: string, questRef?: string): boolean {
-    if (!Number.isInteger(def) || def < 0 || def >= this.names.length || (label !== undefined && !validObjectLabel(label)) ||
+    if (!this.ids.includes(def) || (label !== undefined && !validObjectLabel(label)) ||
         (questRef !== undefined && (!questRef.length || questRef.length > 1024))) return false;
-    const base = { id: this.nextId, name: this.names[def], ...(label === undefined ? {} : { label }), ...(questRef === undefined ? {} : { questRef }) };
+    const base = { id: this.nextId, name: this.names[this.ids.indexOf(def)], ...(label === undefined ? {} : { label }), ...(questRef === undefined ? {} : { questRef }) };
     this.objects.set(this.nextId, 'at' in where ? { ...base, x: where.at.x, y: where.at.y, z: where.at.z } : { ...base, userId: where.userId });
     this.nextId++;
     this.change();
@@ -302,7 +302,7 @@ export class ObjectStore {
   }
 
   restoreQuestItem(questRef: string, def: number, label?: string): boolean {
-    const matches = [...this.objects.values()].filter(item => item.block === undefined && item.name === this.names[def] &&
+    const matches = [...this.objects.values()].filter(item => item.block === undefined && item.name === this.names[this.ids.indexOf(def)] &&
       item.label === label && (item.questRef === undefined || item.questRef === questRef));
     if (matches.length !== 1 || matches[0].questRef !== undefined) return false;
     matches[0].questRef = questRef;

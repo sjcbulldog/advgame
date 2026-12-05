@@ -60,6 +60,8 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   const scorpionTexture = textures.entities.find(entity => entity.name === 'scorpion');
   scorpionTexture.combat = { ...scorpionTexture.combat, speed: 0, detectionRange: 0 };
   const hammer = textures.objects[0].name;
+  const hammerDef = textures.objects[0].id;
+  const snowcapDef = textures.objects[1].id;
   await writeFile(path.join(directory, 'objects.json'), JSON.stringify({
     nextId: 3, held: { '1': 1 }, objects: [
       { id: 1, name: hammer, userId: '1' }, { id: 2, name: hammer, userId: '1' }
@@ -77,15 +79,16 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await snakeSpawns.save();
   const testScorpion = scorpionSpawns.ensure({ rx: 0, rz: 0, x: 0.5, y: 40, z: 2.5, heading: 0 });
   await scorpionSpawns.save();
-  const objects = await ObjectStore.open(directory, textures.objects.map(def => def.name), textures.objects.map(def => def.type), journal);
+  const objects = await ObjectStore.open(directory, textures.objects.map(def => def.name), textures.objects.map(def => def.type),
+    journal, textures.objects.map(def => def.id));
   const world = new WorldStore(7);
   world.useJournal(journal, path.join(directory, 'world.adv.gz'));
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
     for (let y = 39; y <= 44; y++) world.setBlock({ x, y, z }, y === 39 ? 2 : EMPTY);
   }
   world.addNpcHome({ entity: 'shopkeeper', questRef: 'test-building', y: 40, minX: 0, maxX: 0, minZ: -3, maxZ: -3, spawnX: 0, spawnZ: -3,
-    stock: [{ id: 1, object: 0, label: 'Gift hammer', cost: 0, questRef: 'test-object' }, { id: 2, object: 0, label: 'Gold hammer', cost: 5 },
-      { id: 3, object: 0, label: 'Costly hammer', cost: 50 }] });
+    stock: [{ id: 1, object: hammerDef, label: 'Gift hammer', cost: 0, questRef: 'test-object' }, { id: 2, object: hammerDef, label: 'Gold hammer', cost: 5 },
+      { id: 3, object: hammerDef, label: 'Costly hammer', cost: 50 }] });
   const npcs = new Npcs(world, name => textures.entities.findIndex(entity => entity.name === name));
   stats = await PlayerStatsStore.open(directory, () => 0.5, journal);
   world.addTown({ key: 'test-town', x: 10, z: 10, level: 39, width: 5, length: 5, height: 8 });
@@ -409,7 +412,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => evaluate(`!document.querySelector('#quest-celebration').hidden && document.querySelector('#quest-celebration-title').textContent === 'Quest step completed!' && document.querySelector('#quest-celebration-steps').textContent === 'Find Test Town'`));
   assert.equal(await evaluate(`document.querySelector('#quest-celebration-steps').getBoundingClientRect().top >= document.querySelector('#quest-celebration-title').getBoundingClientRect().bottom`), true);
   await eventually(() => evaluate(`Math.abs(parseFloat(document.querySelector('#quest-arrow').style.transform.slice(7))) < 0.01`));
-  objects.createItem(0, { userId: '1' }, 'Quest hammer', 'test-object');
+  objects.createItem(hammerDef, { userId: '1' }, 'Quest hammer', 'test-object');
   await eventually(() => evaluate(`document.querySelector('#quest-step').textContent === 'Give Quest Hammer'`));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true })); true`);
   await eventually(() => evaluate(`!document.querySelector('#npc-dialog').hidden && document.querySelectorAll('#npc-items button').length === 2`));
@@ -423,7 +426,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => evaluate(`!document.querySelector('#quest-celebration').hidden && document.querySelector('#quest-celebration-title').textContent === 'Quest Completed' && document.querySelector('#quest-celebration-steps').textContent === 'Give Quest Hammer'`));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' })); true`);
   assert.equal(await evaluate(`document.querySelector('#quest-list button').disabled && document.querySelector('#quest-list button').textContent.includes('completed')`), true);
-  objects.createItem(0, { userId: '1' }, 'Instant hammer', 'instant-item');
+  objects.createItem(hammerDef, { userId: '1' }, 'Instant hammer', 'instant-item');
   await evaluate(`document.querySelectorAll('#quest-list button')[2].click(); true`);
   await eventually(() => evaluate(`document.querySelector('#quest-celebration-title').textContent === 'Quest Completed' && document.querySelector('#quest-celebration-steps').textContent === 'Get Instant Item'`));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true })); true`);
@@ -564,8 +567,8 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await evaluate(`document.querySelector('#tab-blocks').click(); true`);
   await eventually(() => evaluate(`document.querySelector('#inventory-list').textContent.includes('Grass')`));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' })); true`);
-  await service.addInventory('1', 'object', 1);
-  const snowcap = objects.inventory('1').find(item => item.def === 1);
+  await service.addInventory('1', 'object', snowcapDef);
+  const snowcap = objects.inventory('1').find(item => item.def === snowcapDef);
   await evaluate(`window.adv.hold(${snowcap.id})`);
   await eventually(() => evaluate(`window.__equipment.hands === ${snowcap.id}`));
   await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementY: 240 }));

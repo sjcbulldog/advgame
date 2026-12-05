@@ -16,7 +16,7 @@ import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, Npc
 import { Sky, DAY_SECONDS } from './sky.js';
 import { CaveLighting } from './cave-lighting.js';
 import { TorchLighting } from './torch-lighting.js';
-import { isTorch, isChest, EQUIPMENT_SLOTS, emptyEquipment, blockTool } from '@adv/world';
+import { isTorch, isChest, EQUIPMENT_SLOTS, emptyEquipment, blockTools, matchesTool } from '@adv/world';
 import { BlockParticles } from './block-particles.js';
 import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
@@ -247,6 +247,7 @@ let nonSolid = new Set<number>();
 // Doors and snowcaps are placed against a block face with the held item.
 let placeableDefs = new Set<number>();
 let toolDefs = new Map<number, string>();
+let miningTools = new Map<number, string | undefined>();
 let torchDefs = new Set<number>();
 let walking = false;
 const regions = new Map<string, { position: WorldPosition; data: RegionData; mesh: THREE.Mesh }>();
@@ -575,7 +576,7 @@ form.addEventListener('submit', async event => {
     }
     const loadedIcons = new Map<number, ObjectIcon>();
     try {
-      (await loadObjectIcons(result.objects)).forEach((icon, index) => loadedIcons.set(index, icon));
+      (await loadObjectIcons(result.objects)).forEach((icon, id) => loadedIcons.set(id, icon));
       for (const [def, icon] of await loadBlockIcons(result.textures)) loadedIcons.set(def, icon);
     } catch (error) {
       disposeObjectIcons(loadedIcons.values());
@@ -612,12 +613,13 @@ form.addEventListener('submit', async event => {
     goldViews.snapshot(goldDrops);
     heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms, () => motionPreference.matches);
     objectViews.setObjects(worldObjects);
-    torchDefs = new Set(result.objects.flatMap((object, index) => object.type === 'torch' ? [index] : []));
+    torchDefs = new Set(result.objects.flatMap(object => object.type === 'torch' ? [object.id] : []));
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
-    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' || object.type === 'bed' || object.type === 'chest' ? [index] : []));
-    signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
-    toolDefs = new Map(result.objects.map((object, index) => [index, object.type] as [number, string]));
+    placeableDefs = new Set(result.objects.flatMap(object => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' || object.type === 'bed' || object.type === 'chest' ? [object.id] : []));
+    signDefs = new Set(result.objects.flatMap(object => object.type === 'sign' ? [object.id] : []));
+    toolDefs = new Map(result.objects.map(object => [object.id, object.type] as [number, string]));
+    miningTools = new Map(result.textures.map(block => [block.id, blockTools(block.id, result.textures, result.objects)]));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
     bearMaterials = loadedBear;
@@ -1215,7 +1217,7 @@ renderer.domElement.addEventListener('mousedown', event => {
     if (face.before) void window.adv.place(face.before, heldId, face.block).catch(() => undefined);
   } else {
     const type = terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY;
-    if (held && blockTool(type) !== undefined && toolDefs.get(held.def) === blockTool(type)) {
+    if (held && matchesTool(miningTools.get(type), toolDefs.get(held.def))) {
       const normal = face.before ? { x: face.before.x - face.block.x, y: face.before.y - face.block.y, z: face.before.z - face.block.z } :
         { x: 0, y: 1, z: 0 };
       blockParticles.burst(face.block, normal, atlas?.palettes?.get(type));

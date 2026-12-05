@@ -104,7 +104,8 @@ default catalog. Quantity defaults to one and must be a positive integer; for ex
 `addinv object alice 8 10` gives ten torches. The entire quantity must fit in the
 inventory, otherwise nothing is added.
 Block IDs are the `blocks[].id` values in `resources\adv.json`;
-object IDs are the `objects[].id` values, which must be 0, 1, 2, ... in array order. The command rejects
+object IDs are the unique `objects[].id` values (0-32767), independent of array
+order; gaps are allowed. The command rejects
 unknown players or IDs and full inventories, saves the change immediately, and
 updates all connected sessions for that player.
 
@@ -197,7 +198,7 @@ remain in `objects.json`; NPC inventory is limited to 64 items.
 Quest `init` entries can also define a cave, for example
 `{"type":"cave","name":"Beginner's Cave","qindex":2,"size":"small","contains":{"object":"Simple Sword","qindex":1}}`.
 The size must be `small`, `medium`, or `large`. `contains` accepts one object or an
-array, with the same object name/index, optional label (`name`), and `qindex` as a
+array, with the same object name/id, optional label (`name`), and `qindex` as a
 building's contents. Items float in the chamber and can be targeted by `get-object`
 steps. Quest caves are placed in unexplored terrain; their initialized regions and
 objects are saved together. Existing quest items are not duplicated if a definition
@@ -331,11 +332,19 @@ and may meet older terrain at region boundaries. Rendering definitions are
 loaded at server startup from `resources\adv.json`, then transferred to the client
 after login. Grass, dirt, stone, and sand must have IDs 0, 1, 2, and 28 respectively.
 
-Each breakable block needs a specific held tool (shared as `blockTool` in
-`@adv/world`): a **shovel** for grass, dirt, sand and snow; a **pickaxe** for
-stone, bricks, amethyst and crystal; an **axe** for logs, leaves, planks, bush
-parts, berries and smoothwood; and a **hammer** for windows, doors, beds and
-chests. Other tools only swing. Whenever the matching tool strikes a block, the
+Breakable blocks and objects declare `tools` in `adv.json`, a comma-separated
+list of object **types**, for example `"tools": "axe,pickaxe"`. Any carried
+object with either type can break that target. Missing or empty `tools` gives no
+strike-breaking rule. Placed doors, beds, chests, torches and snowcaps inherit
+their object definition's rule unless their block specifies its own `tools`.
+Signs use their object definition's rule directly.
+
+A striking object's optional `strength` is the number of hits it needs to break
+an allowed target (a positive integer, default **8**); lower numbers break faster.
+This is separate from combat ability strength and weapon damage. Hits expire
+after five seconds and are counted separately for each player and inventory item.
+The supplied catalog preserves the existing shovel, axe, pickaxe and hammer rules.
+Whenever a matching tool strikes a block, the
 client throws small chips coloured from the block's texture off the struck
 face (fewer, stationary chips with reduced motion).
 Each image must be a valid 192x32 PNG in the `textures` directory next to the manifest (referenced as `textures/NAME.png`), containing six

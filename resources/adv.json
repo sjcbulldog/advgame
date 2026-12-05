@@ -6,18 +6,18 @@
         "spawn": { "x": 0, "z": 0 }
     },
     "blocks": [
-        { "id": 0, "name": "grass", "image": "textures/grass.png" },
-        { "id": 1, "name": "dirt", "image": "textures/dirt.png" },
-        { "id": 2, "name": "stone", "image": "textures/stone.png" },
-        { "id": 3, "name": "log", "image": "textures/log.png" },
-        { "id": 4, "name": "leaves", "image": "textures/leaves.png" },
+        { "id": 0, "name": "grass", "image": "textures/grass.png", "tools": "shovel" },
+        { "id": 1, "name": "dirt", "image": "textures/dirt.png", "tools": "shovel" },
+        { "id": 2, "name": "stone", "image": "textures/stone.png", "tools": "pickaxe" },
+        { "id": 3, "name": "log", "image": "textures/log.png", "tools": "axe" },
+        { "id": 4, "name": "leaves", "image": "textures/leaves.png", "tools": "axe" },
         { "id": 5, "name": "water", "image": "textures/water.png", "solid": false },
-        { "id": 6, "name": "planks", "image": "textures/planks.png" },
-        { "id": 7, "name": "window", "image": "textures/window.png" },
-        { "id": 8, "name": "bush_stem", "image": "textures/bush_stem.png" },
-        { "id": 9, "name": "bush_leaves", "image": "textures/bush_leaves.png", "solid": false },
-        { "id": 10, "name": "berries", "image": "textures/berries.png", "solid": false },
-        { "id": 11, "name": "bricks", "image": "textures/bricks.png" },
+        { "id": 6, "name": "planks", "image": "textures/planks.png", "tools": "axe" },
+        { "id": 7, "name": "window", "image": "textures/window.png", "tools": "hammer" },
+        { "id": 8, "name": "bush_stem", "image": "textures/bush_stem.png", "tools": "axe" },
+        { "id": 9, "name": "bush_leaves", "image": "textures/bush_leaves.png", "solid": false, "tools": "axe" },
+        { "id": 10, "name": "berries", "image": "textures/berries.png", "solid": false, "tools": "axe" },
+        { "id": 11, "name": "bricks", "image": "textures/bricks.png", "tools": "pickaxe" },
         { "id": 12, "name": "door_bottom_x_closed", "image": "textures/door_bottom.png" },
         { "id": 13, "name": "door_top_x_closed", "image": "textures/door_top.png" },
         { "id": 14, "name": "door_bottom_z_closed", "image": "textures/door_bottom.png" },
@@ -34,11 +34,11 @@
         { "id": 25, "name": "door_top_x_open_high", "image": "textures/door_top.png", "solid": false },
         { "id": 26, "name": "door_bottom_z_open_high", "image": "textures/door_bottom.png", "solid": false },
         { "id": 27, "name": "door_top_z_open_high", "image": "textures/door_top.png", "solid": false },
-        { "id": 28, "name": "sand", "image": "textures/sand.png" },
-        { "id": 29, "name": "smoothwood", "image": "textures/smoothwood.png" },
+        { "id": 28, "name": "sand", "image": "textures/sand.png", "tools": "shovel" },
+        { "id": 29, "name": "smoothwood", "image": "textures/smoothwood.png", "tools": "axe" },
         { "id": 30, "name": "snow", "image": "textures/snow.png", "solid": false },
-        { "id": 31, "name": "amethyst", "image": "textures/amethyst.png" },
-        { "id": 32, "name": "crystal", "image": "textures/crystal.png" },
+        { "id": 31, "name": "amethyst", "image": "textures/amethyst.png", "tools": "pickaxe" },
+        { "id": 32, "name": "crystal", "image": "textures/crystal.png", "tools": "pickaxe" },
         { "id": 33, "name": "torch_positive_x", "image": "textures/torch_block.png", "solid": false },
         { "id": 34, "name": "torch_negative_x", "image": "textures/torch_block.png", "solid": false },
         { "id": 35, "name": "torch_positive_z", "image": "textures/torch_block.png", "solid": false },
@@ -146,6 +146,14 @@
             "weapon": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
+            "id": 11,
+            "name": "Heafty Axe",
+            "type": "axe",
+            "image": "textures/axe.png",
+            "strength": 2,
+            "weapon": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
+        },
+        {
             "id": 2,
             "name": "Simple Shovel",
             "type": "shovel",
@@ -166,9 +174,9 @@
             "image": "textures/hammer.png",
             "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
-        { "id": 5, "name": "Door", "type": "door", "image": "textures/door.png" },
-        { "id": 6, "name": "Sign", "type": "sign", "image": "textures/sign.png" },
-        { "id": 7, "name": "Snowcap", "type": "snowcap", "image": "textures/snowcap.png" },
+        { "id": 5, "name": "Door", "type": "door", "image": "textures/door.png", "tools": "hammer" },
+        { "id": 6, "name": "Sign", "type": "sign", "image": "textures/sign.png", "tools": "hammer" },
+        { "id": 7, "name": "Snowcap", "type": "snowcap", "image": "textures/snowcap.png", "tools": "shovel" },
         {
             "id": 8,
             "name": "Torch",
@@ -177,8 +185,8 @@
             "equip": "hands",
             "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 500 }
         },
-        { "id": 9, "name": "Bed", "type": "bed", "image": "textures/bed.png" },
-        { "id": 10, "name": "Chest", "type": "chest", "image": "textures/chest.png" }
+        { "id": 9, "name": "Bed", "type": "bed", "image": "textures/bed.png", "tools": "hammer" },
+        { "id": 10, "name": "Chest", "type": "chest", "image": "textures/chest.png", "tools": "hammer" }
     ],
     "buildings": [
         {

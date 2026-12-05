@@ -12,7 +12,7 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | Field | Bytes | Meaning |
 | --- | --- | --- |
 | Length | 4 | Unsigned byte count after this field, from 6 to 524288 |
-| Version | 1 | 17 |
+| Version | 1 | 20 |
 | Opcode | 1 | Message type below |
 | Request ID | 4 | Unsigned, nonzero; response echoes the request |
 | Body | Variable | Opcode-specific payload |
@@ -27,10 +27,10 @@ arbitrarily; `Decoder` buffers partial frames and validates complete frames.
 | 4 Region | Server to client | x/y/z as above, u8 encoding, encoded cell data |
 | 5 Error | Server to client | UTF-8 generic error description |
 | 6 GetTextures | Client to server | Empty; sent after Welcome |
-| 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u8 flags (non-solid bit 0, optional equipment-slot code in bits 1-3), u32 PNG byte length, PNG bytes |
+| 7 Textures | Server to client | u16 count followed by entries: u16 block ID, u8 flags (non-solid bit 0, optional equipment-slot code in bits 1-3), u32 PNG byte length, u16 tools byte length, PNG bytes, UTF-8 tools |
 | 8 GetEntities | Client to server | Empty; sent after receiving block textures |
 | 9 Entities | Server to client | u16 count, then entries: u8 name length, u8 type length, u32 PNG length, name, type, PNG bytes |
-| 14 ObjectDefs | Server to client | Entities layout followed by one equipment-slot-code byte per object |
+| 14 ObjectDefs | Server to client | Entities layout, then one metadata record per object (u16 explicit object ID, u8 equipment-slot code, u32 strength, u16 tools byte length, UTF-8 tools), then u32 total metadata byte length. IDs are unique, 0-32767, independent of record order. Strength 0 means omitted (default 8); empty tools means omitted. |
 | 23 Drop | Client to server | u32 inventory item ID (same encoding as Hold); server validates ownership and chooses a nearby drop position |
 | 10 GetActors | Client to server | Three signed i32 region coordinates for the current viewing center |
 | 11 Actors | Server to client | u16 count, then 33-byte vampire entries: u32 ID, f64 x/y/z feet position, f32 heading radians, u8 walking (0/1) |

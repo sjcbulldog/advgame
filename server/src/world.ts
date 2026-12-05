@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
+import { EMPTY, BLOCK_DEF, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
 import { validObjectLabel, validAbilities, type Abilities, signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
 import { buildingBlock, levelAt, nearBuilding, setBuildings as setBuildingDefinitions, siteInCell, siteItems, CELL as BUILDING_CELL, type BuildingDef, type Site } from './buildings.js';
@@ -273,7 +273,7 @@ export interface NpcHome {
   y: number;
   minX: number; maxX: number; minZ: number; maxZ: number;
   spawnX: number; spawnZ: number;
-  // An object (by definition index, with an optional custom name) the NPC carries until a player accepts it.
+  // An object (by definition id, with an optional custom name) the NPC carries until a player accepts it.
   gives?: { object: number; label?: string; cost?: number; questRef?: string };
   stock?: NpcStock[];
   initialStock?: NpcStock[];
@@ -291,7 +291,7 @@ function validSign(sign: unknown): sign is Sign {
 
 function validNpcHome(home: unknown): home is NpcHome {
   const h = home as NpcHome;
-  const validItem = (item: NpcHome['gives']) => !!item && Number.isInteger(item.object) && item.object >= 0 && item.object < 256 &&
+  const validItem = (item: NpcHome['gives']) => !!item && Number.isInteger(item.object) && item.object >= 0 && item.object < BLOCK_DEF &&
     (item.label === undefined || validObjectLabel(item.label)) &&
     (item.questRef === undefined || (typeof item.questRef === 'string' && item.questRef.length > 0 && item.questRef.length <= 1024)) &&
     (item.cost === undefined || (Number.isInteger(item.cost) && item.cost >= 0 && item.cost <= 0xffffffff));

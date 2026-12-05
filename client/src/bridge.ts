@@ -7,12 +7,13 @@ export interface StatsData {
 }
 export interface WorldPosition { x: number; y: number; z: number }
 export interface RegionData extends WorldPosition { blocks: Uint16Array }
-export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean; equip?: EquipmentSlot }
+export interface BlockTextureData { id: number; png: Uint8Array; solid?: boolean; equip?: EquipmentSlot; tools?: string }
 export interface ObjectData extends WorldPosition { id: number; def: number }
 export interface GoldData extends WorldPosition { id: number; amount: number }
 export interface ProgressionData { xp: number; level: number }
 export interface InventoryData { id: number; def: number }
-export interface EntityTextureData { name: string; type: string; png: Uint8Array; equip?: EquipmentSlot }
+export interface EntityTextureData { name: string; type: string; png: Uint8Array; equip?: EquipmentSlot; tools?: string; strength?: number }
+export interface ObjectTextureData extends EntityTextureData { id: number }
 export interface ActorData extends WorldPosition { id: number; heading: number; walking: boolean }
 export interface CombatTargetData { kind: 1 | 2 | 3 | 4 | 5; id: number }
 export interface CombatResultData extends CombatTargetData { hit: boolean; critical: boolean; damage: number; health: number; maxHealth: number }
@@ -35,7 +36,7 @@ export interface LoginResult {
   radius: number;
   textures: BlockTextureData[];
   entities: EntityTextureData[];
-  objects: EntityTextureData[];
+  objects: ObjectTextureData[];
 }
 
 export interface MoveData extends WorldPosition { heading: number; walking: boolean; report: boolean }

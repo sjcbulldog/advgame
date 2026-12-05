@@ -150,7 +150,8 @@ test('configured quest town and large cave initialize without overlapping', asyn
   t.after(() => rm(dir, { recursive: true, force: true }));
   const resources = await loadTextures();
   const world = new WorldStore(42);
-  const objects = await ObjectStore.open(dir, resources.objects.map(object => object.name));
+  const objects = await ObjectStore.open(dir, resources.objects.map(object => object.name), resources.objects.map(object => object.type),
+    undefined, resources.objects.map(object => object.id));
   const { caves: sites } = initializeQuestFeatures(world, resources.quests, resources.caves, objects);
   assert.equal(sites.length, resources.caves.length);
   for (const [index, site] of sites.entries()) {

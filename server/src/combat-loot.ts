@@ -16,7 +16,7 @@ export function rollNpcGold(random: () => number = Math.random): number {
 
 export function dropMobItem(objects: ObjectStore, definitions: readonly CombatObjectTexture[], at: Position,
   random: () => number = Math.random): boolean {
-  const candidates = definitions.flatMap((definition, index) => LOOT_TYPES.has(definition.type) ? [index] : []);
+  const candidates = definitions.flatMap((definition, index) => LOOT_TYPES.has(definition.type) ? [definition.id ?? index] : []);
   if (!candidates.length || sample(random) >= 0.25) return false;
   const def = candidates[Math.floor(sample(random) * candidates.length)];
   if (!objects.createItem(def, { at })) throw new Error('Cannot create mob loot');

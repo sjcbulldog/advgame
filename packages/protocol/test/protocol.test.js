@@ -44,6 +44,37 @@ test('mob defeat notifications frame and round-trip with validated gold, names a
   }
 });
 
+test('catalog tools and object strength round-trip and reject malformed metadata', () => {
+  const png = Buffer.from([1, 2]);
+  const blocks = [{ id: 0, png, tools: 'axe, shovel' }, { id: 1, png }];
+  const objects = [{ id: 1000, name: 'tool', type: 'axe', png, tools: 'hammer', strength: 3 }, { id: 7, name: 'default', type: 'axe', png }];
+  assert.deepEqual(decodeTextures(encodeTextures(blocks)), blocks);
+  assert.deepEqual(decodeObjectDefs(encodeObjectDefs(objects)), objects);
+  assert.throws(() => encodeObjectDefs([objects[0], { ...objects[1], id: objects[0].id }]));
+  for (const id of [undefined, null, -1, 0.5, '7', 32768]) {
+    assert.throws(() => encodeObjectDefs([{ ...objects[0], id }]));
+  }
+  const duplicateIds = encodeObjectDefs(objects);
+  const metadataStart = duplicateIds.length - 4 - duplicateIds.readUInt32BE(duplicateIds.length - 4);
+  duplicateIds.writeUInt16BE(objects[0].id, metadataStart + 9 + Buffer.byteLength(objects[0].tools));
+  assert.throws(() => decodeObjectDefs(duplicateIds));
+  const inventory = [{ id: 1, def: 1000 }, { id: 2, def: 7 }];
+  assert.deepEqual(decodeInventory(encodeInventory(inventory)), inventory);
+  for (const tools of [null, [], 4, ',axe', 'axe,', 'axe,,shovel', 'a'.repeat(1025)]) {
+    assert.throws(() => encodeTextures([{ ...blocks[0], tools }]));
+    assert.throws(() => encodeObjectDefs([{ ...objects[0], tools }]));
+  }
+  for (const strength of [null, 0, -1, 1.5, '3', 0x100000000]) {
+    assert.throws(() => encodeObjectDefs([{ ...objects[0], strength }]));
+  }
+  const badBlock = encodeTextures(blocks);
+  badBlock.writeUInt16BE(65535, 9);
+  assert.throws(() => decodeTextures(badBlock));
+  const badObject = encodeObjectDefs(objects);
+  badObject.writeUInt16BE(65535, badObject.length - 6);
+  assert.throws(() => decodeObjectDefs(badObject));
+});
+
 test('equipment requests, snapshots and catalog slots round-trip with strict validation', () => {
   const equipment = { head: 1, hands: 2, torso: 3, trunk: 4, feet: 5 };
   const messages = new Decoder().push(Buffer.concat([
@@ -72,8 +103,8 @@ test('equipment requests, snapshots and catalog slots round-trip with strict val
   const invalidFlags = encodeTextures(blocks);
   invalidFlags[4] = 12;
   assert.throws(() => decodeTextures(invalidFlags));
-  const defs = EQUIPMENT_SLOTS.map((equip, index) => ({ name: `item${index}`, type: 'sword', png, equip }));
-  defs.push({ name: 'default', type: 'axe', png });
+  const defs = EQUIPMENT_SLOTS.map((equip, index) => ({ id: index, name: `item${index}`, type: 'sword', png, equip }));
+  defs.push({ id: 1000, name: 'default', type: 'axe', png });
   assert.deepEqual(decodeObjectDefs(encodeObjectDefs(defs)), defs);
   assert.throws(() => encodeObjectDefs([{ ...defs[0], equip: null }]));
   const invalid = encodeObjectDefs(defs);

@@ -44,7 +44,9 @@ async function peer(port) {
 const auth = async (login, password) =>
   login === 'alice' && password === 'correct' ? { id: '1', displayName: 'Alice' } : null;
 const textures = {
-  blocks: [{ id: 0, png: Buffer.from([1, 2, 3]) }],
+  blocks: [{ id: 0, png: Buffer.from([1, 2, 3]), tools: 'shovel' },
+    ...[{ id: 1, tools: 'shovel' }, { id: 7, tools: 'hammer' }, { id: 11, tools: 'pickaxe' },
+      { id: 28, tools: 'shovel' }].map(block => ({ ...block, png: Buffer.from([1]) }))],
   entities: [{ name: 'player', type: 'human', png: Buffer.from([4, 5]) },
     { name: 'vampire', type: 'human', png: Buffer.from([6, 7]) }]
 };
@@ -102,15 +104,16 @@ test('equipment enforces catalog slots for objects and blocks, swaps, persists a
   assert.equal(objects.equipment('1').torso, 0);
 });
 
-test('inventory grants persist for offline players and synchronize every connected session', { timeout: 10000 }, async t => {
+test('sparse unordered object IDs persist across catalog reorder and synchronize every connected session', { timeout: 10000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-addinv-'));
   const journal = await CombatJournal.open(directory);
   const names = ['hammer', 'pickaxe'];
-  const objects = await ObjectStore.open(directory, names, names, journal);
+  const ids = [1000, 7];
+  const objects = await ObjectStore.open(directory, names, names, journal, ids);
   const service = await startServer({ world: new WorldStore(7), objects, journal, port: 0,
     authenticate: (login, password) => login === 'bob' ? Promise.resolve({ id: '2', displayName: 'Bob' }) : auth(login, password),
     textures: { ...textures, blocks: [...textures.blocks, { id: 2, png: Buffer.from([1]) }],
-      objects: names.map(name => ({ name, type: name, png: Buffer.from([1]) })) } });
+      objects: names.map((name, index) => ({ id: ids[index], name, type: name, png: Buffer.from([1]) })) } });
   t.after(async () => { await service.close(); await rm(directory, { recursive: true, force: true }); });
   const inventory = async (p, count) => {
     for (;;) {
@@ -128,31 +131,32 @@ test('inventory grants persist for offline players and synchronize every connect
   }
   await service.addInventory('1', 'block', 0, 2);
   for (const p of sessions) assert.deepEqual((await inventory(p, 2)).map(item => item.def), [BLOCK_DEF, BLOCK_DEF]);
-  await service.addInventory('1', 'object', 1);
-  for (const p of sessions) assert.deepEqual((await inventory(p, 3)).map(item => item.def), [BLOCK_DEF, BLOCK_DEF, 1]);
-  await service.addInventory('2', 'object', 0, 3);
+  await service.addInventory('1', 'object', 7);
+  for (const p of sessions) assert.deepEqual((await inventory(p, 3)).map(item => item.def), [BLOCK_DEF, BLOCK_DEF, 7]);
+  await service.addInventory('2', 'object', 1000, 3);
   await service.addInventory('2', 'block', 2, 2);
   const bob = await peer(service.port);
   bob.socket.write(frame(Opcode.Login, 1, encodeLogin('bob', 'correct')));
-  assert.deepEqual((await inventory(bob, 5)).map(item => item.def), [0, 0, 0, BLOCK_DEF | 2, BLOCK_DEF | 2]);
-  const restored = await ObjectStore.open(directory, names, names);
+  assert.deepEqual((await inventory(bob, 5)).map(item => item.def), [1000, 1000, 1000, BLOCK_DEF | 2, BLOCK_DEF | 2]);
+  const restored = await ObjectStore.open(directory, [...names].reverse(), [...names].reverse(), undefined, [...ids].reverse());
   assert.deepEqual(restored.inventory('1'), objects.inventory('1'));
   assert.deepEqual(restored.inventory('2'), objects.inventory('2'));
   const revision = objects.revision;
-  for (const [kind, id] of [['object', 2], ['block', 1], ['block', 65535], ['block', 32768],
+  for (const [kind, id] of [['object', 0], ['object', 1], ['object', 2], ['block', 99], ['block', 65535], ['block', 32768],
     ['block', -1], ['object', 0.5], ['object', Number.MAX_SAFE_INTEGER + 1], ['invalid', 0]]) {
     await assert.rejects(() => service.addInventory('1', kind, id), /Unknown block or object ID/);
   }
   for (const kind of ['block', 'object']) {
+    const id = kind === 'object' ? 1000 : 0;
     for (const quantity of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      await assert.rejects(() => service.addInventory('1', kind, 0, quantity), /Quantity must be a positive integer/);
+      await assert.rejects(() => service.addInventory('1', kind, id, quantity), /Quantity must be a positive integer/);
     }
-    await assert.rejects(() => service.addInventory('1', kind, 0, MAX_INVENTORY - 2), /not have enough space/);
+    await assert.rejects(() => service.addInventory('1', kind, id, MAX_INVENTORY - 2), /not have enough space/);
   }
   assert.equal(objects.revision, revision);
-  await service.addInventory('1', 'object', 0, MAX_INVENTORY - objects.inventory('1').length);
+  await service.addInventory('1', 'object', 1000, MAX_INVENTORY - objects.inventory('1').length);
   for (const kind of ['block', 'object']) {
-    await assert.rejects(() => service.addInventory('1', kind, 0), /Inventory is full/);
+    await assert.rejects(() => service.addInventory('1', kind, kind === 'object' ? 1000 : 0), /Inventory is full/);
   }
   assert.equal(objects.inventory('1').length, MAX_INVENTORY);
   assert.equal(objects.inventory('2').length, 5);
@@ -1186,6 +1190,54 @@ test('a held block is placed on the aimed face, never inside a player, and the n
   assert.deepEqual(objects.inventory('1').map(item => item.id).sort(), [2, 3]);
 });
 
+test('catalog tools accept multiple types and each striking object uses its own strength', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-tool-strength-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
+  const definitions = [
+    { id: 1000, name: 'fast', type: 'axe', strength: 2 },
+    { id: 7, name: 'slow', type: 'axe', strength: 3 },
+    { id: 32767, name: 'hammer', type: 'hammer', strength: 1 },
+    { id: 501, name: 'shovel', type: 'shovel', strength: 1 }
+  ];
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 5, objects: definitions.map((object, index) => ({ id: index + 1, name: object.name, userId: '1' }))
+  }));
+  const objects = await ObjectStore.open(dir, definitions.map(object => object.name), definitions.map(object => object.type),
+    undefined, definitions.map(object => object.id));
+  const world = new WorldStore(7);
+  const at = { x: 0, y: 40, z: 0 };
+  world.setBlock({ ...at, y: 39 }, 2);
+  world.setBlock(at, 11);
+  service = await startServer({
+    world, objects, port: 0, authenticate: auth,
+    textures: { blocks: [{ id: 11, tools: 'axe, hammer', png: Buffer.from([1]) }], entities: textures.entities,
+      objects: definitions.map(object => ({ ...object, png: Buffer.from([8]) })) }
+  });
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  const hit = item => p.socket.write(frame(Opcode.Hit, 5, encodeHit({ ...at, item })));
+  const barrier = async () => {
+    p.socket.write(frame(Opcode.GetRegion, 6, encodePosition({ x: 0, y: 2, z: 0 })));
+    while ((await p.next()).opcode !== Opcode.Region) {}
+  };
+  hit(4); // A strength-1 tool of the wrong type must not break the block.
+  hit(1);
+  hit(2);
+  hit(2);
+  await barrier();
+  assert.equal(world.getBlock(at), 11, 'strikes are not shared across distinct tools of the same type');
+  hit(2);
+  await barrier();
+  assert.equal(world.getBlock(at), EMPTY, 'slow axe requires exactly three strikes');
+  world.setBlock(at, 11);
+  hit(3);
+  await barrier();
+  assert.equal(world.getBlock(at), EMPTY, 'the second listed tool type is accepted');
+});
+
 test('stone and bricks need a pickaxe; a shovel cannot break them', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-pickaxe-'));
   let service;
@@ -1329,7 +1381,7 @@ test('a door is placed across the view, opens and closes with use, and is broken
   const service = await startServer({
     world, port: 0, objects, authenticate: auth,
     textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
-      { name: 'door', type: 'door', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
+      { name: 'door', type: 'door', tools: 'hammer', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
     ] }
   });
   t.after(() => service.close());
@@ -1374,9 +1426,9 @@ test('a bed is placed along the view on two floor cells, broken by a hammer, and
   }
   const service = await startServer({
     world, port: 0, objects, authenticate: auth,
-    textures: { blocks: [{ id: 0, png: Buffer.from([1]) },
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }, { id: 1, tools: 'shovel', png: Buffer.from([1]) },
       ...Array.from({ length: 8 }, (_, i) => ({ id: 37 + i, png: Buffer.from([2]), solid: false }))], entities: textures.entities, objects: [
-      { name: 'bed', type: 'bed', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) },
+      { name: 'bed', type: 'bed', tools: 'hammer', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) },
       { name: 'shovel', type: 'shovel', png: Buffer.from([10]) }
     ] }
   });
@@ -1432,7 +1484,7 @@ test('a chest is placed facing the player, opened to store and take items, and s
     world, port: 0, objects, authenticate: auth,
     textures: { blocks: [{ id: 0, png: Buffer.from([1]) }, ...Array.from({ length: 4 }, (_, i) => ({ id: 45 + i, png: Buffer.from([2]) }))],
       entities: textures.entities, objects: [
-        { name: 'chest', type: 'chest', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) },
+        { name: 'chest', type: 'chest', tools: 'hammer', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) },
         { name: 'sword', type: 'sword', png: Buffer.from([10]) }
       ] }
   });
@@ -1495,7 +1547,7 @@ test('a snowcap is placed on top of a solid block and mined with a shovel back i
   const service = await startServer({
     world, port: 0, objects, authenticate: auth,
     textures: { blocks: [{ id: 0, png: Buffer.from([1]) }, { id: 30, png: Buffer.from([2]), solid: false }], entities: textures.entities, objects: [
-      { name: 'snowcap', type: 'snowcap', png: Buffer.from([8]) }, { name: 'shovel', type: 'shovel', png: Buffer.from([9]) }
+      { name: 'snowcap', type: 'snowcap', tools: 'shovel', png: Buffer.from([8]) }, { name: 'shovel', type: 'shovel', png: Buffer.from([9]) }
     ] }
   });
   t.after(() => service.close());
@@ -1536,7 +1588,7 @@ test('torches validate wall placement, broadcast and persist, and drop when remo
   const service = await startServer({ world, objects, journal, port: 0, authenticate: auth,
     saveWorld: () => world.save(filename),
     textures: { ...textures,
-      blocks: [...textures.blocks, { id: 5, png: Buffer.from([1]), solid: false },
+      blocks: [...textures.blocks, { id: 2, png: Buffer.from([1]), tools: 'pickaxe' }, { id: 5, png: Buffer.from([1]), solid: false },
         ...[33, 34, 35, 36].map(id => ({ id, png: Buffer.from([1]), solid: false }))],
       objects: [{ name: 'torch', type: 'torch', png: Buffer.from([1]) },
         { name: 'pickaxe', type: 'pickaxe', png: Buffer.from([1]) }] } });
@@ -1978,7 +2030,7 @@ test('a sign needs all four corners against solid blocks, carries text and is br
   const service = await startServer({
     world, port: 0, objects, authenticate: auth,
     textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
-      { name: 'sign', type: 'sign', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', png: Buffer.from([9]) }
+      { name: 'sign', type: 'sign', tools: 'hammer,axe', png: Buffer.from([8]) }, { name: 'hammer', type: 'hammer', strength: 3, png: Buffer.from([9]) }
     ] }
   });
   t.after(() => service.close());
@@ -2005,7 +2057,7 @@ test('a sign needs all four corners against solid blocks, carries text and is br
     if (m.opcode === Opcode.Signs && decodeSigns(m.body).length) { assert.equal(decodeSigns(m.body)[0].text, 'Hello, travellers'); break; }
   }
   const id = world.signs[0].id;
-  for (let i = 0; i < HITS_TO_BREAK - 1; i++) p.socket.write(frame(Opcode.HitSign, 8, encodeHitSign({ id, item: 2 })));
+  for (let i = 0; i < 2; i++) p.socket.write(frame(Opcode.HitSign, 8, encodeHitSign({ id, item: 2 })));
   await settle();
   assert.equal(world.signs.length, 1);
   p.socket.write(frame(Opcode.HitSign, 9, encodeHitSign({ id, item: 2 })));
@@ -2028,7 +2080,7 @@ test('mining the block behind a sign corner makes the sign fall as an item', { t
   world.addSign({ x: 0, y, z: 1, face: 0, width: 1, height: 1 }, 'Gone soon');
   const service = await startServer({
     world, port: 0, objects, authenticate: auth,
-    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }], entities: textures.entities, objects: [
+    textures: { blocks: [{ id: 0, png: Buffer.from([1]) }, { id: 2, png: Buffer.from([1]), tools: 'pickaxe' }], entities: textures.entities, objects: [
       { name: 'sign', type: 'sign', png: Buffer.from([8]) }, { name: 'pickaxe', type: 'pickaxe', png: Buffer.from([9]) }
     ] }
   });

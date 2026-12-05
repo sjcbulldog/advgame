@@ -49,7 +49,7 @@ export function setBuildings(definitions: BuildingDef[]): void {
 }
 
 export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, number> = new Map(),
-  entityNames: ReadonlySet<string> = new Set(), objects: readonly { name: string; type: string }[] = []): BuildingDef[] {
+  entityNames: ReadonlySet<string> = new Set(), objects: readonly { id?: number; name: string; type: string }[] = []): BuildingDef[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid building manifest');
   const ids = new Set<number>();
@@ -96,20 +96,23 @@ export function parseBuildings(raw: unknown, blockIds: ReadonlyMap<string, numbe
   });
 }
 
-function parseContents(raw: unknown, building: string, objects: readonly { name: string; type: string }[]): BuildingItem[] | undefined {
+function parseContents(raw: unknown, building: string, objects: readonly { id?: number; name: string; type: string }[]): BuildingItem[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || raw.length > 64) throw new Error(`Building "${building}" contains must be a list of at most 64 objects`);
   return raw.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Invalid contains entry in building "${building}"`);
-    const object = typeof item.object === 'string' ? objects.findIndex(o => o.name === item.object) : item.object;
-    if (!Number.isInteger(object) || object < 0 || object >= objects.length) {
+    const index = objects.findIndex((object, index) => typeof item.object === 'string' ?
+      object.name === item.object : (object.id ?? index) === item.object);
+    const definition = objects[index];
+    if (!definition) {
       throw new Error(`Unknown object ${JSON.stringify(item.object)} contained in building "${building}"`);
     }
     if (item.placed !== undefined && typeof item.placed !== 'boolean') throw new Error(`Building "${building}" contains placed must be true or false`);
     const placed = item.placed === true;
-    const type = objects[object].type;
+    const object = definition.id ?? index;
+    const type = definition.type;
     if (placed && type !== 'bed' && type !== 'torch' && type !== 'chest') {
-      throw new Error(`Object "${objects[object].name}" in building "${building}" cannot be placed; only beds, torches and chests can`);
+      throw new Error(`Object "${definition.name}" in building "${building}" cannot be placed; only beds, torches and chests can`);
     }
     return { object, placed, ...(placed ? { kind: type as 'bed' | 'torch' | 'chest' } : {}) };
   });

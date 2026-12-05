@@ -1,5 +1,5 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, isBed, bedType, bedPartner, isChest, chestType, encodeChestContents, decodeChestMove, positionKey, decodeEquip, encodeEquipment, encodeMobDefeated, type EquipmentSlot } from '@adv/protocol';
+import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, isBed, bedType, bedPartner, isChest, chestType, blockTools, matchesTool, encodeChestContents, decodeChestMove, positionKey, decodeEquip, encodeEquipment, encodeMobDefeated, type EquipmentSlot } from '@adv/protocol';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
@@ -9,7 +9,7 @@ import { GRASS, SAND, SNOW, WATER, terrainHeight, type NpcHome, type WorldStore 
 import { npcCombatKey, type Npcs } from './npcs.js';
 import type { PlayerStatsStore } from './stats.js';
 import type { QuestProgress } from './quest-progress.js';
-import { BLOCK_TOOLS, type ObjectStore } from './objects.js';
+import type { ObjectStore } from './objects.js';
 import { dropPosition } from './drop.js';
 import { forestBears, forestBearCandidates, grassSnakes, grassSnakeCandidates, desertScorpions, desertScorpionCandidates } from './bears.js';
 import type { BearSpawnStore } from './bear-spawns.js';
@@ -95,10 +95,11 @@ export async function startServer(options: Options): Promise<{
   // A dead player (health zero) can no longer act: the game is over for them.
   const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.Equip, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack, Opcode.ChestPut, Opcode.ChestTake]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
-  const objectDefs = options.textures.objects ?? [];
+  const objectDefs = (options.textures.objects ?? []).map((object, index) => ({ ...object, id: object.id ?? index }));
+  const objectsById = new Map(objectDefs.map(object => [object.id, object]));
   const slotFor = (def: number): EquipmentSlot => (def & BLOCK_DEF
     ? options.textures.blocks.find(block => block.id === (def & ~BLOCK_DEF))?.equip
-    : objectDefs[def]?.equip) ?? 'hands';
+    : objectsById.get(def)?.equip) ?? 'hands';
   options.objects?.validateEquipment(slotFor);
   const objectDefBody = objectDefs.length ? encodeObjectDefs(objectDefs) : undefined;
   const hits = new Map<string, { count: number; last: number }>();
@@ -363,9 +364,9 @@ export async function startServer(options: Options): Promise<{
       const gifts = options.objects?.npcInventory(home) ?? [];
       send(Opcode.NpcInventory, 1, encodeNpcInventory({ npc: npcId, items: [...stock.map(item => ({
         id: item.id, def: item.object, cost: item.cost ?? 0,
-        name: item.label ?? objectDefs[item.object]?.name ?? 'Unknown object'
+        name: item.label ?? objectsById.get(item.object)?.name ?? 'Unknown object'
       })), ...gifts.map(item => ({ id: item.id, def: item.def, cost: 0,
-        name: item.label ?? ((item.def & BLOCK_DEF) ? `Block ${item.def & ~BLOCK_DEF}` : objectDefs[item.def]?.name ?? 'Unknown object') }))] }));
+        name: item.label ?? ((item.def & BLOCK_DEF) ? `Block ${item.def & ~BLOCK_DEF}` : objectsById.get(item.def)?.name ?? 'Unknown object') }))] }));
     };
     shopSenders.set(socket, sendShop);
     let openChest: Position | undefined;
@@ -695,7 +696,7 @@ export async function startServer(options: Options): Promise<{
             if (!attacker?.state || !stats || !options.objects) continue;
             const held = options.objects.heldBy(attacker.userId);
             const item = held ? options.objects.inventory(attacker.userId).find(entry => entry.id === held) : undefined;
-            const weapon = held ? (item && !(item.def & BLOCK_DEF) ? objectDefs[item.def]?.weapon : undefined) : FISTS;
+            const weapon = held ? (item && !(item.def & BLOCK_DEF) ? objectsById.get(item.def)?.weapon : undefined) : FISTS;
             if (!weapon || now - (attackTimes.get(attacker.userId) ?? -Infinity) < weapon.cooldownMs) continue;
             const from = { x: attacker.state.x, y: attacker.state.y + 1.6, z: attacker.state.z };
             const population = groundMobs.find(population => population.kind === target.kind);
@@ -863,15 +864,17 @@ export async function startServer(options: Options): Promise<{
             const dx = hit.x + 0.5 - player.state.x, dy = hit.y + 0.5 - (player.state.y + 1.6), dz = hit.z + 0.5 - player.state.z;
             if (!tool || Math.hypot(dx, dy, dz) > REACH) continue;
             const type = options.world.getBlock(hit);
-            if (BLOCK_TOOLS.get(type) !== tool) continue;
+            if (!matchesTool(blockTools(type, options.textures.blocks, objectDefs), tool)) continue;
+            const heldDef = objects.inventory(player.userId).find(item => item.id === hit.item)?.def;
+            const strength = heldDef === undefined ? HITS_TO_BREAK : objectsById.get(heldDef)?.strength ?? HITS_TO_BREAK;
             const now = Date.now();
-            const key = `${hit.x},${hit.y},${hit.z}`;
+            const key = `${hit.x},${hit.y},${hit.z}:${type}:${player.userId}:${hit.item}`;
             for (const [k, v] of hits) if (now - v.last > HIT_MEMORY_MS) hits.delete(k);
             const entry = hits.get(key) ?? { count: 0, last: now };
             entry.count++;
             entry.last = now;
             hits.set(key, entry);
-            if (entry.count < HITS_TO_BREAK) continue;
+            if (entry.count < strength) continue;
             hits.delete(key);
             if (isChest(type)) {
               setBlock(hit, EMPTY);
@@ -1027,18 +1030,22 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             const objects = options.objects;
             const sign = options.world.getSign(hit.id);
-            if (!player?.state || !objects || !sign || objects.toolOf(player.userId, hit.item) !== 'hammer') continue;
+            if (!player?.state || !objects || !sign) continue;
+            const tool = objects.toolOf(player.userId, hit.item);
+            if (!matchesTool(objectDefs.find(object => object.type === 'sign')?.tools, tool)) continue;
+            const heldDef = objects.inventory(player.userId).find(item => item.id === hit.item)?.def;
+            const strength = heldDef === undefined ? HITS_TO_BREAK : objectsById.get(heldDef)?.strength ?? HITS_TO_BREAK;
             const cells = signCells(sign);
             const near = cells.some(c => Math.hypot(c.x + 0.5 - player.state!.x, c.y + 0.5 - (player.state!.y + 1.6), c.z + 0.5 - player.state!.z) <= REACH);
             if (!near) continue;
             const now = Date.now();
-            const key = `sign:${sign.id}`;
+            const key = `sign:${sign.id}:${player.userId}:${hit.item}`;
             for (const [k, v] of hits) if (now - v.last > HIT_MEMORY_MS) hits.delete(k);
             const entry = hits.get(key) ?? { count: 0, last: now };
             entry.count++;
             entry.last = now;
             hits.set(key, entry);
-            if (entry.count < HITS_TO_BREAK) continue;
+            if (entry.count < strength) continue;
             hits.delete(key);
             options.world.removeSign(sign.id);
             objects.addItem('sign', { x: sign.x, y: land(sign.x, sign.y, sign.z), z: sign.z });
@@ -1061,7 +1068,7 @@ export async function startServer(options: Options): Promise<{
             const home = options.world.npcHomes.indexOf(npc.home) + 1;
             const gifts = options.objects?.npcInventory(home) ?? [];
             if (message.opcode === Opcode.TalkNpc) {
-              const text = stock.length ? `Hello, traveller! Would you like the ${stock[0].label ?? objectDefs[stock[0].object]?.name ?? 'object'}?` : 'Hello, traveller!';
+              const text = stock.length ? `Hello, traveller! Would you like the ${stock[0].label ?? objectsById.get(stock[0].object)?.name ?? 'object'}?` : 'Hello, traveller!';
               if (talkingTo !== npcId) endTalk();
               if (talkingTo !== npcId) { talkingTo = npcId; options.npcs!.setTalking(npcId, true); }
               send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: !!(stock.length || gifts.length), text }));
@@ -1084,7 +1091,7 @@ export async function startServer(options: Options): Promise<{
             }
             const gives = stock.find(item => item.id === (purchase?.item ?? 1));
             const returned = gifts.find(item => item.id === (purchase?.item ?? 1));
-            const what = gives?.label ?? objectDefs[gives?.object ?? -1]?.name ?? 'object';
+            const what = gives?.label ?? objectsById.get(gives?.object ?? -1)?.name ?? 'object';
             const objects = options.objects;
             if (!gives && !returned) { sendShop(npcId); continue; }
             if (!objects || objects.inventory(player.userId).length >= MAX_INVENTORY) {
@@ -1491,7 +1498,7 @@ export async function startServer(options: Options): Promise<{
       if (!objects) throw new Error('Inventory is unavailable');
       if (!userId || !Number.isSafeInteger(id) || id < 0 ||
           (kind === 'block' ? id >= BLOCK_DEF || !options.textures.blocks.some(block => block.id === id) :
-            kind !== 'object' || id >= objectDefs.length)) {
+            kind !== 'object' || !objectsById.has(id))) {
         throw new Error('Unknown block or object ID');
       }
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error('Quantity must be a positive integer');

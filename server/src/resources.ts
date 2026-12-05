@@ -7,7 +7,7 @@ import { parseBuildings, type BuildingDef } from './buildings.js';
 import { loadQuests, type TownInit, type CaveInit, type ObjectInit, type QuestDefinition } from './quests.js';
 import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
 import { STARTING_GOLD } from './stats.js';
-import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
+import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, BLOCK_DEF, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
@@ -55,6 +55,14 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     throw new Error('Invalid block manifest');
   }
   const textures: BlockTexture[] = [];
+  const toolsOf = (item: { tools?: unknown }): { tools?: string } => {
+    if (item.tools === undefined) return {};
+    if (typeof item.tools !== 'string' || item.tools.length > 1024 ||
+        (item.tools !== '' && item.tools.split(',').some(type => !OBJECT_TYPES.has(type.trim())))) {
+      throw new Error('Invalid tools: expected a comma-separated list of object types');
+    }
+    return item.tools === '' ? {} : { tools: [...new Set(item.tools.split(',').map(type => type.trim()))].join(',') };
+  };
   const equipOf = (item: { equip?: EquipmentSlot }): { equip?: EquipmentSlot } => {
     if (item.equip === undefined) return {};
     if (!EQUIPMENT_SLOTS.includes(item.equip)) throw new Error('Invalid equipment slot');
@@ -93,7 +101,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     }
     if (block.solid !== undefined && typeof block.solid !== 'boolean') throw new Error('Block "solid" must be true or false');
     const png = await loadImage(block.image, 192);
-    textures.push({ id: block.id, png, ...(block.solid === false ? { solid: false } : {}), ...equipOf(block) });
+    textures.push({ id: block.id, png, ...(block.solid === false ? { solid: false } : {}), ...equipOf(block), ...toolsOf(block) });
   }
   encodeTextures(textures);
   for (const id of generated.keys()) {
@@ -122,17 +130,23 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (!Array.isArray(definitions) || definitions.length > MAX_TEXTURES) {
     throw new Error('Invalid object manifest');
   }
-  for (const [index, object] of definitions.entries()) {
+  const objectIds = new Set<number>();
+  for (const object of definitions) {
     if (!object || typeof object.name !== 'string' || typeof object.type !== 'string') {
       throw new Error('Invalid object definition');
     }
-    // Numeric object references are ids; ids are positions so the protocol and saves agree with them.
-    if (object.id !== index) throw new Error(`Object "${object.name}" must have id ${index}; object ids are 0, 1, 2, ... in order`);
+    if (!Number.isInteger(object.id) || object.id < 0 || object.id >= BLOCK_DEF) throw new Error(`Invalid object id for "${object.name}": expected an integer from 0 to ${BLOCK_DEF - 1}`);
+    if (objectIds.has(object.id)) throw new Error(`Duplicate object id ${object.id}`);
+    objectIds.add(object.id);
     // Saved objects and name references identify definitions by name.
     if (objects.some(other => other.name === object.name)) throw new Error(`Duplicate object name "${object.name}"`);
     if (!OBJECT_TYPES.has(object.type)) throw new Error(`Unknown object type "${object.type}"`);
     const weapon = object.weapon === undefined ? undefined : parseWeapon(object.weapon);
-    objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...equipOf(object), ...(weapon ? { weapon } : {}) });
+    if (object.strength !== undefined && (!Number.isInteger(object.strength) || object.strength < 1 || object.strength > 0xffffffff)) {
+      throw new Error('Object strength must be an integer from 1 to 4294967295');
+    }
+    objects.push({ id: object.id, name: object.name, type: object.type, png: await loadImage(object.image, 32), ...equipOf(object),
+      ...toolsOf(object), ...(object.strength === undefined ? {} : { strength: object.strength }), ...(weapon ? { weapon } : {}) });
   }
   if (objects.some(object => object.type === 'torch') && torchNames.some((_, index) => !textures.some(block => block.id === 33 + index))) {
     throw new Error('Missing torch block textures');
@@ -153,6 +167,6 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   const questDefinitions: QuestDefinition[] = [];
   const caves: CaveInit[] = [];
   const questObjects: ObjectInit[] = [];
-  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions, caves, questObjects);
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects, questDefinitions, caves, questObjects);
   return { blocks: textures, entities, objects, buildings, quests, caves, questObjects, questDefinitions, worldDir, newPlayers };
 }

@@ -30,7 +30,11 @@
                         { "object": "Simple Shovel", "cost": 5 },
                         { "object": "Simple Hammer", "cost": 5 },
                         { "object": "Simple Pick Axe", "cost": 5 },
-                        { "object": "Simple Axe", "cost": 5 }
+                        { "object": "Simple Axe", "cost": 5 },
+                        {
+                            "object": "Heafty Axe",
+                            "cost": 0
+                        }
                     ]
                 },
                 { "building": "Brick House", "name": "Toby's House" },

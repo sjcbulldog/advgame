@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BlockTextureData, EntityTextureData, ObjectData, EquipmentSlot } from './bridge.js';
+import type { BlockTextureData, ObjectTextureData, ObjectData, EquipmentSlot } from './bridge.js';
 
 export const BLOCK_DEF = 0x8000;
 
@@ -46,14 +46,14 @@ function disposeLabel(sprite: THREE.Sprite): void {
 export interface ObjectIcon { name: string; bitmap: ImageBitmap; faces?: ImageBitmap[]; type?: string; equip?: EquipmentSlot }
 
 // Decodes the object sprites once; both the world view and the inventory panel use them.
-export async function loadObjectIcons(defs: EntityTextureData[]): Promise<ObjectIcon[]> {
-  const icons: ObjectIcon[] = [];
+export async function loadObjectIcons(defs: ObjectTextureData[]): Promise<Map<number, ObjectIcon>> {
+  const icons = new Map<number, ObjectIcon>();
   try {
     for (const def of defs) {
-      icons.push({ name: def.name, type: def.type, equip: def.equip, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
+      icons.set(def.id, { name: def.name, type: def.type, equip: def.equip, bitmap: await createImageBitmap(new Blob([new Uint8Array(def.png)], { type: 'image/png' })) });
     }
   } catch (error) {
-    for (const icon of icons) icon.bitmap.close();
+    for (const icon of icons.values()) icon.bitmap.close();
     throw error;
   }
   return icons;

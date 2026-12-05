@@ -331,6 +331,20 @@ test('saved regions retain their blocks while unexplored regions generate sand',
   assert.ok(restored.getRegion({ x: -2, y: 0, z: 3 }).blocks.some(type => type === SAND));
 });
 
+test('NPC stock retains sparse object definition IDs across world saves', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-world-object-ids-'));
+  const filename = path.join(directory, 'world.gz');
+  t.after(async () => { await unlink(filename).catch(() => {}); await rmdir(directory); });
+  const world = new WorldStore(7);
+  const home = { entity: 'shopkeeper', y: 40, minX: 0, maxX: 2, minZ: 0, maxZ: 2, spawnX: 1, spawnZ: 1,
+    stock: [{ id: 1, object: 1000, cost: 5 }],
+    initialStock: [{ id: 1, object: 1000, cost: 5 }, { id: 2, object: 32767, cost: 0 }] };
+  world.addNpcHome(home);
+  await world.save(filename);
+  const restored = await WorldStore.load(filename, 7);
+  assert.deepEqual(restored.npcHomes, [home]);
+});
+
 test('saves and restores all generated regions; corrupt files are not overwritten', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-world-'));
   const filename = path.join(directory, 'world.gz');

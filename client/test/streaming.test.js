@@ -159,7 +159,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
       for (const message of decoder.push(data)) {
         if (message.opcode === Opcode.Login) socket.write(frame(Opcode.Welcome, message.id, Buffer.from('Test')));
         else if (message.opcode === Opcode.GetTextures) {
-          socket.write(frame(Opcode.ObjectDefs, 1, encodeObjectDefs([{ name: 'Cap', type: 'snowcap', png: Buffer.from([1]), equip: 'head' }])));
+          socket.write(frame(Opcode.ObjectDefs, 1, encodeObjectDefs([{ id: 1000, name: 'Cap', type: 'snowcap', png: Buffer.from([1]), equip: 'head' }])));
           socket.write(frame(Opcode.Equipment, 1, encodeEquipment({ ...emptyEquipment(), head: 12 })));
           socket.write(frame(Opcode.Textures, message.id, encodeTextures([{ id: 0, png: Buffer.from([1, 2, 3]), equip: 'feet' }])));
         } else if (message.opcode === Opcode.GetEntities) {
@@ -197,6 +197,7 @@ test('main-process streaming deduplicates requests and loads only new regions af
   assert.equal((await earlyEquipment)[0].head, 12);
   assert.equal(login.textures[0].equip, 'feet');
   assert.equal(login.objects[0].equip, 'head');
+  assert.equal(login.objects[0].id, 1000);
   const changedEquipment = once(connection, 'equipment');
   connection.equip('head', 0);
   assert.deepEqual((await changedEquipment)[0], emptyEquipment());

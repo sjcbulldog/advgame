@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { ObjectViews, BLOCK_DEF, loadBlockIcons, disposeObjectIcons } from '../dist/objects.js';
+import { ObjectViews, BLOCK_DEF, loadObjectIcons, loadBlockIcons, disposeObjectIcons } from '../dist/objects.js';
 import { GoldViews } from '../dist/gold.js';
 
 test('gold drops render, animate, and disappear when collected', () => {
@@ -17,6 +17,22 @@ test('gold drops render, animate, and disappear when collected', () => {
   views.snapshot([]);
   assert.equal(scene.getObjectByName('gold-5'), undefined);
   views.dispose();
+});
+
+test('object icons use explicit IDs regardless of catalog order or gaps', async t => {
+  const previous = globalThis.createImageBitmap;
+  t.after(() => { if (previous === undefined) delete globalThis.createImageBitmap; else globalThis.createImageBitmap = previous; });
+  let closed = 0;
+  globalThis.createImageBitmap = async () => ({ close() { closed++; } });
+  const icons = await loadObjectIcons([
+    { id: 1000, name: 'Hammer', type: 'hammer', png: new Uint8Array([1]) },
+    { id: 7, name: 'Torch', type: 'torch', png: new Uint8Array([2]) }
+  ]);
+  assert.equal(icons.get(1000).type, 'hammer');
+  assert.equal(icons.get(7).name, 'Torch');
+  assert.equal(icons.has(0), false);
+  disposeObjectIcons(icons.values());
+  assert.equal(closed, 2);
 });
 
 test('sand and cave minerals have named inventory icons and six textured faces', async t => {

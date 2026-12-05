@@ -82,8 +82,9 @@ test('free torches migrate into existing shop stock once without replacing gifts
   const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-torch-stock-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const resources = await loadTextures();
-  const torch = resources.objects.findIndex(object => object.type === 'torch');
-  const objects = await ObjectStore.open(directory, resources.objects.map(object => object.name), resources.objects.map(object => object.type));
+  const torch = resources.objects.find(object => object.type === 'torch').id;
+  const objects = await ObjectStore.open(directory, resources.objects.map(object => object.name), resources.objects.map(object => object.type),
+    undefined, resources.objects.map(object => object.id));
   const world = new WorldStore(42);
   setBuildings([]);
   initializeTowns(world, resources.quests, objects);

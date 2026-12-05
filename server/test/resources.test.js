@@ -20,13 +20,14 @@ test('loads the configured block PNGs using world type IDs', async () => {
   assert.deepEqual(entities.map(({ name, type }) => ({ name, type })),
     [{ name: 'player', type: 'human' }, { name: 'vampire', type: 'human' }, { name: 'shopkeeper', type: 'human' },
       { name: 'snake', type: 'snake' }, { name: 'goblin', type: 'small-human' }, { name: 'scorpion', type: 'scorpion' }]);
-  assert.deepEqual(objects.map(({ type }) => type), ['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch', 'bed', 'chest']);
+  assert.deepEqual(new Set(objects.map(({ type }) => type)), new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch', 'bed', 'chest']));
   for (let id = 45; id < 49; id++) assert.notEqual(blocks.find(texture => texture.id === id).solid, false, 'chests are solid blocks');
   assert.equal(entities.find(entity => entity.name === 'goblin').mob, true);
   assert.equal(entities.find(entity => entity.name === 'goblin').combat.maxHealth, 6);
   assert.equal(entities.find(entity => entity.name === 'goblin').combat.attack.sides, 2);
   assert.equal(entities.find(entity => entity.name === 'shopkeeper').mob, false);
-  assert.deepEqual(objects.slice(0, 5).map(object => object.weapon.sides), [8, 6, 3, 4, 4]);
+  assert.deepEqual(['Simple Sword', 'Simple Axe', 'Simple Shovel', 'Simple Pick Axe', 'Simple Hammer']
+    .map(name => objects.find(object => object.name === name).weapon.sides), [8, 6, 3, 4, 4]);
   assert.equal(Buffer.from(objects[0].png).readUInt32BE(16), 32);
   for (const entity of entities) {
     assert.equal(Buffer.from(entity.png).readUInt32BE(16), 128);
@@ -56,6 +57,24 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   assert.equal(equippable.blocks[0].equip, 'head');
   assert.equal(equippable.objects[0].equip, 'feet');
   assert.equal(equippable.blocks[1].equip, undefined);
+  await writeManifest([{ ...valid[0], tools: ' shovel, axe,shovel ' }, ...valid.slice(1)], [player], {
+    objects: [{ id: 0, name: 'Cap', type: 'snowcap', image: 'textures/cap.png', tools: 'axe,hammer', strength: 3 }]
+  });
+  const toolCatalog = await loadTextures(manifest);
+  assert.equal(toolCatalog.blocks[0].tools, 'shovel,axe');
+  assert.equal(toolCatalog.objects[0].tools, 'axe,hammer');
+  assert.equal(toolCatalog.objects[0].strength, 3);
+  assert.equal(toolCatalog.blocks[1].tools, undefined);
+  for (const tools of [null, [], 1, 'unknown', 'axe,', ',shovel', 'axe,,shovel']) {
+    await writeManifest([{ ...valid[0], tools }, ...valid.slice(1)]);
+    await assert.rejects(() => loadTextures(manifest), /tools/);
+    await writeManifest(valid, [player], { objects: [{ id: 0, name: 'Cap', type: 'snowcap', image: 'textures/cap.png', tools }] });
+    await assert.rejects(() => loadTextures(manifest), /tools/);
+  }
+  for (const strength of [null, 0, -1, 1.5, '3', 0x100000000]) {
+    await writeManifest(valid, [player], { objects: [{ id: 0, name: 'Cap', type: 'snowcap', image: 'textures/cap.png', strength }] });
+    await assert.rejects(() => loadTextures(manifest), /strength/);
+  }
   for (const equip of ['back', '', null, ['head'], 1]) {
     await writeManifest([{ ...valid[0], equip }, ...valid.slice(1)]);
     await assert.rejects(() => loadTextures(manifest), /equipment slot/);
@@ -100,7 +119,34 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   await assert.rejects(() => loadTextures(manifest), /newPlayers.gold/);
   const cap = { id: 0, name: 'Cap', type: 'snowcap', image: 'textures/cap.png' };
   await writeManifest(valid, [player], { objects: [{ ...cap, id: 1 }] });
-  await assert.rejects(() => loadTextures(manifest), /must have id 0/);
+  assert.equal((await loadTextures(manifest)).objects[0].id, 1);
+  const sparseObjects = [{ ...cap, id: 1000 }, { ...cap, id: 7, name: 'Other cap' }];
+  const sparseQuest = { init: [
+    { type: 'object', object: 1000, qindex: 0 },
+    { type: 'object', object: 'Other cap', qindex: 1 },
+    { type: 'building', building: 'House', name: 'Home', contains: [{ object: 7 }, { object: 'Cap' }] },
+    { type: 'cave', name: 'Cave', size: 'small', contains: { object: 1000 } }
+  ], steps: [{ type: 'get-object', object: 0 }] };
+  await writeFile(path.join(directory, 'ids.json'), JSON.stringify(sparseQuest));
+  for (const objects of [sparseObjects, [...sparseObjects].reverse()]) {
+    await writeManifest(valid, [player], { objects, quests: ['ids.json'],
+      buildings: [{ ...building, contains: [{ object: 1000 }, { object: 'Other cap' }] }] });
+    const catalog = await loadTextures(manifest);
+    assert.deepEqual(catalog.objects.map(object => object.id), objects.map(object => object.id));
+    assert.deepEqual(catalog.buildings[0].contains.map(item => item.object), [1000, 7]);
+    assert.deepEqual(catalog.questObjects.map(item => item.object), [1000, 7]);
+    assert.deepEqual(catalog.quests[0].buildings[0].contains.map(item => item.object), [7, 1000]);
+    assert.equal(catalog.caves[0].contains.object, 1000);
+    assert.equal(catalog.questDefinitions[0].steps[0].text, 'Get Cap');
+  }
+  await writeFile(path.join(directory, 'ids.json'), JSON.stringify({ init: [{ type: 'object', object: 0 }] }));
+  await assert.rejects(() => loadTextures(manifest), /Unknown object 0/);
+  await writeManifest(valid, [player], { objects: [cap, { ...cap, name: 'Another cap' }] });
+  await assert.rejects(() => loadTextures(manifest), /Duplicate object id 0/);
+  for (const id of [undefined, null, -1, 1.5, '1', 32768]) {
+    await writeManifest(valid, [player], { objects: [{ ...cap, id }] });
+    await assert.rejects(() => loadTextures(manifest), /Invalid object id/);
+  }
   await writeManifest(valid, [player], { objects: [cap, { ...cap, id: 1 }] });
   await assert.rejects(() => loadTextures(manifest), /Duplicate object name "Cap"/);
   await writeManifest(valid, [player], { buildings: [building, { ...building, id: 1 }] });

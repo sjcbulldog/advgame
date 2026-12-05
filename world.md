@@ -87,6 +87,7 @@ At most 64 KiB. The server loads it from `resources/adv.json` at startup.
 | `image` | string | `textures/<file>.png`, a 192x32 block atlas (see Textures). |
 | `solid` | boolean | Optional, default `true`. Non-solid blocks can be walked through. Roads and building materials may only use solid blocks. |
 | `equip` | string | Optional equipment slot when carried: `head`, `hands`, `torso`, `trunk`, `feet` (default `hands`). |
+| `tools` | string | Optional comma-separated object **types** allowed to break this block, e.g. `"axe,pickaxe"`. Whitespace is trimmed; duplicate types are ignored. Missing/empty means no rule, except placed objects inherit their object's rule (see below). |
 
 Some ids are fixed because the terrain generator and game logic produce them. Each must exist
 with exactly this name:
@@ -153,12 +154,23 @@ Some entity names have built-in roles:
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `id` | integer | **Must equal the object's position in the array** (0, 1, 2, ...). Numeric object references, the `addinv object` console command and the network protocol use this id. |
+| `id` | integer | Unique, from 0 to 32767 (the wire format reserves the high bit for blocks). IDs may have gaps and entries may appear in any order. Numeric object references, `addinv object`, and the protocol use this declared ID, never array position. |
 | `name` | string | Unique. Saved items record their definition by this name, so renaming an object orphans saved copies. |
-| `type` | string | One of `sword`, `axe`, `shovel`, `pickaxe`, `hammer`, `door`, `sign`, `snowcap`, `torch`, `bed`, `chest`. Determines behaviour (tools, placement, containers). Tools break blocks by fixed block ID: shovel — grass, dirt, sand, snow; pickaxe — stone, bricks, amethyst, crystal; axe — log, leaves, planks, bush parts, berries, smoothwood; hammer — windows, doors, beds, chests. |
+| `type` | string | One of `sword`, `axe`, `shovel`, `pickaxe`, `hammer`, `door`, `sign`, `snowcap`, `torch`, `bed`, `chest`. Determines behaviour and is matched by a target's `tools` list. |
 | `image` | string | `textures/<file>.png`, 32x32 icon. |
 | `equip` | string | Optional equipment slot (as for blocks). |
 | `weapon` | object | Optional; makes the object a weapon. |
+| `tools` | string | Optional comma-separated types allowed to break this object when placed, e.g. `"hammer,axe"`. Missing/empty gives no strike-breaking rule. |
+| `strength` | integer | Optional, default **8**, range 1–4294967295. Number of strikes **this object** needs to break any target accepting its type. Lower is faster. Not combat strength or damage. |
+
+Tool lists are case-sensitive, at most 1024 characters, and contain only recognized
+object types, not object names or ids. For example, `"tools": "axe,pickaxe"` on a
+block allows every axe and pickaxe, while an axe with `"strength": 3` breaks it
+in three strikes. Separate inventory tools do not share strike counts.
+Doors (all halves/states), beds, chests, wall torches and snowcaps inherit the
+`tools` of their matching object type if the block has no rule; an explicit
+non-empty block rule overrides it. Signs use the sign object's rule.
+Floating items are picked up rather than broken.
 
 A **weapon** (`objects[].weapon` and `combat.attack`) is `{ dice, sides, ability, reach, cooldownMs }`:
 damage `dice`d`sides` (1–16 dice, 2–100 sides), `ability` `strength` or `dexterity`, `reach` in

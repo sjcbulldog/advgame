@@ -9,7 +9,7 @@ test('NPC purses cover 1 through 10 gold and reject invalid randomness', () => {
 });
 
 test('mob loot has a 25 percent boundary and selects only ordinary tools or torches', () => {
-  const defs = ['sword', 'door', 'hammer', 'sign', 'torch', 'snowcap'].map(type => ({ type }));
+  const defs = ['sword', 'door', 'hammer', 'sign', 'torch', 'snowcap'].map((type, index) => ({ id: 1000 - index * 100, type }));
   const created = [];
   const objects = { createItem: (...args) => { created.push(args); return true; } };
   const at = { x: 1, y: 2, z: 3 };
@@ -18,7 +18,7 @@ test('mob loot has a 25 percent boundary and selects only ordinary tools or torc
     const samples = [chance, selection];
     assert.equal(dropMobItem(objects, defs, at, () => samples.shift()), true);
   }
-  assert.deepEqual(created, [[2, { at }], [4, { at }]], 'loot has no custom labels or quest identity');
+  assert.deepEqual(created, [[800, { at }], [600, { at }]], 'loot uses catalog IDs and has no custom labels or quest identity');
   assert.equal(dropMobItem(objects, [{ type: 'sword' }], at, () => { throw new Error('must not roll'); }), false);
   assert.throws(() => dropMobItem({ createItem: () => false }, defs, at, () => 0), /Cannot create mob loot/);
 });
