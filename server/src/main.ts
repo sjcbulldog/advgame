@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import { openDatabase, validateUserDetails } from './database.js';
 import { startServer } from './server.js';
 import { WorldStore, buildingItemsIn } from './world.js';
+import { setSpawnPoint } from './buildings.js';
 import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
 import { PlayerStatsStore } from './stats.js';
@@ -39,7 +40,8 @@ async function main(): Promise<void> {
   if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
-  const { worldDir, quests, caves, questObjects, questDefinitions, ...textures } = await loadTextures();
+  const { worldDir, newPlayers, quests, caves, questObjects, questDefinitions, ...textures } = await loadTextures();
+  setSpawnPoint(newPlayers.spawn);
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
     for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'snakes.json', 'scorpions.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
@@ -56,7 +58,7 @@ async function main(): Promise<void> {
   await mkdir(worldDir, { recursive: true });
   const filename = path.join(worldDir, 'world.adv.gz');
   const positions = await PlayerPositions.open(worldDir, journal);
-  const stats = await PlayerStatsStore.open(worldDir, Math.random, journal);
+  const stats = await PlayerStatsStore.open(worldDir, Math.random, journal, newPlayers.gold);
   const clock = await WorldClock.open(worldDir);
   const world = await WorldStore.load(filename, seed);
   world.useJournal(journal, filename);
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
   const database = await openDatabase();
   let service;
   try {
-    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress, journal, combat, bearSpawns, snakeSpawns, scorpionSpawns, gold,
+    service = await startServer({ world, authenticate: database.authenticate, port, textures, objects, clock, npcs, stats, questProgress, journal, combat, spawn: newPlayers.spawn, bearSpawns, snakeSpawns, scorpionSpawns, gold,
       saveWorld: () => world.save(filename),
       positions: { load: id => positions.load(id), save: (id, state) => positions.save(id, state), get: id => positions.get(id) } });
   } catch (error) {
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
   }
   const autosave = startWorldAutosave(world, filename);
   log.info(`advserve listening on 127.0.0.1:${service.port}; seed ${world.seed}; ${world.size} regions restored`);
-  const help = 'Commands: adduser <username>, addinv block|object <player> <id> [quantity], settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
+  const help = 'Commands: adduser <username>, addinv block|object <player> <id> [quantity], addgold <player> <quantity>, settime <HH:MM|dawn|noon|dusk|midnight>, damage <login> <amount>, status, quit';
   console.log(help);
   let hidden = false;
   const output = new Writable({
@@ -202,6 +204,16 @@ async function main(): Promise<void> {
         await service.addInventory(user.id, kind, id, quantity);
         console.log(`Added ${kind} ${id} to "${login}"${quantity === 1 ? '' : ` (quantity ${quantity})`}`);
       }).catch(error => log.error('Add inventory failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
+    }
+    else if (/^addgold(?:\s|$)/u.test(line.trim())) {
+      const match = /^addgold\s+(\S+)\s+(\d+)$/u.exec(line.trim());
+      if (!match) { console.log('Usage: addgold <player-login> <quantity>'); return; }
+      const login = match[1], quantity = Number(match[2]);
+      commandTask = database.findUser(login).then(async user => {
+        if (!user) throw new Error(`Unknown player "${login}"`);
+        const total = await service.addGold(user.id, quantity);
+        console.log(`Added ${quantity} gold to "${login}" (now ${total})`);
+      }).catch(error => log.error('Add gold failed:', (error as Error).message)).finally(() => { commandTask = undefined; });
     }
     else if (/^adduser(?:\s|$)/u.test(line.trim())) {
       const match = /^adduser\s+(\S+)$/u.exec(line.trim());

@@ -6,6 +6,7 @@ import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
 import { loadQuests, type TownInit, type CaveInit, type ObjectInit, type QuestDefinition } from './quests.js';
 import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
+import { STARTING_GOLD } from './stats.js';
 import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
@@ -13,9 +14,28 @@ const SUPPORTED_VERSION = '1.0';
 
 export type CombatEntityTexture = EntityTexture & { mob: boolean; combat?: CombatEntity };
 export type CombatObjectTexture = ObjectTexture & { weapon?: Weapon };
+export interface NewPlayers { gold: number; spawn: { x: number; z: number } }
+// Matches the coordinate limit for saved town and cave metadata.
+const MAX_SPAWN = 1000000;
+
+function parseNewPlayers(manifest: Record<string, unknown>): NewPlayers {
+  if (manifest.newPlayers !== undefined && manifest.newplayers !== undefined) throw new Error('Manifest has both "newPlayers" and "newplayers"');
+  const raw = manifest.newPlayers ?? manifest.newplayers;
+  if (raw === undefined) return { gold: STARTING_GOLD, spawn: { x: 0, z: 0 } };
+  const plain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (!plain(raw) || Object.keys(raw).some(key => key !== 'gold' && key !== 'spawn')) throw new Error('Manifest "newPlayers" must be an object with "gold" and "spawn"');
+  const gold = raw.gold ?? STARTING_GOLD;
+  if (!Number.isSafeInteger(gold) || (gold as number) < 0 || (gold as number) > 0xffffffff) throw new Error('Manifest "newPlayers.gold" must be an integer from 0 to 4294967295');
+  const spawn = raw.spawn ?? { x: 0, z: 0 };
+  if (!plain(spawn) || Object.keys(spawn).some(key => key !== 'x' && key !== 'z') ||
+      ![spawn.x, spawn.z].every(v => Number.isSafeInteger(v) && Math.abs(v as number) <= MAX_SPAWN)) {
+    throw new Error(`Manifest "newPlayers.spawn" must be { "x", "z" } with integers from -${MAX_SPAWN} to ${MAX_SPAWN}`);
+  }
+  return { gold: gold as number, spawn: { x: spawn.x as number, z: spawn.z as number } };
+}
 
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questObjects: ObjectInit[]; questDefinitions: QuestDefinition[]; worldDir: string
+  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questObjects: ObjectInit[]; questDefinitions: QuestDefinition[]; worldDir: string; newPlayers: NewPlayers
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -28,6 +48,7 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (typeof worldDirSetting !== 'string' || !worldDirSetting.trim() || worldDirSetting.includes('\0')) {
     throw new Error('Manifest "worldDir" must be a non-empty path');
   }
+  const newPlayers = parseNewPlayers(manifest);
   const directory = path.dirname(manifestPath);
   const worldDir = path.resolve(worldDirSetting);
   if (!Array.isArray(manifest.blocks) || manifest.blocks.length < 1 || manifest.blocks.length > MAX_TEXTURES) {
@@ -133,5 +154,5 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   const caves: CaveInit[] = [];
   const questObjects: ObjectInit[] = [];
   const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions, caves, questObjects);
-  return { blocks: textures, entities, objects, buildings, quests, caves, questObjects, questDefinitions, worldDir };
+  return { blocks: textures, entities, objects, buildings, quests, caves, questObjects, questDefinitions, worldDir, newPlayers };
 }

@@ -4,6 +4,7 @@ import type { PlayerMaterials } from './player.js';
 import type { BearMaterials } from './bears.js';
 import type { SnakeMaterials } from './snakes.js';
 import type { ScorpionMaterials } from './scorpions.js';
+import { samplePalette } from './block-particles.js';
 
 export interface TextureAtlas {
   material: THREE.MeshStandardMaterial;
@@ -13,6 +14,8 @@ export interface TextureAtlas {
   window?: THREE.MeshStandardMaterial;
   minerals?: THREE.MeshStandardMaterial;
   rows: Map<number, number>;
+  // Representative colours of each block type, for hit particles.
+  palettes?: Map<number, number[]>;
   height: number;
 }
 
@@ -25,6 +28,7 @@ export async function createTextureAtlas(textures: BlockTextureData[]): Promise<
   context.fillStyle = '#ff00ff';
   context.fillRect(0, 0, canvas.width, 32);
   const rows = new Map<number, number>();
+  const palettes = new Map<number, number[]>();
   for (const [index, texture] of textures.entries()) {
     if (rows.has(texture.id)) throw new Error('Duplicate block texture');
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(texture.png)], { type: 'image/png' }));
@@ -32,6 +36,7 @@ export async function createTextureAtlas(textures: BlockTextureData[]): Promise<
       if (bitmap.width !== 192 || bitmap.height !== 32) throw new Error('Invalid block texture dimensions');
       context.drawImage(bitmap, 0, (index + 1) * 32);
       rows.set(texture.id, index + 1);
+      palettes.set(texture.id, samplePalette(context.getImageData(0, (index + 1) * 32, 32, 32).data, 32));
     } finally { bitmap.close(); }
   }
   const map = new THREE.CanvasTexture(canvas);
@@ -43,7 +48,7 @@ export async function createTextureAtlas(textures: BlockTextureData[]): Promise<
   const water = new THREE.MeshStandardMaterial({ map, roughness: 0.3, transparent: true, opacity: 0.55, depthWrite: false });
   const window = new THREE.MeshStandardMaterial({ map, roughness: 0.2, transparent: true, alphaTest: 0.02, depthWrite: false });
   const minerals = new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.45, roughness: 0.4 });
-  return { material, water, window, minerals, rows, height: canvas.height };
+  return { material, water, window, minerals, rows, palettes, height: canvas.height };
 }
 
 export function disposeTextureAtlas(atlas: TextureAtlas): void {

@@ -546,7 +546,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   assert.equal(stats.get('1').gold, 0);
   assert.equal(objects.inventory('1').length, 0);
   await evaluate(`document.querySelector('#respawn').click(); true`);
-  await eventually(() => evaluate(`document.querySelector('#death').hidden && document.querySelector('#stats').textContent.includes('Gold 0')`));
+  await eventually(() => evaluate(`document.querySelector('#death').hidden && document.querySelector('#stats').textContent.includes('Gold 10')`));
   await eventually(() => evaluate(`document.querySelector('#coordinates').textContent.includes('Grounded')`));
   assert.equal(stats.get('1').health, stats.get('1').maxHealth);
   assert.ok(carried.every(id => objects.near({ x: 0, y: 2, z: 0 }, 3).some(item => item.id === id)));

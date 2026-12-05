@@ -19,10 +19,10 @@ export function rollAbilities(random: () => number = Math.random): Abilities {
   return abilities;
 }
 
-export function newPlayerStats(random: () => number = Math.random): PlayerStats {
+export function newPlayerStats(random: () => number = Math.random, gold = STARTING_GOLD): PlayerStats {
   const abilities = rollAbilities(random);
   const maxHealth = Math.max(1, BASE_HEALTH + abilityModifier(abilities.constitution) * 2);
-  return { ...abilities, health: maxHealth, maxHealth, gold: STARTING_GOLD };
+  return { ...abilities, health: maxHealth, maxHealth, gold };
 }
 
 // Abilities, health and gold of every player, kept in the world directory keyed by user id.
@@ -30,9 +30,12 @@ export class PlayerStatsStore {
   private writing: Promise<void> = Promise.resolve();
 
   private constructor(private readonly filename: string, private readonly stats: Map<string, StoredStats>,
-    private readonly random: () => number, private readonly journal?: CombatJournal) {}
+    private readonly random: () => number, private readonly journal?: CombatJournal,
+    private readonly startingGold = STARTING_GOLD) {}
 
-  static async open(directory: string, random: () => number = Math.random, journal?: CombatJournal): Promise<PlayerStatsStore> {
+  // startingGold is given to new players and restored on every respawn.
+  static async open(directory: string, random: () => number = Math.random, journal?: CombatJournal,
+    startingGold = STARTING_GOLD): Promise<PlayerStatsStore> {
     const filename = path.join(directory, FILE);
     const stats = new Map<string, StoredStats>();
     try {
@@ -45,7 +48,7 @@ export class PlayerStatsStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    return new PlayerStatsStore(filename, stats, random, journal);
+    return new PlayerStatsStore(filename, stats, random, journal, startingGold);
   }
 
   has(userId: string): boolean { return this.stats.has(userId); }
@@ -54,7 +57,7 @@ export class PlayerStatsStore {
   get(userId: string): PlayerStats {
     let stats = this.stats.get(userId);
     if (!stats) {
-      stats = { ...newPlayerStats(this.random), xp: 0 };
+      stats = { ...newPlayerStats(this.random, this.startingGold), xp: 0 };
       this.stats.set(userId, stats);
       void this.save().catch(() => undefined);
     }
@@ -89,7 +92,7 @@ export class PlayerStatsStore {
     const stats = this.stats.get(userId)!;
     if (stats.health !== 0) return false;
     stats.health = stats.maxHealth;
-    stats.gold = 0;
+    stats.gold = this.startingGold;
     void this.save().catch(() => undefined);
     return true;
   }

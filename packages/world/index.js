@@ -59,6 +59,23 @@ export function chestType(face) {
   return CHEST_BASE + face;
 }
 
+// The tool type that breaks each block type; blocks without one cannot be mined.
+// Grass, dirt, sand and snow: shovel. Trees, bushes and wood: axe. Stone, gems and bricks: pickaxe.
+// Windows, doors (12-27), beds and chests: hammer.
+const BLOCK_TOOL_LIST = [
+  [0, 'shovel'], [1, 'shovel'], [28, 'shovel'], [30, 'shovel'],
+  [3, 'axe'], [4, 'axe'], [6, 'axe'], [8, 'axe'], [9, 'axe'], [10, 'axe'], [29, 'axe'],
+  [2, 'pickaxe'], [11, 'pickaxe'], [31, 'pickaxe'], [32, 'pickaxe'],
+  [7, 'hammer'],
+  ...Array.from({ length: 16 }, (_, i) => [12 + i, 'hammer']),
+  ...Array.from({ length: BED_TYPES }, (_, i) => [BED_BASE + i, 'hammer']),
+  ...Array.from({ length: CHEST_TYPES }, (_, i) => [CHEST_BASE + i, 'hammer'])
+];
+export const BLOCK_TOOLS = new Map(BLOCK_TOOL_LIST);
+
+export function blockTool(type) {
+  return BLOCK_TOOLS.get(type);
+}
 function coordinate(value) {
   if (!Number.isSafeInteger(value)) {
     throw new TypeError('Coordinates must be safe integers');

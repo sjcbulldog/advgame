@@ -8,6 +8,7 @@ import { EMPTY } from '@adv/protocol';
 import { loadTextures } from '../dist/resources.js';
 import { initializeCaves, initializeQuestFeatures, initializeTowns, initializeTorchStock, loadQuests, restoreNpcInitialStock, restoreNpcPrices, restoreQuestWorld } from '../dist/quests.js';
 import { setBuildings, WorldStore } from '../dist/world.js';
+import { setSpawnPoint } from '../dist/buildings.js';
 import { ObjectStore } from '../dist/objects.js';
 
 test('real quest creates every building and connected roads on a common level, once', async t => {
@@ -298,6 +299,17 @@ test('quest object inits float one labeled object on open ground near their anch
   const torch = [...objects.objects.values()].find(item => item.name === 'Torch' && item.x !== undefined);
   assert.ok(Math.hypot(torch.x + 0.5 - site.x - site.width / 2, torch.z + 0.5 - site.z - site.length / 2) < 30);
   assert.deepEqual(initializeQuestFeatures(world, towns, caves, objects, floating), { towns: [], caves: [], objects: 0 });
+
+  // The "spawn" anchor follows the configured new-player spawn column.
+  setSpawnPoint({ x: 200, z: -100 });
+  try {
+    const moved = await ObjectStore.open(path.join(directory, 'moved'), ['Sword', 'Torch']);
+    initializeQuestFeatures(new WorldStore(42), towns, caves, moved, floating);
+    const near = moved.questItemPosition(floating[0].questRef);
+    assert.ok(Math.hypot(near.x - 200, near.z + 100) < 10, `placed at ${near.x}, ${near.z}`);
+  } finally {
+    setSpawnPoint({ x: 0, z: 0 });
+  }
 
   await write([{ type: 'object', object: 7 }]);
   await assert.rejects(load, /Unknown object 7/);

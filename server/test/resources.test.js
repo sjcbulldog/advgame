@@ -88,6 +88,16 @@ test('rejects invalid manifest IDs, paths, dimensions and corrupt images', async
   assert.equal((await loadTextures(manifest)).worldDir, path.resolve('legacy'));
   await writeManifest(valid, [player], { worlddir: 'legacy' });
   await assert.rejects(() => loadTextures(manifest), /both "worldDir" and "worlddir"/);
+  await writeManifest(valid, [player]);
+  assert.deepEqual((await loadTextures(manifest)).newPlayers, { gold: 10, spawn: { x: 0, z: 0 } });
+  await writeManifest(valid, [player], { newPlayers: { gold: 0, spawn: { x: 40, z: -24 } } });
+  assert.deepEqual((await loadTextures(manifest)).newPlayers, { gold: 0, spawn: { x: 40, z: -24 } });
+  await writeManifest(valid, [player], { newplayers: { gold: 7 } });
+  assert.deepEqual((await loadTextures(manifest)).newPlayers, { gold: 7, spawn: { x: 0, z: 0 } });
+  await writeManifest(valid, [player], { newPlayers: { spawn: { x: 0, y: 0, z: 0 } } });
+  await assert.rejects(() => loadTextures(manifest), /newPlayers.spawn/);
+  await writeManifest(valid, [player], { newPlayers: { gold: -1 } });
+  await assert.rejects(() => loadTextures(manifest), /newPlayers.gold/);
   const cap = { id: 0, name: 'Cap', type: 'snowcap', image: 'textures/cap.png' };
   await writeManifest(valid, [player], { objects: [{ ...cap, id: 1 }] });
   await assert.rejects(() => loadTextures(manifest), /must have id 0/);

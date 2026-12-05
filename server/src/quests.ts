@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, validObjectLabel } from '@adv/protocol';
 import type { ObjectStore } from './objects.js';
-import { CELL, interiorOf, siteBlock, siteItems, type BuildingDef, type Site } from './buildings.js';
+import { CELL, interiorOf, siteBlock, siteItems, spawnPoint, type BuildingDef, type Site } from './buildings.js';
 import { rollAbilities } from './stats.js';
 import { log } from './logger.js';
 import { buildingSite, BUSH_LEAVES, DIRT, GRASS, LEAVES, MAX_REGIONS, naturalCaveSite, terrainHeight, WATER, WATER_LEVEL, WorldStore } from './world.js';
@@ -314,7 +314,7 @@ const MAX_BLOCK = 1000000;
 
 function constraintAnchor(world: WorldStore, constraint?: PlacementConstraint): HorizontalPosition | undefined {
   if (!constraint) return undefined;
-  if (constraint.anchor === 'spawn') return { x: 0.5, z: 0.5 };
+  if (constraint.anchor === 'spawn') { const spawn = spawnPoint(); return { x: spawn.x + 0.5, z: spawn.z + 0.5 }; }
   const town = world.getTown(constraint.anchor);
   if (town) return { x: town.x + town.width / 2, z: town.z + town.length / 2 };
   const cave = world.getCave(constraint.anchor);

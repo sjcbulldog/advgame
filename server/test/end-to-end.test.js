@@ -86,6 +86,14 @@ test('addinv console command validates syntax and grants persistent blocks and o
   assert.equal(items.length, 6);
   assert.equal(items.filter(item => item.block === 0).length, 3);
   assert.equal(items.filter(item => item.name === 'Torch').length, 3);
+  child.stdin.write(`addgold ${login}\n`);
+  await wait('Usage: addgold');
+  child.stdin.write(`addgold missing-${randomUUID()} 5\n`);
+  await wait('Add gold failed: Unknown player');
+  child.stdin.write(`addgold ${login} 25\n`);
+  await wait(`Added 25 gold to "${login}" (now 25)`);
+  child.stdin.write(`addgold ${login} 5\n`);
+  await wait(`Added 5 gold to "${login}" (now 30)`);
   const exit = once(child, 'exit');
   child.stdin.write('quit\n');
   await exit;

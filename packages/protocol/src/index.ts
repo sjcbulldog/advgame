@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { REGION_SIZE, REGION_VOLUME, EMPTY, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, type Position, type Region } from '@adv/world';
 
 export { REGION_SIZE, REGION_VOLUME, EMPTY, type Position, type Region };
-export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, BED_BASE, BED_TYPES, isBed, bedType, bedParts, bedPartner, type BedParts, CHEST_BASE, CHEST_TYPES, isChest, chestType } from '@adv/world';
+export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, BED_BASE, BED_TYPES, isBed, bedType, bedParts, bedPartner, type BedParts, CHEST_BASE, CHEST_TYPES, isChest, chestType, BLOCK_TOOLS, blockTool, type BlockTool } from '@adv/world';
 export { EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment };
 export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;

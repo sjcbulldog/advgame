@@ -44,9 +44,9 @@ Contained quest objects are placed at seed-randomized locations in the deep room
 of large caves, or toward the back of small and medium caves. They float above dry,
 walkable ground. Existing caves and their items are not moved.
 
-New players receive one torch on their first login. The initialization is saved
-with their inventory, so reconnecting, losing the torch, or respawning does not
-grant replacements. Existing players keep their inventories unchanged.
+New players start with an empty inventory, and respawning players have none either:
+everything they carried, held or wore drops where they died. Existing players keep
+their inventories unchanged on login.
 The Weapons Shop initially offers eight free, indefinitely burning torches.
 Existing saved shops receive this stock once without replacing their other items
 or replenishing torches on every restart. Players can carry a torch for light or
@@ -72,7 +72,10 @@ chest closes for anyone viewing it.
 `resources\adv.json` must declare `"version": "1.0"`; the server refuses to start
 with any other version. Its `"worldDir"` (formerly `"worlddir"`, still accepted) is the directory (created if missing, and
 resolved relative to the server's working directory when not absolute) that holds the
-world's persistent data. Every file format is documented in `world.md` at the repository root.
+world's persistent data. Its optional `"newPlayers"` (or `"newplayers"`) object sets
+the `gold` a player has when created and after each respawn (default 10) and the
+`spawn` column `{ "x", "z" }` (default 0, 0) near which new and respawning players are
+placed. Every file format is documented in `world.md` at the repository root.
 
 ```powershell
 Set-Location server
@@ -104,6 +107,10 @@ Block IDs are the `blocks[].id` values in `resources\adv.json`;
 object IDs are the `objects[].id` values, which must be 0, 1, 2, ... in array order. The command rejects
 unknown players or IDs and full inventories, saves the change immediately, and
 updates all connected sessions for that player.
+
+Use `addgold <player-login> <quantity>` to add gold to an existing account, online or
+offline. Quantity must be a positive integer, and the total may not exceed 4294967295.
+The change is saved immediately and shown in the player's connected sessions.
 
 Block and object definitions may specify `"equip": "head"`, `"hands"`, `"torso"`,
 `"trunk"`, or `"feet"` in `resources\adv.json`. Omission means Hands only.
@@ -227,7 +234,7 @@ file, including a later entry. Town buildings and object indices cannot be ancho
 `operator` is strictly `"lt"` (less than) or `"gt"` (greater than); equality does
 not qualify. `distance` is a finite, nonnegative number of blocks and may include
 fractions. Distance is horizontal straight-line distance, measured from town centers
-and cave entrances; spawn is at `(0.5, 0.5)`. For example,
+and cave entrances; spawn is the centre of the `newPlayers.spawn` column (default `(0.5, 0.5)`). For example,
 `{ "anchor": 0, "operator": "gt", "distance": 500 }` places a feature more than
 500 blocks from the town or cave with `qindex: 0`.
 
@@ -263,8 +270,9 @@ entries makes them new entries, and can create additional towns.
 
 The client also defaults to port 3847. Override `ADV_PORT` in the environment of
 both processes if needed. No server address is accepted from renderer input.
-The client finds a ground-supported spawn near `(0.5, 0.5)` horizontally on each
-login. Positions refer to player feet, not user profile fields or saved positions.
+A player without a saved position is welcomed at safe ground within 8 blocks of the
+configured spawn column; if none is available, the client finds ground near `(0.5, 0.5)`.
+Positions refer to player feet, not user profile fields.
 
 New players start without equipment. Existing inventory is retained on login;
 missing items are not replenished.
@@ -322,6 +330,14 @@ Saved regions are preserved unchanged, so deserts appear in newly generated regi
 and may meet older terrain at region boundaries. Rendering definitions are
 loaded at server startup from `resources\adv.json`, then transferred to the client
 after login. Grass, dirt, stone, and sand must have IDs 0, 1, 2, and 28 respectively.
+
+Each breakable block needs a specific held tool (shared as `blockTool` in
+`@adv/world`): a **shovel** for grass, dirt, sand and snow; a **pickaxe** for
+stone, bricks, amethyst and crystal; an **axe** for logs, leaves, planks, bush
+parts, berries and smoothwood; and a **hammer** for windows, doors, beds and
+chests. Other tools only swing. Whenever the matching tool strikes a block, the
+client throws small chips coloured from the block's texture off the struck
+face (fewer, stationary chips with reduced motion).
 Each image must be a valid 192x32 PNG in the `textures` directory next to the manifest (referenced as `textures/NAME.png`), containing six
 32x32 faces in order: top, bottom, +X, -X, +Z, -Z. Restart the server after
 changing the manifest or images. The `entities` section requires a `player` of
@@ -417,7 +433,7 @@ It requires local Electron dependencies and a configured MySQL connection.
 
 ## Player stats
 
-Each player has strength, dexterity, constitution, intelligence, wisdom and charisma (4d6 drop lowest), health and gold (start: 10), saved in `stats.json` in the world directory (cleared by `--clear`). At zero health, inventory drops at the death location and gold is lost. The respawn button returns the player to a safe location near world spawn with full health and no equipment or gold. NPC homes get abilities when a town is generated. Console command: `damage <login> <amount>`.
+Each player has strength, dexterity, constitution, intelligence, wisdom and charisma (4d6 drop lowest), health and gold (start: `newPlayers.gold`, default 10), saved in `stats.json` in the world directory (cleared by `--clear`). At zero health, inventory drops at the death location and gold is lost. The respawn button returns the player to a safe location near the configured spawn with full health, no equipment, and the configured starting gold. NPC homes get abilities when a town is generated. Console command: `damage <login> <amount>`.
 
 Players can attack other players and configured NPCs with an empty hand or a held weapon. The server
 checks the held item, cooldown, reach, and line of sight against loaded terrain;

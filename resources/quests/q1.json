@@ -51,12 +51,6 @@
             "building": "Brick House",
             "name": "Hacienda",
             "constraint": { "anchor": "spawn", "operator": "lt", "distance": 100 }
-        },
-        {
-            "type": "object",
-            "object": "Simple Sword",
-            "name": "Excalibur Sword",
-            "constraint": { "anchor": "spawn", "operator": "lt", "distance": 10 }
         }
     ],
     "steps": [

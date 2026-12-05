@@ -1,6 +1,10 @@
 {
     "version": "1.0",
     "worldDir": "../world",
+    "newPlayers": {
+        "gold": 0,
+        "spawn": { "x": 0, "z": 0 }
+    },
     "blocks": [
         { "id": 0, "name": "grass", "image": "textures/grass.png" },
         { "id": 1, "name": "dirt", "image": "textures/dirt.png" },

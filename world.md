@@ -39,6 +39,7 @@ use both spellings of the same field:
 | Preferred | Deprecated | Where |
 | --- | --- | --- |
 | `worldDir` | `worlddir` | `adv.json` |
+| `newPlayers` | `newplayers` | `adv.json` |
 | `name` | `Name` | quest file top level |
 | `roads` | `road` | quest `town` entries |
 | `building` | `id` | quest `building` init entries and town `buildings` entries |
@@ -53,6 +54,7 @@ At most 64 KiB. The server loads it from `resources/adv.json` at startup.
 {
     "version": "1.0",
     "worldDir": "../world",
+    "newPlayers": { "gold": 0, "spawn": { "x": 0, "z": 0 } },
     "blocks": [ ... ],
     "entities": [ ... ],
     "objects": [ ... ],
@@ -65,6 +67,7 @@ At most 64 KiB. The server loads it from `resources/adv.json` at startup.
 | --- | --- | --- |
 | `version` | string | Must be `"1.0"`; the server refuses any other value. |
 | `worldDir` | string | Directory for saved world data. Relative paths resolve against the **server's working directory** (the server normally runs in `server/`, so `../world` is the repository's `world/`). Created if missing. |
+| `newPlayers` | object | Optional. `gold`: integer 0–4294967295 a player has when first created and again after every respawn (default 10). `spawn`: `{ "x", "z" }` integer block column, each within ±1000000 (default `0, 0`); new players and respawning players are placed on the nearest safe ground within 8 blocks of it, at whatever height the terrain has. No other keys are allowed. Generated buildings keep clear of the spawn and quest constraints with anchor `"spawn"` measure from it. |
 | `blocks` | array, 1–64 | Block definitions. |
 | `entities` | array, 1–64 | Player, NPC and mob definitions. |
 | `objects` | array, 0–64 | Item definitions (optional). |
@@ -152,7 +155,7 @@ Some entity names have built-in roles:
 | --- | --- | --- |
 | `id` | integer | **Must equal the object's position in the array** (0, 1, 2, ...). Numeric object references, the `addinv object` console command and the network protocol use this id. |
 | `name` | string | Unique. Saved items record their definition by this name, so renaming an object orphans saved copies. |
-| `type` | string | One of `sword`, `axe`, `shovel`, `pickaxe`, `hammer`, `door`, `sign`, `snowcap`, `torch`, `bed`, `chest`. Determines behaviour (tools, placement, containers). |
+| `type` | string | One of `sword`, `axe`, `shovel`, `pickaxe`, `hammer`, `door`, `sign`, `snowcap`, `torch`, `bed`, `chest`. Determines behaviour (tools, placement, containers). Tools break blocks by fixed block ID: shovel — grass, dirt, sand, snow; pickaxe — stone, bricks, amethyst, crystal; axe — log, leaves, planks, bush parts, berries, smoothwood; hammer — windows, doors, beds, chests. |
 | `image` | string | `textures/<file>.png`, 32x32 icon. |
 | `equip` | string | Optional equipment slot (as for blocks). |
 | `weapon` | object | Optional; makes the object a weapon. |
@@ -311,7 +314,7 @@ Labels (`name` on objects) are 1–128 characters without control characters.
 { "anchor": "spawn", "operator": "gt", "distance": 500 }
 ```
 
-`anchor` is `"spawn"` (block 0.5, 0.5) or the `qindex` of a town, cave or standalone building
+`anchor` is `"spawn"` (the centre of the `newPlayers.spawn` column, default 0.5, 0.5) or the `qindex` of a town, cave or standalone building
 in the same file (it may come later in the file). `operator` is `lt` or `gt` (strict);
 `distance` is a non-negative horizontal distance in blocks, measured from the town centre, cave
 entrance or spawn. Cycles, unknown anchors and anchors that are not towns, caves or buildings
@@ -383,7 +386,7 @@ The empty (air) block is a reserved id from `packages/world`.
 
 | File | Shape |
 | --- | --- |
-| `objects.json` | `{ nextId, placed: string[], held: { [userId]: objectId }, equipped: { [userId]: { head, hands, torso, trunk, feet } }, initializedPlayers: string[], objects: Item[] }`. An `Item` has `id` and either `name` (object definition name) or `block` (block id), an optional `label` and `questRef`, and exactly one location: `x, y, z` (floating), `userId` (inventory), `npcHome` + `npcSlot` (NPC stock) or `chest` (`"x,y,z"` of the chest). |
+| `objects.json` | `{ nextId, placed: string[], held: { [userId]: objectId }, equipped: { [userId]: { head, hands, torso, trunk, feet } }, objects: Item[] }`. Older saves may also contain `initializedPlayers`, which is ignored. An `Item` has `id` and either `name` (object definition name) or `block` (block id), an optional `label` and `questRef`, and exactly one location: `x, y, z` (floating), `userId` (inventory), `npcHome` + `npcSlot` (NPC stock) or `chest` (`"x,y,z"` of the chest). |
 | `players.json` | `{ [userId]: { x, y, z, heading } }` |
 | `stats.json` | `{ [userId]: { strength, dexterity, constitution, intelligence, wisdom, charisma, health, maxHealth, gold, xp } }` |
 | `quests.json` | `{ version: 1, players: [{ user, current?, steps: [[questKey, stepIndex], ...] }] }` |

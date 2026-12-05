@@ -34,6 +34,12 @@
                 { "building": "Brick House", "name": "Tom's House" },
                 { "building": "Brick House", "name": "Bill's House" }
             ]
+        },
+        {
+            "type": "object",
+            "object": "Simple Sword",
+            "name": "Excalibur Sword",
+            "constraint": { "anchor": "spawn", "operator": "gt", "distance": 1000 }
         }
     ],
     "steps": [

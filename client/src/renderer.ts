@@ -16,7 +16,8 @@ import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, Npc
 import { Sky, DAY_SECONDS } from './sky.js';
 import { CaveLighting } from './cave-lighting.js';
 import { TorchLighting } from './torch-lighting.js';
-import { isTorch, isChest, EQUIPMENT_SLOTS, emptyEquipment } from '@adv/world';
+import { isTorch, isChest, EQUIPMENT_SLOTS, emptyEquipment, blockTool } from '@adv/world';
+import { BlockParticles } from './block-particles.js';
 import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
@@ -120,6 +121,7 @@ heldScene.add(heldLight);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 180);
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 const combatEffects = new CombatEffects(scene, () => motionPreference.matches);
+const blockParticles = new BlockParticles(scene, () => motionPreference.matches);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x000000, 0);
@@ -244,6 +246,7 @@ let inventory: InventoryData[] = [];
 let nonSolid = new Set<number>();
 // Doors and snowcaps are placed against a block face with the held item.
 let placeableDefs = new Set<number>();
+let toolDefs = new Map<number, string>();
 let torchDefs = new Set<number>();
 let walking = false;
 const regions = new Map<string, { position: WorldPosition; data: RegionData; mesh: THREE.Mesh }>();
@@ -614,6 +617,7 @@ form.addEventListener('submit', async event => {
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
     placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' || object.type === 'bed' || object.type === 'chest' ? [index] : []));
     signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
+    toolDefs = new Map(result.objects.map((object, index) => [index, object.type] as [number, string]));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
     bearMaterials = loadedBear;
@@ -774,7 +778,8 @@ window.adv.onStatus(message => {
     respawnError.hidden = true;
     if (deathScreen) deathScreen.hidden = true;
     document.exitPointerLock();
-    if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
+    blockParticles.clear();
+  if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     doorViews?.dispose();
     doorViews = undefined;
     chestLids?.dispose();
@@ -1206,6 +1211,12 @@ renderer.domElement.addEventListener('mousedown', event => {
   if (isPlaceableHeld) {
     if (face.before) void window.adv.place(face.before, heldId, face.block).catch(() => undefined);
   } else {
+    const type = terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY;
+    if (held && blockTool(type) !== undefined && toolDefs.get(held.def) === blockTool(type)) {
+      const normal = face.before ? { x: face.before.x - face.block.x, y: face.before.y - face.block.y, z: face.before.z - face.block.z } :
+        { x: 0, y: 1, z: 0 };
+      blockParticles.burst(face.block, normal, atlas?.palettes?.get(type));
+    }
     void window.adv.hit(face.block, heldId).catch(() => undefined);
   }
 });
@@ -1548,6 +1559,7 @@ renderer.setAnimationLoop((time) => {
   updateFirstPersonCamera(camera, position, heading, pitch);
   if (connected) {
     combatEffects.update(dt);
+    blockParticles.update(dt);
     updateDamageDirection();
   }
   const worldTime = (timeBase + (time - timeAt) / 1000) % DAY_SECONDS;

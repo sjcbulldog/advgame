@@ -16,6 +16,7 @@ import type { BearSpawnStore } from './bear-spawns.js';
 import type { GoldStore } from './gold.js';
 import { BearCombat, bearCanStand, moveBear, planBear } from './bear-combat.js';
 import { findRespawn } from './respawn.js';
+import { spawnPoint } from './buildings.js';
 import type { CombatJournal } from './combat-journal.js';
 import { clearCombatSight } from './combat-geometry.js';
 import { CombatRecovery, FISTS, resolveAttack, splitXp } from './combat.js';
@@ -49,6 +50,8 @@ interface Options {
   snakeSpawns?: BearSpawnStore;
   scorpionSpawns?: BearSpawnStore;
   gold?: GoldStore;
+  // Column new and respawning players are placed near; defaults to the world-generation spawn point.
+  spawn?: { x: number; z: number };
   saveWorld?: () => Promise<void>;
   port?: number;
   textures: { blocks: BlockTexture[]; entities: (EntityTexture & { combat?: CombatEntity })[]; objects?: CombatObjectTexture[] };
@@ -62,6 +65,7 @@ export async function startServer(options: Options): Promise<{
   syncTime(): void;
   damage(login: string, amount: number): Promise<number | undefined>;
   addInventory(userId: string, kind: 'block' | 'object', id: number, quantity?: number): Promise<void>;
+  addGold(userId: string, amount: number): Promise<number>;
   close(): Promise<void>;
 }> {
   const sockets = new Set<Socket>();
@@ -183,8 +187,9 @@ export async function startServer(options: Options): Promise<{
       else socket.write(data);
     }
   };
+  const spawnColumn = options.spawn ?? spawnPoint();
   const spawn = () => findRespawn(p => options.world.getBlock(p), solid,
-    (x, z) => terrainHeight(x, z, options.world.seed));
+    (x, z) => terrainHeight(x, z, options.world.seed), spawnColumn);
   // An object released at (x, y, z) falls until something solid is below it.
   const land = (x: number, y: number, z: number) => {
     for (let i = 0; i < 256; i++) {
@@ -398,15 +403,10 @@ export async function startServer(options: Options): Promise<{
                 try { saved = await options.positions?.load(user.id) ?? null; } catch { /* Start at the default position. */ }
                 await Promise.all(transitions);
                 if (socket.destroyed || state !== 'authenticating' || failed || closing) return;
-                if (options.objects) {
-                  const torch = objectDefs.findIndex(object => object.type === 'torch');
-                  options.objects.initializePlayer(user.id, torch < 0 ? undefined : torch, Boolean(saved || options.stats?.has(user.id)));
-                  await options.objects.save();
-                  await Promise.all(transitions);
-                  if (socket.destroyed || state !== 'authenticating' || failed || closing) return;
-                }
                 // A respawn could have changed the position while authentication was waiting.
                 saved = options.positions?.get?.(user.id) ?? saved;
+                // A player without a saved position starts on safe ground near the spawn point.
+                if (!saved) try { saved = spawn() ?? null; } catch { /* The client finds ground near the origin. */ }
                 state = 'ready';
                 players.set(socket, { userId: user.id, login: credentials.login, state: saved ?? undefined, unsaved: false, moveOrder: 0 });
                 recovery.connected(user.id, Date.now());
@@ -1487,6 +1487,23 @@ export async function startServer(options: Options): Promise<{
       }, () => {
         for (const [socket, player] of players) if (player.userId === userId) objectSenders.get(socket)?.();
       });
+    },
+    // Adds gold to a player (by user id), online or not, and refreshes their clients' stats.
+    async addGold(userId, amount) {
+      const stats = options.stats;
+      if (closing || failed) throw new Error('Server is shutting down or unavailable');
+      if (!stats) throw new Error('Player stats are unavailable');
+      if (!userId) throw new Error('Unknown player');
+      if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('Quantity must be a positive integer');
+      let total = 0;
+      await transition(save => {
+        if (!stats.addGold(userId, amount)) throw new Error('Gold would exceed the maximum of 4294967295');
+        total = stats.get(userId).gold;
+        save(stats.save());
+      }, () => {
+        for (const [socket, player] of players) if (player.userId === userId) statsSenders.get(socket)?.();
+      });
+      return total;
     },
     // Hurts an online player (by login); returns their remaining health, or undefined when not online.
     async damage(login: string, amount: number): Promise<number | undefined> {

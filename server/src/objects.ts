@@ -8,11 +8,8 @@ import type { CombatJournal } from './combat-journal.js';
 // Object types the program knows how to handle; adv.json objects must use one of them.
 export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch', 'bed', 'chest']);
 
-// The tool type needed to break each kind of block; other blocks cannot be mined.
-export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [AMETHYST, 'pickaxe'], [CRYSTAL, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'], [SNOW, 'shovel'],
-  ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer']),
-  ...Array.from({ length: BED_TYPES }, (_, i): [number, string] => [BED_BASE + i, 'hammer']),
-  ...Array.from({ length: CHEST_TYPES }, (_, i): [number, string] => [CHEST_BASE + i, 'hammer'])]);
+// The tool type needed to break each kind of block; other blocks cannot be mined. Shared with the client.
+export { BLOCK_TOOLS } from '@adv/protocol';
 
 const FILE = 'objects.json';
 // Objects this close to a player (in blocks) fly to them at this speed (blocks per second); the client animates the same motion.
@@ -29,7 +26,6 @@ export class ObjectStore {
   private readonly placed = new Set<string>();
   private readonly held = new Map<string, number>();
   private readonly equipped = new Map<string, Partial<Equipment>>();
-  private readonly initializedPlayers = new Set<string>();
   private readonly attracted = new Map<number, { since: number; delay: number }>();
   private nextId = 1;
   private writing: Promise<void> = Promise.resolve();
@@ -62,12 +58,6 @@ export class ObjectStore {
           ...(block === undefined && typeof object.questRef === 'string' && object.questRef.length > 0 && object.questRef.length <= 1024 ? { questRef: object.questRef } : {}), ...where });
         store.nextId = Math.max(store.nextId, object.id + 1);
       }
-      if (Array.isArray(data.initializedPlayers)) {
-        for (const id of data.initializedPlayers) if (typeof id === 'string') store.initializedPlayers.add(id);
-      } else {
-        for (const object of store.objects.values()) if (object.userId !== undefined) store.initializedPlayers.add(object.userId);
-        for (const id of store.held.keys()) store.initializedPlayers.add(id);
-      }
       for (const [userId, slots] of Object.entries(data.equipped ?? {})) {
         if (!slots || typeof slots !== 'object') continue;
         for (const slot of EQUIPMENT_SLOTS) {
@@ -83,16 +73,6 @@ export class ObjectStore {
   }
 
   private change(): void { this.revision++; this.dirty = true; }
-
-  initializePlayer(userId: string, torch: number | undefined, existing: boolean): void {
-    if (this.initializedPlayers.has(userId)) return;
-    if (!existing && torch !== undefined) {
-      if (this.inventory(userId).length >= MAX_INVENTORY) throw new Error('Inventory is full');
-      if (!this.createItem(torch, { userId })) throw new Error('Could not create starting torch');
-    }
-    this.initializedPlayers.add(userId);
-    this.change();
-  }
 
   private def(object: Stored): number {
     return object.block !== undefined ? BLOCK_DEF | object.block : this.names.indexOf(object.name);
@@ -460,7 +440,7 @@ export class ObjectStore {
     if (!this.dirty) return this.writing;
     this.dirty = false;
     const snapshot = JSON.stringify({ nextId: this.nextId, placed: [...this.placed], held: Object.fromEntries(this.held),
-      equipped: Object.fromEntries(this.equipped), initializedPlayers: [...this.initializedPlayers], objects: [...this.objects.values()] });
+      equipped: Object.fromEntries(this.equipped), objects: [...this.objects.values()] });
     if (this.journal) {
       this.writing = this.journal.write({ file: FILE, data: Buffer.from(snapshot) }).catch(error => { this.dirty = true; throw error; });
       return this.writing;

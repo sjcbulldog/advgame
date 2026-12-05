@@ -17,7 +17,7 @@ import { BearSpawnStore } from '../dist/bear-spawns.js';
 import { GoldStore } from '../dist/gold.js';
 import { PlayerPositions } from '../dist/positions.js';
 import { loadTextures } from '../dist/resources.js';
-import { mkdir, mkdtemp, writeFile, rm, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { CombatTargetKind, encodeCombatTarget, decodeCombatResult, decodeCombatEvent, decodeCombatHealth, decodeGoldDrops, decodeProgression } from '@adv/protocol';
@@ -908,7 +908,8 @@ test('requires authentication and handles concurrent independent clients', { tim
     assert.equal(response.opcode, Opcode.Region);
     assert.deepEqual(decodeRegion(response.body), world.getRegion({ x: -1, y: 0, z: 2 }));
   }));
-  assert.equal(world.size, 1);
+  // The requested region plus the spawn region generated to place the new player.
+  assert.equal(world.size, 2);
   for (const p of peers) {
     p.socket.write(frame(Opcode.GetActors, 5, encodePosition({ x: 0, y: 0, z: 0 })));
     const response = await p.next();
@@ -918,7 +919,7 @@ test('requires authentication and handles concurrent independent clients', { tim
     assert.equal(bears.opcode, Opcode.Bears);
     assert.deepEqual(decodeActors(bears.body), []);
   }
-  assert.equal(world.size, 1);
+  assert.equal(world.size, 2);
 });
 
 test('bear snapshots require the configured bear entity', { timeout: 10000 }, async t => {
@@ -1003,7 +1004,7 @@ test('relays player positions to other clients and persists the last position', 
   const bob = await login('bob');
   assert.deepEqual(bob.welcome.state, saved.get('2'));
   const alice = await login('alice');
-  assert.equal(alice.welcome.state, undefined);
+  assert.deepEqual({ x: alice.welcome.state.x, z: alice.welcome.state.z }, { x: 0.5, z: 0.5 });
   const moved = { x: 1.5, y: 2, z: 3.5, heading: 0.5, walking: true };
   alice.p.socket.write(frame(Opcode.Move, 4, encodePlayerState(moved)));
   for (;;) {
@@ -1154,26 +1155,53 @@ test('sand can be mined with a shovel and collected as a sand block', { timeout:
   }
 });
 
-test('new players receive one torch only once, including concurrent logins and restarts', { timeout: 10000 }, async t => {
+test('stone and bricks need a pickaxe; a shovel cannot break them', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-pickaxe-'));
+  let service;
+  t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
+  await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
+    nextId: 3, objects: [{ id: 1, name: 'shovel', userId: '1' }, { id: 2, name: 'pickaxe', userId: '1' }]
+  }));
+  const objects = await ObjectStore.open(dir, ['shovel', 'pickaxe'], ['shovel', 'pickaxe']);
+  const world = new WorldStore(7);
+  const at = { x: 0, y: 40, z: 0 };
+  world.setBlock({ ...at, y: 39 }, 2);
+  world.setBlock(at, 11);
+  service = await startServer({
+    world, objects, port: 0, authenticate: auth,
+    textures: { ...textures, objects: [
+      { name: 'shovel', type: 'shovel', png: Buffer.from([8]) },
+      { name: 'pickaxe', type: 'pickaxe', png: Buffer.from([9]) }
+    ] }
+  });
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  assert.equal((await p.next()).opcode, Opcode.Welcome);
+  p.socket.write(frame(Opcode.Move, 4, encodePlayerState({ x: 2.5, y: 40, z: 0.5, heading: 0, walking: false })));
+  const hit = item => frame(Opcode.Hit, 5, encodeHit({ ...at, item }));
+  for (let i = 0; i < HITS_TO_BREAK + 2; i++) p.socket.write(hit(1));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(world.getBlock(at), 11);
+  for (let i = 0; i < HITS_TO_BREAK; i++) p.socket.write(hit(2));
+  for (;;) {
+    const message = await p.next();
+    if (message.opcode === Opcode.BlockChange) break;
+  }
+  assert.equal(world.getBlock(at), EMPTY);
+});
+
+test('players keep their inventory on login and new players start with none', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-starter-'));
   let service;
   t.after(async () => { await service?.close(); await rm(dir, { recursive: true, force: true }); });
-  const definitions = [
-    { name: 'sword', type: 'sword' }, { name: 'axe', type: 'axe' }, { name: 'shovel', type: 'shovel' },
-    { name: 'pickaxe', type: 'pickaxe' }, { name: 'hammer', type: 'hammer' },
-    { name: 'other sword', type: 'sword' }, { name: 'door', type: 'door' }, { name: 'torch', type: 'torch' }
-  ];
+  const definitions = [{ name: 'sword', type: 'sword' }, { name: 'door', type: 'door' }, { name: 'torch', type: 'torch' }];
   await writeFile(path.join(dir, 'objects.json'), JSON.stringify({
-    nextId: 3, objects: [{ id: 1, name: 'sword', userId: '1' }, { id: 2, name: 'door', userId: '1' }]
+    nextId: 3, initializedPlayers: ['1'], objects: [{ id: 1, name: 'sword', userId: '1' }, { id: 2, name: 'door', userId: '1' }]
   }));
   const objects = await ObjectStore.open(dir, definitions.map(item => item.name), definitions.map(item => item.type));
-  const stats = await PlayerStatsStore.open(dir);
-  stats.get('3');
-  await stats.save();
+  const stats = await PlayerStatsStore.open(dir, () => 0.5, undefined, 4);
   service = await startServer({
     world: new WorldStore(7), port: 0, objects, stats,
-    positions: { load: async id => id === '4' ? { x: 0.5, y: 40, z: 0.5, heading: 0, walking: false } : null,
-      save: async () => {} },
     authenticate: async login => ({ id: login, displayName: login }),
     textures: { ...textures, objects: definitions.map(item => ({ ...item, png: Buffer.from([8]) })) }
   });
@@ -1187,29 +1215,25 @@ test('new players receive one torch only once, including concurrent logins and r
     }
   };
   const existing = await login('1');
-  assert.deepEqual(existing.inventory.map(item => item.def).sort((a, b) => a - b), [0, 6]);
+  assert.deepEqual(existing.inventory.map(item => item.def).sort((a, b) => a - b), [0, 1]);
   const fresh = await login('2');
-  assert.deepEqual(fresh.inventory.map(item => item.def), [7]);
-  assert.deepEqual((await login('2')).inventory, fresh.inventory);
-  assert.deepEqual((await login('3')).inventory, [], 'existing players with empty inventories are not restocked');
-  assert.deepEqual((await login('4')).inventory, [], 'saved positions also identify legacy players');
-  const concurrent = await Promise.all([login('5'), login('5')]);
-  assert.deepEqual(concurrent[0].inventory, concurrent[1].inventory);
-  assert.deepEqual(concurrent[0].inventory.map(item => item.def), [7]);
-  const again = await login('1');
-  assert.deepEqual(again.inventory, existing.inventory);
-  assert.equal(objects.drop('1', existing.inventory.find(item => item.def === 0).id, { x: 0, y: 1, z: 0 }), true);
-  const replenished = await login('1');
-  assert.deepEqual(replenished.inventory.map(item => item.def), [6]);
-  assert.ok(objects.drop('2', fresh.inventory[0].id, { x: 0, y: 40, z: 0 }));
-  assert.deepEqual((await login('2')).inventory, []);
+  assert.deepEqual(fresh.inventory, []);
+  assert.equal(stats.get('2').gold, 4);
+  // addGold works for online and offline players and refreshes the online player's stats.
+  assert.equal(await service.addGold('2', 6), 10);
+  for (;;) {
+    const message = await fresh.p.next();
+    if (message.opcode === Opcode.Stats && decodeStats(message.body).gold === 10) break;
+  }
+  assert.equal(await service.addGold('9', 3), 7);
+  await assert.rejects(() => service.addGold('2', 0), /positive integer/);
+  await assert.rejects(() => service.addGold('2', 0xffffffff), /maximum/);
+  assert.equal(stats.get('2').gold, 10);
   await service.close();
-  const restored = await ObjectStore.open(dir, definitions.map(item => item.name), definitions.map(item => item.type));
-  service = await startServer({ world: new WorldStore(7), port: 0, objects: restored,
-    authenticate: async login => ({ id: login, displayName: login }),
-    textures: { ...textures, objects: definitions.map(item => ({ ...item, png: Buffer.from([8]) })) } });
-  assert.deepEqual((await login('2')).inventory, [], 'losing the torch never grants a replacement after restart');
-  assert.deepEqual((await login('5')).inventory, concurrent[0].inventory);
+  service = undefined;
+  const saved = JSON.parse(await readFile(path.join(dir, 'objects.json'), 'utf8'));
+  assert.equal(saved.objects.filter(item => item.userId === '2').length, 0);
+  assert.equal((await PlayerStatsStore.open(dir)).get('9').gold, 7);
 });
 
 test('objects within two blocks are collected after their flight time, farther ones are not', async t => {
@@ -2088,7 +2112,7 @@ test('player death and respawn persist drops, gold, position and synchronize dup
 test('legacy dead players drop retained inventory when they respawn', { timeout: 15000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-legacy-respawn-'));
   const journal = await CombatJournal.open(dir);
-  const stats = await PlayerStatsStore.open(dir, () => 0.5, journal);
+  const stats = await PlayerStatsStore.open(dir, () => 0.5, journal, 25);
   const objects = await ObjectStore.open(dir, ['sword'], ['sword'], journal);
   const positions = await PlayerPositions.open(dir, journal);
   const death = { x: 20.5, y: 40, z: 20.5, heading: 0, walking: false };
@@ -2104,8 +2128,24 @@ test('legacy dead players drop retained inventory when they respawn', { timeout:
   p.socket.write(frame(Opcode.Respawn, 4));
   while ((await p.next()).opcode !== Opcode.Respawned) {}
   assert.deepEqual(objects.questItemLocation('legacy-quest'), { x: 20.5, z: 20.5 });
-  assert.equal(stats.get('1').gold, 0);
+  // Respawning restores the configured new-player gold.
+  assert.equal(stats.get('1').gold, 25);
   assert.equal(objects.inventory('1').length, 0);
+});
+
+test('new players start with the configured gold near the configured spawn column', { timeout: 15000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'adv-new-player-'));
+  const stats = await PlayerStatsStore.open(dir, () => 0.5, undefined, 3);
+  const spawn = { x: 40, z: -24 };
+  const service = await startServer({ world: new WorldStore(7), stats, spawn, port: 0, authenticate: auth, textures });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  const p = await peer(service.port);
+  p.socket.write(frame(Opcode.Login, 1, encodeLogin('alice', 'correct')));
+  let message;
+  while ((message = await p.next()).opcode !== Opcode.Welcome) {}
+  const { state } = decodeWelcome(message.body);
+  assert.ok(Math.abs(state.x - 40.5) <= 8 && Math.abs(state.z + 23.5) <= 8, `spawned at ${state.x}, ${state.z}`);
+  assert.equal(stats.get('1').gold, 3);
 });
 
 test('a failed player-death transaction stops gameplay and replays all death files', { timeout: 15000 }, async t => {

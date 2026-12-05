@@ -20,6 +20,9 @@ export declare const CHEST_BASE = 45;
 export declare const CHEST_TYPES = 4;
 export declare function isChest(type: number): boolean;
 export declare function chestType(face: number): number;
+export type BlockTool = 'shovel' | 'axe' | 'pickaxe' | 'hammer';
+export declare const BLOCK_TOOLS: ReadonlyMap<number, BlockTool>;
+export declare function blockTool(type: number): BlockTool | undefined;
 
 export interface Position {
   x: number;

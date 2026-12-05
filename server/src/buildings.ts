@@ -30,7 +30,18 @@ export interface Site { def: BuildingDef; x: number; z: number; level: number; w
 export type Ground = (x: number, z: number, seed: number) => number;
 
 let defs: BuildingDef[] = [];
+let spawn = { x: 0, z: 0 };
 const sites = new Map<string, Site | null>();
+
+// The new-player spawn column; generated buildings keep clear of it and quest constraints can anchor to it.
+export function setSpawnPoint(point: { x: number; z: number }): void {
+  spawn = { x: point.x, z: point.z };
+  sites.clear();
+}
+
+export function spawnPoint(): { x: number; z: number } {
+  return { ...spawn };
+}
 
 export function setBuildings(definitions: BuildingDef[]): void {
   defs = definitions;
@@ -279,8 +290,8 @@ function planSite(cx: number, cz: number, seed: number, ground: Ground): Site | 
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const x = cx * CELL + TREE_MARGIN + mix(cx, cz, seed, 2 + attempt * 2) % room(def.width);
     const z = cz * CELL + TREE_MARGIN + mix(cx, cz, seed, 3 + attempt * 2) % room(def.length);
-    if (x - TREE_MARGIN <= SPAWN_CLEARANCE && x + def.width + TREE_MARGIN > -SPAWN_CLEARANCE &&
-        z - TREE_MARGIN <= SPAWN_CLEARANCE && z + def.length + TREE_MARGIN > -SPAWN_CLEARANCE) continue;
+    if (x - TREE_MARGIN <= spawn.x + SPAWN_CLEARANCE && x + def.width + TREE_MARGIN > spawn.x - SPAWN_CLEARANCE &&
+        z - TREE_MARGIN <= spawn.z + SPAWN_CLEARANCE && z + def.length + TREE_MARGIN > spawn.z - SPAWN_CLEARANCE) continue;
     let min = Infinity, max = -Infinity;
     for (let dz = -LEVEL_MARGIN; dz < def.length + LEVEL_MARGIN; dz++) {
       for (let dx = -LEVEL_MARGIN; dx < def.width + LEVEL_MARGIN; dx++) {

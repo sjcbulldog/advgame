@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { World, BED_BASE, isBed, bedType, bedParts, bedPartner } from '../index.js';
+import { World, BED_BASE, isBed, bedType, bedParts, bedPartner, blockTool } from '../index.js';
 
 test('bed blocks encode head, axis and head direction and find their other half', () => {
   const foot = bedType(false, 1, true), head = bedType(true, 1, true);
@@ -44,4 +44,15 @@ test('rejects invalid coordinates, types and serialized data', () => {
   assert.throws(() => world.set(0, 0, 0, -1), TypeError);
   assert.throws(() => World.fromJSON({ blocks: [null] }), TypeError);
   assert.throws(() => World.fromJSON({}), TypeError);
+});
+
+test('blocks name the tool that breaks them', () => {
+  assert.equal(blockTool(0), 'shovel');
+  assert.equal(blockTool(28), 'shovel');
+  assert.equal(blockTool(2), 'pickaxe');
+  assert.equal(blockTool(11), 'pickaxe');
+  assert.equal(blockTool(3), 'axe');
+  assert.equal(blockTool(12), 'hammer');
+  assert.equal(blockTool(BED_BASE), 'hammer');
+  assert.equal(blockTool(5), undefined);
 });
