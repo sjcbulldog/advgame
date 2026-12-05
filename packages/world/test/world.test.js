@@ -1,6 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { World } from '../index.js';
+import { World, BED_BASE, isBed, bedType, bedParts, bedPartner } from '../index.js';
+
+test('bed blocks encode head, axis and head direction and find their other half', () => {
+  const foot = bedType(false, 1, true), head = bedType(true, 1, true);
+  assert.deepEqual([foot, head], [BED_BASE + 6, BED_BASE + 7]);
+  assert.deepEqual(bedParts(head), { head: true, axis: 1, headPositive: true });
+  assert.deepEqual(bedPartner(foot, { x: 3, y: 4, z: 5 }), { x: 3, y: 4, z: 6 });
+  assert.deepEqual(bedPartner(head, { x: 3, y: 4, z: 6 }), { x: 3, y: 4, z: 5 });
+  assert.deepEqual(bedPartner(bedType(false, 0, false), { x: 3, y: 4, z: 5 }), { x: 2, y: 4, z: 5 });
+  assert.equal(isBed(BED_BASE - 1), false);
+  assert.equal(isBed(BED_BASE + 8), false);
+});
 
 test('stores, replaces and removes blocks at integer coordinates', () => {
   const world = new World().set(-1, 0, 3, 0).set(1, 0, 3, 2);

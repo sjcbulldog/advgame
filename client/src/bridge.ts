@@ -25,6 +25,8 @@ export interface SignData extends WorldPosition { id: number; face: number; widt
 export interface ObjectLabelData { id: number; text: string }
 export interface NpcSayData { npc: number; offer: boolean; text: string }
 export interface NpcInventoryData { npc: number; items: { id: number; def: number; cost: number; name: string }[] }
+// The contents of an open chest; open is false once the chest is gone and its panel should close.
+export interface ChestData extends WorldPosition { open: boolean; items: { id: number; def: number; label?: string }[] }
 export interface QuestData { id: number; name: string; active: boolean; completed: boolean; step: string; progress: number; target?: { x: number; z: number }; recentSteps?: string[] }
 export interface LoginResult {
   displayName: string;
@@ -53,6 +55,8 @@ export interface AdvBridge {
   takeNpcItem(npc: number): Promise<void>;
   buyNpcItem(npc: number, item: number): Promise<void>;
   giveNpcItem(npc: number, item: number): Promise<void>;
+  chestPut(chest: WorldPosition, item: number): Promise<void>;
+  chestTake(chest: WorldPosition, item: number): Promise<void>;
   selectQuest(id: number): Promise<void>;
   endTalk(npc: number): Promise<void>;
   drop(item: number): Promise<void>;
@@ -71,6 +75,7 @@ export interface AdvBridge {
   onNpcSay(callback: (say: NpcSayData) => void): () => void;
   onEndTalk(callback: (npc: number) => void): () => void;
   onNpcInventory(callback: (inventory: NpcInventoryData) => void): () => void;
+  onChestContents(callback: (chest: ChestData) => void): () => void;
   onQuests(callback: (quests: QuestData[]) => void): () => void;
   onWorldObjects(callback: (objects: ObjectData[]) => void): () => void;
   onInventory(callback: (items: InventoryData[]) => void): () => void;

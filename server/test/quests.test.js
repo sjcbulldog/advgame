@@ -20,7 +20,7 @@ test('real quest creates every building and connected roads on a common level, o
   const quests = resources.quests.filter(entry => entry.name === 'Collinsville');
   const quest = quests[0];
   assert.equal(quest.name, 'Collinsville');
-  assert.equal(quest.buildings.length, 4);
+  assert.equal(quest.buildings.length, 5);
   assert.ok(quest.buildings.some(building => building.name === 'Weapons Shop'));
 
   const world = new WorldStore(42);
@@ -204,7 +204,109 @@ test('placement constraints resolve forward town/cave qindices locally and rejec
   await write('a.json', [{ ...town, constraint }, { ...cave, constraint: { ...constraint, anchor: 7 } }]);
   await assert.rejects(load, /Cyclic placement/);
   await write('a.json', [{ ...town, constraint }]);
-  await assert.rejects(() => load(['a.json', 'b.json']), /anchor must name a town or cave/);
+  await assert.rejects(() => load(['a.json', 'b.json']), /anchor must name a town, cave or building/);
+});
+
+test('a standalone quest building is placed alone with its NPC, constraint and find/give targets', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-building-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const shop = { id: 2, type: 'house', name: 'Shop', width: 7, length: 7, height: 3, sides: 6, floor: 6, roof: 6, npc: 'shopkeeper' };
+  const hut = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const building = { type: 'building', building: 'Shop', name: 'Hacienda', qindex: 4,
+    contains: { object: 'Sword', qindex: 5 }, constraint: { anchor: 'spawn', operator: 'lt', distance: 100 } };
+  const town = { type: 'town', name: 'Nearby', road: ['stone'], buildings: [{ id: 1 }],
+    constraint: { anchor: 4, operator: 'lt', distance: 200 } };
+  const write = (init, steps = []) => writeFile(path.join(directory, 'a.json'), JSON.stringify({ init, steps }));
+  const load = async () => {
+    const definitions = [], caves = [];
+    const towns = await loadQuests(directory, ['a.json'], [shop, hut], new Map([['stone', 2]]), ['Sword'], definitions, caves);
+    return { towns, definitions, caves };
+  };
+  await write([town, building], [{ type: 'find', target: 4 }, { type: 'get-object', object: 5 },
+    { type: 'give-object', building: 4, object: 5 }]);
+  const { towns, definitions, caves } = await load();
+  const [nearby, hacienda] = towns;
+  assert.equal(hacienda.standalone, true);
+  assert.deepEqual(hacienda.roads, []);
+  assert.equal(nearby.constraint.anchor, hacienda.key);
+  assert.deepEqual(definitions[0].steps.map(step => [step.type, step.target]), [
+    ['find', hacienda.key], ['get-object', hacienda.buildings[0].contains.questRef], ['give-object', hacienda.buildings[0].questRef]]);
+  assert.equal(definitions[0].steps[0].text, 'Find Hacienda');
+
+  setBuildings([]);
+  const world = new WorldStore(42);
+  const objects = await ObjectStore.open(directory, ['Sword']);
+  const created = initializeQuestFeatures(world, towns, caves, objects);
+  assert.deepEqual(created.towns.map(site => site.name), ['Hacienda', 'Nearby']);
+  const site = world.getTown(hacienda.key);
+  assert.deepEqual([site.width, site.length], [shop.width + 4, shop.length + 7]);
+  assert.ok(Math.hypot(site.x + site.width / 2 - 0.5, site.z + site.length / 2 - 0.5) < 100);
+  assert.deepEqual(world.signs.filter(sign => sign.text === 'Hacienda').length, 1);
+  const home = world.npcHomes.find(home => home.questRef === hacienda.buildings[0].questRef);
+  assert.equal(home.gives.questRef, hacienda.buildings[0].contains.questRef);
+  assert.ok(home.spawnX >= site.x + 2 && home.spawnX < site.x + 2 + shop.width);
+  const doorX = site.x + 2 + (shop.width >> 1);
+  for (let z = site.z; z < site.z + 4; z++) {
+    for (let x = site.x; x < site.x + site.width; x++) assert.notEqual(world.getBlock({ x, y: site.level, z }), 2, 'no roads');
+    assert.equal(world.getBlock({ x: doorX, y: site.level + 1, z }), EMPTY, 'clear approach to the door');
+  }
+  const nearbySite = world.getTown(nearby.key);
+  assert.ok(Math.hypot(nearbySite.x + nearbySite.width / 2 - site.x - site.width / 2,
+    nearbySite.z + nearbySite.length / 2 - site.z - site.length / 2) < 200);
+  assert.deepEqual(initializeQuestFeatures(world, towns, caves, objects), { towns: [], caves: [], objects: 0 });
+
+  await write([{ ...building, building: 9 }]);
+  await assert.rejects(load, /Unknown building 9 for building "Hacienda"/);
+  await write([{ ...building, id: 2 }]);
+  await assert.rejects(load, /has both building and id/);
+  await write([{ ...building, road: ['stone'] }]);
+  await assert.rejects(load, /cannot have roads or buildings/);
+  await write([{ ...building, building: 'Hut' }], [{ type: 'give-object', building: 4, object: 5 }]);
+  await assert.rejects(load, /has no NPC/);
+});
+
+test('quest object inits float one labeled object on open ground near their anchor, once', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'adv-quest-object-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const hut = { id: 1, type: 'house', name: 'Hut', width: 3, length: 3, height: 2, sides: 6, floor: 6, roof: 6 };
+  const write = init => writeFile(path.join(directory, 'a.json'), JSON.stringify({ init,
+    steps: [{ type: 'get-object', object: 3 }] }));
+  const load = async () => {
+    const caves = [], floating = [], definitions = [];
+    const towns = await loadQuests(directory, ['a.json'], [hut], new Map([['stone', 2]]), ['Sword', 'Torch'], definitions, caves, floating);
+    return { towns, caves, floating, definitions };
+  };
+  await write([
+    { type: 'object', object: 'Sword', name: 'Excalibur Sword', qindex: 3, constraint: { anchor: 'spawn', operator: 'lt', distance: 10 } },
+    { type: 'object', object: 'Torch', constraint: { anchor: 5, operator: 'lt', distance: 30 } },
+    { type: 'building', building: 'Hut', name: 'Hacienda', qindex: 5, constraint: { anchor: 'spawn', operator: 'gt', distance: 60 } }]);
+  const { towns, caves, floating, definitions } = await load();
+  assert.equal(floating.length, 2);
+  assert.deepEqual(definitions[0].steps.map(step => [step.type, step.target, step.text]),
+    [['get-object', floating[0].questRef, 'Get Excalibur Sword']]);
+
+  setBuildings([]);
+  const world = new WorldStore(42);
+  const objects = await ObjectStore.open(directory, ['Sword', 'Torch']);
+  const created = initializeQuestFeatures(world, towns, caves, objects, floating);
+  assert.equal(created.objects, 2);
+  const sword = objects.questItemPosition(floating[0].questRef);
+  assert.ok(Math.hypot(sword.x + 0.5 - 0.5, sword.z + 0.5 - 0.5) < 10);
+  assert.equal(world.getBlock(sword), EMPTY);
+  assert.notEqual(world.getBlock({ ...sword, y: sword.y - 1 }), EMPTY);
+  const site = world.getTown(towns[0].key);
+  const torch = [...objects.objects.values()].find(item => item.name === 'Torch' && item.x !== undefined);
+  assert.ok(Math.hypot(torch.x + 0.5 - site.x - site.width / 2, torch.z + 0.5 - site.z - site.length / 2) < 30);
+  assert.deepEqual(initializeQuestFeatures(world, towns, caves, objects, floating), { towns: [], caves: [], objects: 0 });
+
+  await write([{ type: 'object', object: 7 }]);
+  await assert.rejects(load, /Unknown object 7/);
+  await write([{ type: 'object', id: 0, placed: true }]);
+  await assert.rejects(load, /must be floating/);
+  await write([{ type: 'object', id: 0, object: 'Sword' }]);
+  await assert.rejects(load, /both id and object/);
+  await write([{ type: 'object', id: 0, placed: true }]);
+  await assert.rejects(load, /must be floating/);
 });
 
 test('forward cross-type constraints generate anchors first and preserve saved locations after edits', async t => {
@@ -238,7 +340,7 @@ test('forward cross-type constraints generate anchors first and preserve saved l
   await world.save(filename);
   const resumed = await WorldStore.load(filename, 0);
   for (const feature of [...towns, ...caves]) feature.constraint = { anchor: 'spawn', operator: 'lt', distance: 0 };
-  assert.deepEqual(initializeQuestFeatures(resumed, towns, caves, objects), { towns: [], caves: [] });
+  assert.deepEqual(initializeQuestFeatures(resumed, towns, caves, objects), { towns: [], caves: [], objects: 0 });
   assert.deepEqual(resumed.getTown(towns[1].key), anchor);
   assert.deepEqual(resumed.getTown(towns[0].key), dependent);
   assert.deepEqual(resumed.getCave(caves[0].key), cave);

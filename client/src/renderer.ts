@@ -12,19 +12,22 @@ import { createSnakeMaterials, disposeSnakeMaterials } from './textures.js';
 import { ScorpionViews, type ScorpionMaterials } from './scorpions.js';
 import { createScorpionMaterials, disposeScorpionMaterials } from './textures.js';
 import { createTextureAtlas, disposeTextureAtlas, createPlayerMaterials, disposePlayerMaterials, createBearMaterials, disposeBearMaterials, type TextureAtlas } from './textures.js';
-import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, NpcInventoryData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
+import type { WorldPosition, RegionData, ObjectData, InventoryData, NpcData, NpcInventoryData, ChestData, QuestData, EntityTextureData, StatsData, ActorData, GoldData, ProgressionData, CombatResultData, CombatTargetData, CombatHealthData } from './bridge.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { CaveLighting } from './cave-lighting.js';
 import { TorchLighting } from './torch-lighting.js';
-import { isTorch, EQUIPMENT_SLOTS, emptyEquipment } from '@adv/world';
+import { isTorch, isChest, EQUIPMENT_SLOTS, emptyEquipment } from '@adv/world';
 import { pickBear, pickNpc } from './npc-pick.js';
 import { ObjectViews, loadObjectIcons, loadBlockIcons, disposeObjectIcons, BLOCK_DEF, type ObjectIcon } from './objects.js';
 import { HeldItemView } from './held-item.js';
 import { isDoor } from './doors.js';
 import { DoorViews } from './door-views.js';
+import { BedViews } from './bed-views.js';
+import { ChestLids } from './chest-lid.js';
 import { SignViews, pickSign } from './signs.js';
 import { FootstepCadence, GameAudio, footstepSurface } from './audio.js';
 import { GoldViews } from './gold.js';
+import { CombatEffects, damageDirection } from './combat-effects.js';
 
 const REACH = 5;
 const SWING_MS = 350;
@@ -42,6 +45,15 @@ const combatResult = document.getElementById('combat-result');
 const combatMessage = document.getElementById('combat-message');
 const targetHealth = document.querySelector<HTMLProgressElement>('#target-health');
 const damageFlash = document.getElementById('damage-flash');
+const incomingDamage = document.getElementById('incoming-damage');
+const incomingMessage = document.getElementById('incoming-message');
+const incomingSource = document.getElementById('incoming-source');
+const incomingArrow = document.getElementById('incoming-arrow');
+const statsText = document.getElementById('stats-text');
+const playerHealth = document.querySelector<HTMLProgressElement>('#player-health');
+let incomingTimer: ReturnType<typeof setTimeout> | undefined;
+let lastDamageHealth: number | undefined;
+let damageSource: CombatTargetData | undefined;
 const hitConfirmation = document.getElementById('hit-confirmation');
 const hitDamage = document.getElementById('hit-damage');
 let hitConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -83,6 +95,11 @@ const npcTabBuy = document.getElementById('npc-tab-buy');
 const npcTabGive = document.getElementById('npc-tab-give');
 const npcClose = document.getElementById('npc-close');
 if (!npcDialog || !npcText || !npcItems || !npcGiveItems || !npcTabBuy || !npcTabGive || !npcClose) throw new Error('Missing NPC dialog elements');
+const chestDialog = document.getElementById('chest-dialog');
+const chestItems = document.getElementById('chest-items');
+const chestInventory = document.getElementById('chest-inventory');
+const chestClose = document.getElementById('chest-close');
+if (!chestDialog || !chestItems || !chestInventory || !chestClose) throw new Error('Missing chest dialog elements');
 if (!questPanel || !questList || !questStep || !questDirection || !questArrow || !questDistance || !questCelebration ||
     !questCelebrationTitle || !questCelebrationSteps) throw new Error('Missing quest elements');
 const signCancel = document.getElementById('sign-cancel');
@@ -101,6 +118,8 @@ const heldLight = new THREE.DirectionalLight(0xffffff, 2.2);
 heldLight.position.set(3, 5, 6);
 heldScene.add(heldLight);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 180);
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+const combatEffects = new CombatEffects(scene, () => motionPreference.matches);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x000000, 0);
@@ -157,6 +176,8 @@ let objectViews: ObjectViews | undefined;
 let goldViews: GoldViews | undefined;
 let heldView: HeldItemView | undefined;
 let doorViews: DoorViews | undefined;
+let chestLids: ChestLids | undefined;
+const bedViews = new BedViews(scene);
 let signViews: SignViews | undefined;
 let signDefs = new Set<number>();
 // Where the sign being composed will go: the empty cell clicked (its bottom-left corner) and the wall face it covers.
@@ -168,6 +189,10 @@ let talkingTo: number | undefined;
 let sayTimer: ReturnType<typeof setTimeout> | undefined;
 let shop: NpcInventoryData | undefined;
 let purchasePending = false;
+// The chest whose panel is showing, and the one just right-clicked whose contents are awaited.
+let openChest: ChestData | undefined;
+let chestRequested: string | undefined;
+let chestPending = false;
 let npcTab: 'buy' | 'give' = 'buy';
 let questData: QuestData[] = [];
 let questSnapshotReceived = false;
@@ -449,6 +474,7 @@ function clearRegions(): void {
   }
   regions.clear();
   doorViews?.dispose();
+  bedViews.reset();
   terrain.clear();
   caveLighting.reset();
   torchLighting.clear();
@@ -479,6 +505,7 @@ function updateStream(): Promise<void> {
       scene.remove(region.mesh);
       disposeRegionView(region.mesh);
       doorViews?.removeRegion(key);
+      bedViews.removeRegion(key);
       regions.delete(key);
       terrain.deleteRegion(region.position);
       torchLighting.removeRegion(key);
@@ -572,18 +599,20 @@ form.addEventListener('submit', async event => {
     atlas = loadedAtlas;
     doorViews?.dispose();
     doorViews = new DoorViews(scene, loadedAtlas);
+    chestLids?.dispose();
+    chestLids = new ChestLids(scene, loadedAtlas);
     signViews?.dispose();
     signViews = new SignViews(scene);
     objectIcons = loadedIcons;
     objectViews = new ObjectViews(scene, loadedIcons);
     goldViews = new GoldViews(scene);
     goldViews.snapshot(goldDrops);
-    heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms);
+    heldView = new HeldItemView(heldScene, objectViews, loadedPlayer.arms, () => motionPreference.matches);
     objectViews.setObjects(worldObjects);
     torchDefs = new Set(result.objects.flatMap((object, index) => object.type === 'torch' ? [index] : []));
     renderInventory();
     nonSolid = new Set(result.textures.filter(texture => texture.solid === false).map(texture => texture.id));
-    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' ? [index] : []));
+    placeableDefs = new Set(result.objects.flatMap((object, index) => object.type === 'door' || object.type === 'snowcap' || object.type === 'torch' || object.type === 'bed' || object.type === 'chest' ? [index] : []));
     signDefs = new Set(result.objects.flatMap((object, index) => object.type === 'sign' ? [index] : []));
     playerMaterials = loadedPlayer;
     vampireMaterials = loadedVampire;
@@ -651,7 +680,7 @@ respawnButton.addEventListener('click', () => {
 });
 function applyRespawn(next: WorldPosition & { heading: number }): void {
   if (!connected) { pendingRespawn = next; return; }
-  clearHitConfirmation();
+  clearCombatPresentation();
   pendingRespawn = undefined;
   keys.clear();
   Object.assign(position, { x: next.x, y: next.y, z: next.z });
@@ -681,18 +710,15 @@ window.adv.onRespawnFailed(message => {
 window.adv.onStats(stats => {
   if (!statsBox || !deathScreen) return;
   if (connected && currentStats && stats.health < currentStats.health) {
-    audio.combat(true);
-    if (damageFlash) {
-      damageFlash.classList.remove('active');
-      void damageFlash.offsetWidth;
-      damageFlash.classList.add('active');
-    }
+    showIncomingDamage(currentStats.health - stats.health, stats.health);
   }
+  if (currentStats && stats.health > currentStats.health) lastDamageHealth = undefined;
   currentStats = stats;
   renderShop();
   if (characterPanel?.hidden === false) renderCharacter();
   statsBox.hidden = false;
-  statsBox.textContent = `HP ${stats.health}/${stats.maxHealth}  Gold ${stats.gold}`;
+  if (statsText) statsText.textContent = `YOU  HP ${stats.health}/${stats.maxHealth}  Gold ${stats.gold}`;
+  if (playerHealth) { playerHealth.max = stats.maxHealth; playerHealth.value = stats.health; }
   statsBox.title = `STR ${stats.strength} DEX ${stats.dexterity} CON ${stats.constitution} INT ${stats.intelligence} WIS ${stats.wisdom} CHA ${stats.charisma}`;
   if (stats.health === 0 && deathScreen.hidden) {
     deathScreen.hidden = false;
@@ -704,7 +730,7 @@ window.adv.onStats(stats => {
     questStep.hidden = true;
     questDirection.hidden = true;
     clearCelebrations();
-    clearHitConfirmation();
+    clearCombatPresentation();
     closeNpcDialog();
     closeSignForm();
     document.exitPointerLock();
@@ -732,7 +758,7 @@ window.adv.onStatus(message => {
     questStep.hidden = true;
     questDirection.hidden = true;
     clearCelebrations();
-    clearHitConfirmation();
+    clearCombatPresentation();
     questData = [];
     questSnapshotReceived = false;
     currentStats = undefined;
@@ -751,6 +777,9 @@ window.adv.onStatus(message => {
     if (atlas) { disposeTextureAtlas(atlas); atlas = undefined; }
     doorViews?.dispose();
     doorViews = undefined;
+    chestLids?.dispose();
+    chestLids = undefined;
+    bedViews.reset();
     signViews?.dispose();
     signViews = undefined;
     closeSignForm();
@@ -833,6 +862,7 @@ window.adv.onObjectLabels(labels => {
   objectViews?.setLabels(labels);
   renderInventory();
   renderShop();
+  renderChest();
 });
 window.adv.onNpcSay(say => {
   if (!connected || say.npc !== talkingTo) return;
@@ -874,6 +904,7 @@ window.adv.onInventory(items => {
   inventory = items;
   renderInventory();
   renderShop();
+  renderChest();
 });
 window.adv.onSigns(signs => {
   if (connected) signViews?.setSigns(signs);
@@ -896,6 +927,65 @@ const animateCombatant = (target: CombatTargetData, action: 'hit' | 'attack') =>
   else if (target.kind === 1) otherPlayers?.[action](target.id);
   else if (target.kind === 2) for (const group of npcGroups.values()) group.views[action](target.id);
 };
+function combatant(target: CombatTargetData): { name: string; model?: THREE.Object3D } {
+  const npc = target.kind === 2 ? latestNpcs.find(npc => npc.id === target.id) : undefined;
+  const skin = target.kind === 1 ? 'player' : target.kind === 2 ? entityTextures[npc?.entity ?? -1]?.name :
+    target.kind === 3 ? (forestName === 'goblins' ? 'goblin' : 'bear') : target.kind === 4 ? 'snake' : 'scorpion';
+  return { name: (skin ?? 'opponent').replace(/[_-]/g, ' ').replace(/^./, c => c.toUpperCase()),
+    model: skin ? scene.getObjectByName(`${skin}-${target.id}`) : undefined };
+}
+function updateDamageDirection(): void {
+  if (!damageSource || !incomingSource || !incomingArrow) return;
+  const source = combatant(damageSource);
+  if (!source.model) { incomingSource.textContent = source.name; incomingArrow.hidden = true; return; }
+  const direction = damageDirection(position, heading, source.model.position);
+  incomingSource.textContent = `${source.name} - ${direction.label}`;
+  incomingArrow.hidden = false;
+  incomingArrow.style.transform = `rotate(${direction.angle}rad)`;
+}
+function hideIncomingDamage(): void {
+  clearTimeout(incomingTimer);
+  incomingTimer = undefined;
+  if (incomingDamage) incomingDamage.hidden = true;
+  if (incomingArrow) incomingArrow.hidden = true;
+  damageFlash?.classList.remove('active');
+  statsBox?.classList.remove('hurt');
+  damageSource = undefined;
+}
+function showIncomingDamage(damage: number, health: number, source?: CombatTargetData): void {
+  if (damage <= 0 || deathScreen?.hidden === false || !incomingDamage || !incomingMessage) return;
+  if (lastDamageHealth !== health) {
+    hideIncomingDamage();
+    lastDamageHealth = health;
+    audio.hurt();
+    incomingMessage.textContent = `YOU TOOK ${damage} DAMAGE`;
+    if (incomingSource) incomingSource.textContent = '';
+    incomingDamage.classList.remove('miss');
+    incomingDamage.hidden = false;
+    if (damageFlash) {
+      void damageFlash.offsetWidth;
+      damageFlash.classList.add('active');
+    }
+    statsBox?.classList.add('hurt');
+    incomingTimer = setTimeout(hideIncomingDamage, 1200);
+  }
+  if (source) { damageSource = source; updateDamageDirection(); }
+}
+function clearCombatPresentation(): void {
+  clearHitConfirmation();
+  hideIncomingDamage();
+  lastDamageHealth = undefined;
+  combatEffects.clear();
+  clearTimeout(combatResultTimer);
+  combatFeedbackUntil = 0;
+  if (combatResult) combatResult.hidden = true;
+}
+function showOpponentImpact(result: CombatResultData): void {
+  if (!result.hit || result.damage <= 0) return;
+  animateCombatant(result, 'hit');
+  const model = combatant(result).model;
+  if (model) combatEffects.hit(model, result.damage, result.critical, camera);
+}
 function clearHitConfirmation(): void {
   clearTimeout(hitConfirmationTimer);
   hitConfirmationTimer = undefined;
@@ -906,18 +996,17 @@ function clearHitConfirmation(): void {
 }
 function showHitConfirmation(result: CombatResultData): void {
   clearHitConfirmation();
-  if (!result.hit || !hitConfirmation || !hitDamage || deathScreen?.hidden === false) return;
-  hitDamage.textContent = `${result.critical ? 'Critical!' : 'Hit!'} ${result.damage} damage`;
+  if (!result.hit || result.damage <= 0 || !hitConfirmation || !hitDamage || deathScreen?.hidden === false) return;
+  hitDamage.textContent = `${result.critical ? 'CRITICAL HIT!' : 'YOU HIT!'} ${result.damage} damage`;
   hitConfirmation.classList.toggle('critical', result.critical);
   hitConfirmation.hidden = false;
   void hitConfirmation.offsetWidth;
   hitConfirmation.classList.add('active');
   hitConfirmationTimer = setTimeout(clearHitConfirmation, 700);
 }
-const showCombatResult = (result: CombatResultData, victim = false) => {
+const showCombatResult = (result: CombatResultData) => {
   if (!connected || !combatResult || !combatMessage || !targetHealth) return;
-  combatMessage.textContent = `${victim ? (result.hit ? `Damage taken: ${result.damage}` : 'Attack missed you') :
-    (result.hit ? `${result.critical ? 'Critical hit' : 'Hit'}: ${result.damage}` : 'Miss')}  HP ${result.health}/${result.maxHealth}`;
+  combatMessage.textContent = `${combatant(result).name} - ${result.hit ? `${result.critical ? 'Critical hit' : 'Hit'}: ${result.damage}` : 'You missed'}  HP ${result.health}/${result.maxHealth}`;
   targetHealth.max = result.maxHealth;
   targetHealth.value = result.health;
   combatResult.hidden = false;
@@ -926,24 +1015,35 @@ const showCombatResult = (result: CombatResultData, victim = false) => {
   combatResultTimer = setTimeout(() => { combatResult.hidden = true; }, 2500);
 };
 window.adv.onCombatResult(result => {
-  if (!connected) return;
+  if (!connected || deathScreen?.hidden === false) return;
   combatHealth.set(`${result.kind}:${result.id}`, result);
   showCombatResult(result);
   showHitConfirmation(result);
   audio.combat(result.hit);
-  if (result.hit) animateCombatant(result, 'hit');
+  showOpponentImpact(result);
 });
 window.adv.onCombatEvent(event => {
-  if (!connected) return;
+  if (!connected || deathScreen?.hidden === false) return;
   combatHealth.set(`${event.result.kind}:${event.result.id}`, event.result);
   animateCombatant(event.attacker, 'attack');
-  if (event.result.hit) animateCombatant(event.result, 'hit');
+  if (event.role !== 2) showOpponentImpact(event.result);
   if (event.role === 1) {
     heldView?.swing();
     showCombatResult(event.result);
     showHitConfirmation(event.result);
-  } else if (event.role === 2) showCombatResult(event.result, true);
-  if (event.role !== 2 || !event.result.hit) audio.combat(event.result.hit);
+    audio.combat(event.result.hit);
+  } else if (event.role === 2) {
+    if (event.result.hit) showIncomingDamage(event.result.damage, event.result.health, event.attacker);
+    else if (incomingDamage?.hidden && incomingMessage) {
+      hideIncomingDamage();
+      incomingMessage.textContent = 'ATTACK MISSED YOU';
+      incomingDamage.classList.add('miss');
+      incomingDamage.hidden = false;
+      damageSource = event.attacker;
+      updateDamageDirection();
+      incomingTimer = setTimeout(hideIncomingDamage, 900);
+    }
+  }
 });
 window.adv.onCombatHealth(entries => {
   combatHealth.clear();
@@ -975,7 +1075,7 @@ function updateTargetHealth(): void {
   const health = nearest && (!face || nearest.hit!.distance <= face.distance) &&
     (!sign || nearest.hit!.distance <= sign.distance) ? combatHealth.get(`${nearest.kind}:${nearest.hit!.id}`) : undefined;
   if (!health) { combatResult.hidden = true; return; }
-  combatMessage.textContent = `Target HP ${health.health}/${health.maxHealth}`;
+  combatMessage.textContent = `${combatant({ kind: nearest.kind as CombatTargetData['kind'], id: nearest.hit!.id }).name} - Target HP ${health.health}/${health.maxHealth}`;
   targetHealth.max = health.maxHealth;
   targetHealth.value = health.health;
   combatResult.hidden = false;
@@ -990,6 +1090,7 @@ window.adv.onRegion(region => {
   drawRegion(region);
   refreshBushNeighbors(region, old?.data);
   doorViews?.setRegion(key, region, regionSize);
+  bedViews.setRegion(key, region, regionSize);
   if (!player.spawned) {
     if (respawnY !== undefined) {
       if (player.spawnAt(respawnY)) respawnY = undefined;
@@ -1001,7 +1102,7 @@ window.adv.onRegion(region => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (!connected || !player.spawned || deathScreen?.hidden === false || document.pointerLockElement || !inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
+  if (!connected || !player.spawned || deathScreen?.hidden === false || document.pointerLockElement || !inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false ||   !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden) || !chestDialog.hidden) return;
   void renderer.domElement.requestPointerLock().catch(error => {
     status.textContent = `Mouse capture failed: ${(error as Error).message}`;
   });
@@ -1062,6 +1163,10 @@ renderer.domElement.addEventListener('mousedown', event => {
     if (face) {
       const type = terrain.getBlock(face.block.x, face.block.y, face.block.z) ?? EMPTY;
       if (isDoor(type) || isTorch(type)) void window.adv.use(face.block).catch(() => undefined);
+      if (isChest(type)) {
+        chestRequested = `${face.block.x},${face.block.y},${face.block.z}`;
+        void window.adv.use(face.block).catch(() => { chestRequested = undefined; });
+      }
     }
     return;
   }
@@ -1136,7 +1241,7 @@ window.addEventListener('keydown', event => {
     if (!event.repeat) setQuestOpen(questPanel.hidden);
     return;
   }
-  if (!inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden)) return;
+  if (!inventoryPanel.hidden || !questPanel.hidden || characterPanel?.hidden === false || !signForm.hidden || (!npcDialog.hidden && !npcClose.hidden) || !chestDialog.hidden) return;
   if (event.code === 'KeyM') {
     if (!event.repeat) status.textContent = `Music ${audio.toggleMusic() ? 'on' : 'off'}`;
     return;
@@ -1174,6 +1279,8 @@ function setHelpOpen(open: boolean): void {
 helpClose.addEventListener('click', () => setHelpOpen(false));
 
 function closeNpcDialog(): void {
+  // Opening any other panel (the callers of this) also closes an open chest.
+  closeChestDialog();
   clearTimeout(sayTimer);
   if (talkingTo !== undefined && connected) void window.adv.endTalk(talkingTo).catch(() => undefined);
   npcDialog!.hidden = true;
@@ -1186,9 +1293,84 @@ function closeNpcDialog(): void {
 }
 
 function recaptureMouse(): void {
-  if (connected && player.spawned && helpOverlay!.hidden && inventoryPanel!.hidden && questPanel!.hidden && characterPanel?.hidden !== false && signForm!.hidden && deathScreen?.hidden !== false)
+  if (connected && player.spawned && helpOverlay!.hidden && inventoryPanel!.hidden && questPanel!.hidden && characterPanel?.hidden !== false && signForm!.hidden && chestDialog!.hidden && deathScreen?.hidden !== false)
     void renderer.domElement.requestPointerLock().catch(() => undefined);
 }
+
+function closeChestDialog(): void {
+  chestLids?.close();
+  chestDialog!.hidden = true;
+  chestItems!.replaceChildren();
+  chestInventory!.replaceChildren();
+  openChest = undefined;
+  chestRequested = undefined;
+  chestPending = false;
+}
+
+chestClose.addEventListener('click', () => {
+  closeChestDialog();
+  recaptureMouse();
+});
+
+function renderChest(): void {
+  const chest = openChest;
+  if (!chest) return;
+  const list = (target: HTMLElement, items: { id: number; def: number; label?: string }[], empty: string, move: (item: number) => Promise<void>) => {
+    target.replaceChildren();
+    for (const item of items) {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      const icon = objectIcons.get(item.def);
+      button.type = 'button';
+      button.disabled = chestPending;
+      if (icon) button.append(drawIcon(icon));
+      button.append(document.createTextNode(item.label ?? objectLabels.get(item.id) ?? icon?.name ?? 'Unknown object'));
+      button.addEventListener('click', () => {
+        if (button.disabled || openChest !== chest) return;
+        chestPending = true;
+        renderChest();
+        void move(item.id).catch(error => {
+          chestPending = false;
+          status!.textContent = (error as Error).message;
+          renderChest();
+        });
+      });
+      row.append(button);
+      target.append(row);
+    }
+    if (!items.length) target.textContent = empty;
+  };
+  list(chestItems!, chest.items, 'The chest is empty.', item => window.adv.chestTake(chest, item));
+  list(chestInventory!, inventory, 'Nothing to put in.', item => window.adv.chestPut(chest, item));
+}
+
+window.adv.onChestContents(data => {
+  if (!connected) return;
+  const key = `${data.x},${data.y},${data.z}`;
+  const showing = openChest !== undefined && `${openChest.x},${openChest.y},${openChest.z}` === key;
+  if (!data.open) {
+    chestLids?.removeAt(data.x, data.y, data.z);
+    if (showing || chestRequested === key) { closeChestDialog(); recaptureMouse(); }
+    return;
+  }
+  if (!showing) {
+    // Contents only open the panel in answer to this player's own right-click on the chest.
+    if (chestRequested !== key || deathScreen?.hidden === false) return;
+    inventoryPanel!.hidden = true;
+    questPanel!.hidden = true;
+    if (characterPanel) characterPanel.hidden = true;
+    closeNpcDialog();
+    closeSignForm();
+    keys.clear();
+    chestDialog!.hidden = false;
+    document.exitPointerLock();
+    chestLids?.open(data.x, data.y, data.z, terrain.getBlock(data.x, data.y, data.z) ?? EMPTY);
+  }
+  chestRequested = undefined;
+  openChest = data;
+  chestPending = false;
+  renderChest();
+});
 
 npcClose.addEventListener('click', () => {
   closeNpcDialog();
@@ -1316,6 +1498,8 @@ renderer.setAnimationLoop((time) => {
     otherPlayers?.update(dt);
     for (const group of npcGroups.values()) group.views.update(dt);
     doorViews?.update(dt);
+    chestLids?.update(dt);
+    bedViews.update();
     objectViews?.update(dt, { x: position.x, y: position.y + 0.9, z: position.z });
     goldViews?.update(dt);
     heading += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * Math.PI / 2;
@@ -1362,6 +1546,10 @@ renderer.setAnimationLoop((time) => {
     }
   }
   updateFirstPersonCamera(camera, position, heading, pitch);
+  if (connected) {
+    combatEffects.update(dt);
+    updateDamageDirection();
+  }
   const worldTime = (timeBase + (time - timeAt) / 1000) % DAY_SECONDS;
   sky.update(worldTime, camera.position);
   if (connected && player.spawned) {

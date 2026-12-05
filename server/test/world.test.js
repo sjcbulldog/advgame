@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WorldStore, generateRegion, terrainHeight, isTrunk, isForest, buildingSite, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
+import { WorldStore, generateRegion, terrainHeight, isTrunk, isForest, buildingSite, buildingItemsIn, setBuildings, bushBlocks, WATER, WATER_LEVEL, BUSH_STEM, BUSH_LEAVES, SAND, SNOW, SNOW_LINE } from '../dist/world.js';
 import { forestBears, grassSnakes, desertScorpions } from '../dist/bears.js';
 import { isGrassland, isDesert } from '../dist/world.js';
 import { EMPTY, REGION_SIZE } from '@adv/protocol';
@@ -134,6 +134,31 @@ test('house generation picks between the configured house types', () => {
       if (site) seen.add(site.def.id);
     }
     assert.deepEqual([...seen].sort(), [0, 1]);
+  } finally { setBuildings([]); }
+});
+
+test('generated houses deliver their floating contents once, with the region that holds them', () => {
+  const seed = 42;
+  const def = { id: 0, type: 'house', name: 'House', width: 8, length: 8, height: 4, sides: 3, floor: 1, roof: 2,
+    contains: [{ object: 5, placed: false }, { object: 6, placed: false }] };
+  setBuildings([def]);
+  try {
+    let site;
+    for (let cx = 0; cx < 6 && !site; cx++) site = buildingSite(cx, 0, seed);
+    assert.ok(site);
+    const world = new WorldStore(seed);
+    const delivered = [];
+    world.onGenerate = region => delivered.push(...buildingItemsIn(region, seed));
+    const at = { x: site.x + 3, y: site.level + 1, z: site.z + 3 };
+    world.getBlock(at);
+    for (let dx = 0; dx < 8; dx++) for (let dz = 0; dz < 8; dz++) world.getBlock({ x: site.x + dx, y: site.level + 1, z: site.z + dz });
+    assert.deepEqual(delivered.map(item => item.object).sort(), [5, 6]);
+    for (const item of delivered) {
+      assert.equal(item.at.y, site.level + 1);
+      assert.equal(world.getBlock(item.at), EMPTY);
+    }
+    world.getBlock(at);
+    assert.equal(delivered.length, 2, 'regions already generated never deliver again');
   } finally { setBuildings([]); }
 });
 

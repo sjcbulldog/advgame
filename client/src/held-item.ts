@@ -13,7 +13,8 @@ export class HeldItemView {
   private torch = false;
   private swingTime = SWING_SECONDS;
 
-  constructor(private readonly scene: THREE.Scene, private readonly objects: ObjectViews, armMaterial: THREE.Material) {
+  constructor(private readonly scene: THREE.Scene, private readonly objects: ObjectViews, armMaterial: THREE.Material,
+    private readonly reducedMotion: () => boolean = () => false) {
     this.root.name = 'held-item-root';
     this.grip.position.set(0.25, -0.27, -0.62);
     this.root.add(this.grip);
@@ -49,14 +50,20 @@ export class HeldItemView {
     this.grip.add(this.item);
   }
 
-  swing(): void { if (this.item) this.swingTime = 0; }
+  swing(): void {
+    if (!this.item && this.def !== undefined) return;
+    this.swingTime = 0;
+    this.root.visible = true;
+  }
 
   update(camera: THREE.Camera, dt: number): void {
     this.root.position.copy(camera.position);
     this.root.quaternion.copy(camera.quaternion);
     this.swingTime = Math.min(SWING_SECONDS, this.swingTime + dt);
-    const swing = Math.sin(Math.PI * this.swingTime / SWING_SECONDS);
-    this.grip.rotation.set(-0.5 * swing, 0.25 * swing, -0.3 * swing);
+    this.root.visible = this.item !== undefined || this.swingTime < SWING_SECONDS;
+    const swing = this.reducedMotion() ? 0 : Math.sin(Math.PI * this.swingTime / SWING_SECONDS);
+    this.grip.position.set(0.25 - swing * 0.18, -0.27 + swing * 0.09, -0.62 - swing * 0.22);
+    this.grip.rotation.set(-0.9 * swing, 0.35 * swing, -0.85 * swing);
   }
 
   get visible(): boolean { return this.root.visible; }

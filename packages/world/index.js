@@ -19,6 +19,46 @@ export function torchNormal(type) {
     { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }][type - TORCH_BASE];
 }
 
+// A bed is two adjacent floor cells of types BED_BASE..BED_BASE+7; the offset holds head (1), axis (2: 0 x, 1 z)
+// and headPositive (4: the head end lies toward +axis) bits.
+export const BED_BASE = 37;
+export const BED_TYPES = 8;
+
+export function isBed(type) {
+  return Number.isInteger(type) && type >= BED_BASE && type < BED_BASE + BED_TYPES;
+}
+
+export function bedType(head, axis, headPositive) {
+  if (axis !== 0 && axis !== 1) throw new TypeError('Invalid bed axis');
+  return BED_BASE + Number(Boolean(head)) + 2 * axis + 4 * Number(Boolean(headPositive));
+}
+
+export function bedParts(type) {
+  if (!isBed(type)) throw new TypeError('Invalid bed block');
+  const bits = type - BED_BASE;
+  return { head: Boolean(bits & 1), axis: (bits >> 1) & 1, headPositive: Boolean(bits & 4) };
+}
+
+// The other half of the bed whose cell of the given type is at p.
+export function bedPartner(type, p) {
+  const { head, axis, headPositive } = bedParts(type);
+  const step = head === headPositive ? -1 : 1;
+  return { x: p.x + (axis === 0 ? step : 0), y: p.y, z: p.z + (axis === 1 ? step : 0) };
+}
+
+// A chest is a solid block of type CHEST_BASE + face; its front (with the latch) faces +x, -x, +z or -z.
+export const CHEST_BASE = 45;
+export const CHEST_TYPES = 4;
+
+export function isChest(type) {
+  return Number.isInteger(type) && type >= CHEST_BASE && type < CHEST_BASE + CHEST_TYPES;
+}
+
+export function chestType(face) {
+  if (!Number.isInteger(face) || face < 0 || face >= CHEST_TYPES) throw new TypeError('Invalid chest face');
+  return CHEST_BASE + face;
+}
+
 function coordinate(value) {
   if (!Number.isSafeInteger(value)) {
     throw new TypeError('Coordinates must be safe integers');

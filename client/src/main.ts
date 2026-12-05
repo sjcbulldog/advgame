@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REGION_SIZE, encodeCombatTarget, encodeEquip, type EquipmentSlot, type CombatTarget } from '@adv/protocol';
+import { REGION_SIZE, encodeCombatTarget, encodeEquip, type EquipmentSlot, type CombatTarget, type Position } from '@adv/protocol';
 import { WorldConnection, VIEW_RADIUS } from './connection.js';
 
 function createWindow(): void {
@@ -90,6 +90,15 @@ function createWindow(): void {
         !Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffffffff) throw new Error('Invalid NPC gift');
     connection.giveNpcItem(npc as number, item as number);
   });
+  for (const [channel, send] of [['adv:chestput', (chest: Position, item: number) => connection.chestPut(chest, item)],
+    ['adv:chesttake', (chest: Position, item: number) => connection.chestTake(chest, item)]] as const) {
+    ipcMain.handle(channel, (event, chest: any, item: unknown) => {
+      trusted(event);
+      if (!chest || ![chest.x, chest.y, chest.z].every(Number.isInteger) ||
+          !Number.isInteger(item) || (item as number) <= 0 || (item as number) > 0xffffffff) throw new Error('Invalid chest move');
+      send({ x: chest.x, y: chest.y, z: chest.z }, item as number);
+    });
+  }
   ipcMain.handle('adv:selectquest', (event, id: unknown) => {
     trusted(event);
     if (!Number.isInteger(id) || (id as number) < 0 || (id as number) >= 64) throw new Error('Invalid quest');
@@ -149,6 +158,9 @@ function createWindow(): void {
   connection.on('npcinventory', inventory => {
     if (!window.isDestroyed()) window.webContents.send('adv:npcinventory', inventory);
   });
+  connection.on('chestcontents', chest => {
+    if (!window.isDestroyed()) window.webContents.send('adv:chestcontents', chest);
+  });
   connection.on('quests', quests => {
     if (!window.isDestroyed()) window.webContents.send('adv:quests', quests);
   });
@@ -199,7 +211,7 @@ function createWindow(): void {
   });
   window.on('closed', () => {
     connection.disconnect();
-    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:attack', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:givenpcitem', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:equip', 'adv:drop', 'adv:respawn', 'adv:respawn-ready', 'adv:disconnect']) ipcMain.removeHandler(channel);
+    for (const channel of ['adv:login', 'adv:move', 'adv:hit', 'adv:attack', 'adv:place', 'adv:use', 'adv:placesign', 'adv:hitsign', 'adv:talknpc', 'adv:takenpcitem', 'adv:buynpcitem', 'adv:givenpcitem', 'adv:chestput', 'adv:chesttake', 'adv:selectquest', 'adv:endtalk', 'adv:hold', 'adv:equip', 'adv:drop', 'adv:respawn', 'adv:respawn-ready', 'adv:disconnect']) ipcMain.removeHandler(channel);
   });
 }
 

@@ -29,7 +29,7 @@ The world's seed is the `--seed <integer>` command-line argument
 (`npm start -- --seed 42`); it is random when omitted and only applies to a new
 world. An existing world keeps the seed saved with it. All world state (the
 generated regions in `world.adv.gz` and player positions in `players.json`) is stored
-in the manifest's `worlddir`.
+in the manifest's `worldDir`.
 
 Log messages go to the console and a log file: `--logfile NAME` (default
 `advgame.log`) and `--loglevel=LEVEL` (`error`, `warning`, `info`, `debug`; default `info`).
@@ -54,10 +54,25 @@ mount it on an exposed vertical face of a solid block. Mounted torches persist
 as non-solid, oriented world blocks; removing a torch or its backing block
 releases a collectible torch.
 
+A `bed` object (adv.json object 9) is placed by aiming at the top of a floor block: the
+foot takes the empty cell above it and the head the next cell in the direction the
+player faces, so both cells must be empty with solid floor beneath. Each half is a
+non-solid bed block (ids 37-44 encode head/foot, axis and head direction; helpers live
+in `@adv/world`). Only a hammer breaks a bed (8 hits on either half), removing both halves and
+dropping one floating Bed item; removing the floor under either half drops it the same way.
+
+A `chest` object (adv.json object 10) is placed into the empty cell in front of a solid block
+(not the player's own cells) as a solid chest block (ids 45-48, front facing +x, -x, +z, -z)
+whose front turns toward the player. Right-clicking a chest within reach opens it
+(`ChestContents`); while open, `ChestPut`/`ChestTake` move an item between the player's
+inventory and the chest (at most 64 items; every viewer of that chest gets the new contents).
+Stored items persist in `objects.json` with a `chest` key. Only a hammer breaks a chest
+(8 hits); it drops a floating Chest item and spills its contents where it stood, and the
+chest closes for anyone viewing it.
 `resources\adv.json` must declare `"version": "1.0"`; the server refuses to start
-with any other version. Its `"worlddir"` is the directory (created if missing, and
+with any other version. Its `"worldDir"` (formerly `"worlddir"`, still accepted) is the directory (created if missing, and
 resolved relative to the server's working directory when not absolute) that holds the
-world's persistent data.
+world's persistent data. Every file format is documented in `world.md` at the repository root.
 
 ```powershell
 Set-Location server
@@ -86,7 +101,7 @@ default catalog. Quantity defaults to one and must be a positive integer; for ex
 `addinv object alice 8 10` gives ten torches. The entire quantity must fit in the
 inventory, otherwise nothing is added.
 Block IDs are the `blocks[].id` values in `resources\adv.json`;
-object IDs are zero-based positions in its `objects` array. The command rejects
+object IDs are the `objects[].id` values, which must be 0, 1, 2, ... in array order. The command rejects
 unknown players or IDs and full inventories, saves the change immediately, and
 updates all connected sessions for that player.
 
@@ -125,20 +140,30 @@ termination, and disk-write failure cannot guarantee a final save.
 
 The optional `quests` array in `adv.json` names JSON files relative to the manifest (the shipped quest is `quests/q1.json`).
 Their `init` arrays run at startup, with placement anchors initialized before dependent features. A `town` entry has a `name`, a
-`buildings` array of `{id, name}` entries referring to manifest building IDs, and a
-nonempty `road` (or `roads`) array naming solid blocks. The first road material is
+`buildings` array of `{building, name}` entries whose `building` names a manifest building by name or id, and a
+nonempty `roads` array naming solid blocks (`road` is a deprecated spelling). The first road material is
 used for the three-block-wide main road; remaining materials are used for narrower
 connections to the buildings. A town has at most 64 buildings; more than 8 are laid out in a
 square grid, one road per row joined by a cross road down the middle.
 
 A house building whose materials define counter (a block name) gets a counter facing the
-door, with room behind it and a gap at one end. If its 
-pc names an entity, that NPC is placed
+door, with room behind it and a gap at one end. If its `npc` names an entity, that NPC is placed
 behind the counter and wanders the building's interior but never leaves it. NPC homes are saved
 with the world, so only towns created after this feature get NPCs.
 
-A building entry in a town may have `"contains": { "object": 0, "name": "Sir Lancelot Sword" }`,
-where `object` is an object definition index (or name) and the optional `name` is a custom display
+A building definition in `adv.json` may also have a `contains` list of up to 64 objects, e.g.
+`"contains": [{ "object": "Bed", "placed": true }, { "object": "Torch", "placed": false }]`. `object` is
+an object name or id. With `placed: true` the object becomes blocks inside the building: beds are
+centred against the back wall (each randomly a single or a double of two beds side by side, fixed per
+building; separate beds keep a one-block gap), chests stand on the floor against a side wall, from the
+back of the room forward, facing in, and torches hang on the inside walls (only beds, torches and chests
+may be placed).
+With `placed` false or omitted the object floats on open floor near the middle of the room. These
+contents apply to every building of that type generated in the world and to newly created quest town
+buildings; regions already generated in an existing world are not refurnished.
+
+A building entry in a town may have `"contains": { "object": "Simple Sword", "name": "Sir Lancelot Sword" }`,
+where `object` is an object definition name (or id) and the optional `name` is a custom display
 name. Optional `cost` is a nonnegative integer gold price; omitted prices are zero. `contains` may
 also be an array of up to 64 objects. NPCs carry these as limited stock: right-clicking an NPC opens its
 inventory and the server checks distance, stock, inventory capacity and gold on each purchase.
@@ -147,7 +172,7 @@ prices are restored from matching quest definitions when unambiguous. Changes to
 repopulate existing towns. World, objects and player stats are saved separately, so a crash between
 their writes can leave a purchase inconsistently saved.
 
-Quest files may define `Name`, a unique string `id` (at most 128 characters), `predecessors`,
+Quest files may define `name` (`Name` is a deprecated spelling), a unique string `id` (at most 128 characters), `predecessors`,
 and ordered `steps`. Every ID in `predecessors` must name a configured quest; the quest is
 hidden and cannot be selected until that player completes all of them. Duplicate IDs, unknown
 predecessors, and cycles are rejected at startup. Older quests without an ID remain supported
@@ -163,7 +188,7 @@ points to the entrance. The older `find-town`/`town` form remains accepted.
 NPCs accept gifts through their Give tab and offer them back for free. Gifts, including blocks,
 remain in `objects.json`; NPC inventory is limited to 64 items.
 Quest `init` entries can also define a cave, for example
-`{"type":"cave","name":"Beginner's Cave","qindex":2,"size":"small","contains":{"object":0,"qindex":1}}`.
+`{"type":"cave","name":"Beginner's Cave","qindex":2,"size":"small","contains":{"object":"Simple Sword","qindex":1}}`.
 The size must be `small`, `medium`, or `large`. `contains` accepts one object or an
 array, with the same object name/index, optional label (`name`), and `qindex` as a
 building's contents. Items float in the chamber and can be targeted by `get-object`
@@ -173,18 +198,32 @@ is moved to a cave.
 For older saves without cave locations, the server recovers an original location when a
 uniquely matching quest item remains in its chamber; otherwise it creates a replacement in
 unexplored terrain without moving or duplicating existing objects. A replacement may be empty.
+Quest `init` entries can also define a single standalone building, for example
+`{"type":"building","building":"Brick House","name":"Hacienda","qindex":4,"contains":{"object":"Simple Sword","qindex":5}}`.
+`building` names a building definition by name or id (`id` is a deprecated spelling) and `name` labels its sign. It is placed by itself in a
+flattened clearing with no roads, using the same site search, saving and `contains` rules as
+town buildings (NPC stock/gift, or floating objects without an NPC). Its `qindex` is a `find`
+target (entering its clearing completes the step) and a constraint anchor; for NPC buildings,
+the same `qindex` is also accepted as a `give-object` step's `building`. `road`, `roads` and
+`buildings` are rejected for standalone buildings.
+Quest `init` entries can also float a single object on open ground, for example
+`{"type":"object","object":"Simple Sword","name":"Excalibur Sword","qindex":3,"constraint":{"anchor":"spawn","operator":"lt","distance":10}}`.
+`object` names the object definition by name or id (`id` is a deprecated spelling), the optional `name` is the
+object's own label, and the optional `qindex` makes it a `get-object` target. It is laid on
+the first open, dry ground (not water or leaves) found near its constraint anchor, created
+once and never recreated, even after it is picked up. `placed` may only be `false`.
 Selection and progress are saved per user in `quests.json`; switching quests preserves progress.
 Quest file paths and step positions identify saved progress, so renaming files or reordering
 steps changes its meaning.
 
-Town and cave `init` entries accept an optional `constraint`:
+Town, cave, building and object `init` entries accept an optional `constraint`:
 
 ```json
 { "anchor": "spawn", "operator": "lt", "distance": 80 }
 ```
 
-`anchor` is `"spawn"` or the numeric `qindex` of a town or cave in the same quest
-file, including a later entry. Building and object indices cannot be anchors.
+`anchor` is `"spawn"` or the numeric `qindex` of a town, cave or standalone building in the same quest
+file, including a later entry. Town buildings and object indices cannot be anchors.
 `operator` is strictly `"lt"` (less than) or `"gt"` (greater than); equality does
 not qualify. `distance` is a finite, nonnegative number of blocks and may include
 fractions. Distance is horizontal straight-line distance, measured from town centers
@@ -294,12 +333,12 @@ letters, digits, underscores, or hyphens. Invalid or missing resources fail star
 The `vampire` human skin uses the same four-panel layout as `player`.
 A block may set `"solid": false` to let players walk through it; blocks are solid
 otherwise. The optional `objects` section lists `{name, type, image}` entries; `type`
-must be one the server knows (`sword`, `axe`, `shovel`, `pickaxe`, `hammer`), `image` is a 32x32 PNG with
+must be one the server knows (`sword`, `axe`, `shovel`, `pickaxe`, `hammer`, `door`, `sign`, `snowcap`, `torch`, `bed`, `chest`), `image` is a 32x32 PNG with
 alpha, and names are unique (letters, digits, spaces, underscores, hyphens).
 Objects no longer spawn on their own; they come from mined blocks, float one block above
 the ground bobbing a quarter block, and move into a player's inventory when the
 player enters their block. Objects and inventories persist in `objects.json` in
-`worlddir`. Press I in the client to show the inventory.
+`worldDir`. Press I in the client to show the inventory.
 The default forest population is `goblin`, of type `small-human`, replacing bears.
 Goblins spawn in clear, loaded forest terrain and need only one block of headroom.
 They have 6 HP, Strength 8, and a 1d2 Strength attack every 1.8 seconds: a normal hit
@@ -313,6 +352,8 @@ goblins populate forests. Bear-only custom catalogs remain supported.
 Living hostile goblins pursue and attack nearby players; death and respawn deadlines
 persist in `combat.json`, and gold drops persist in `gold.json`. Pursuit uses loaded
 terrain only and can cross one-block ledges when there is sufficient clearance.
+When no player is nearby, forest creatures mill about on forest grass within a few
+blocks of their spawn, pausing a few seconds between strolls and routing around trees.
 Vampire actor requests remain empty.
 
 Snakes coexist with goblins, spawning in open, dry grassland outside forests,

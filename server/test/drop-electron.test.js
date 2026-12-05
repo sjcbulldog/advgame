@@ -172,6 +172,8 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     };
     window.__heldFrames = 0;
     window.__combatSounds = [];
+    window.__hurtSounds = 0;
+    window.__hurtPeak = 0;
     const { GameAudio } = await import('../dist/audio.js');
     const originalAudioStart = GameAudio.prototype.start;
     GameAudio.prototype.start = function() {
@@ -197,6 +199,33 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
         };
         requestAnimationFrame(sample);
       }
+    };
+    const originalHurt = GameAudio.prototype.hurt;
+    GameAudio.prototype.hurt = function() {
+      window.__hurtSounds++;
+      const analyser = this.context.createAnalyser();
+      this.effectGain.connect(analyser);
+      originalHurt.call(this);
+      const samples = new Float32Array(analyser.fftSize);
+      const end = performance.now() + 300;
+      const sample = () => {
+        analyser.getFloatTimeDomainData(samples);
+        for (const value of samples) window.__hurtPeak = Math.max(window.__hurtPeak, Math.abs(value));
+        if (performance.now() < end) requestAnimationFrame(sample);
+        else this.effectGain.disconnect(analyser);
+      };
+      requestAnimationFrame(sample);
+    };
+    window.__impacts = [];
+    const { CombatEffects } = await import('../dist/combat-effects.js');
+    const originalImpact = CombatEffects.prototype.hit;
+    CombatEffects.prototype.hit = function(model, damage, critical, camera) {
+      originalImpact.call(this, model, damage, critical, camera);
+      const group = this.scene.children.filter(child => child.name === 'combat-impact').at(-1);
+      window.__impacts.push({ name: model.name, damage, critical,
+        flash: model.getObjectByName('combat-hit-flash')?.material.isMeshBasicMaterial,
+        particles: group.children.filter(child => child.isMesh).length,
+        label: group.getObjectByName('combat-damage-number')?.material.map.isCanvasTexture });
     };
     const { VampireViews } = await import('../dist/vampires.js');
     const { Box3 } = await import('three');
@@ -412,14 +441,23 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await new Promise(resolve => setTimeout(resolve, 1100));
   await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: 628, movementY: 240 })); true`);
   await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
-    document.querySelector('#combat-message').textContent === 'Target HP 8/8'`));
+    document.querySelector('#combat-message').textContent === 'Goblin - Target HP 8/8'`));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
     window.__combatSounds = [];
     window.__audioContext.suspend()`);
   assert.equal(await evaluate('window.__audioContext.state'), 'suspended');
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
   await eventually(() => evaluate(`!document.querySelector('#hit-confirmation').hidden &&
-    document.querySelector('#hit-damage').textContent === 'Hit! 3 damage'`));
+    document.querySelector('#hit-damage').textContent === 'YOU HIT! 3 damage'`));
+  assert.deepEqual(await evaluate('window.__impacts'), [
+    { name: `goblin-${testBear.id}`, damage: 3, critical: false, flash: true, particles: 8, label: true }
+  ]);
+  assert.equal(await evaluate(`document.querySelector('#incoming-damage').hidden`), true);
+  assert.equal(await evaluate(`(() => {
+    const target = document.querySelector('#combat-result').getBoundingClientRect();
+    const notices = document.querySelector('#celebrations').getBoundingClientRect();
+    return notices.right < target.left;
+  })()`), true, 'quest and kill notices cannot cover the target health display');
   assert.equal(combat.ensure(`goblin:${testBear.rx}:${testBear.rz}`, 8).health, 5);
   assert.equal(await evaluate(`document.querySelector('#hit-confirmation').classList.contains('critical')`), false);
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -428,13 +466,38 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
     `Expected an audible impact: ${JSON.stringify(impactSounds)}`);
   assert.equal(await evaluate('window.__combatSounds.filter(sound => sound.hit).length'), 1, 'a confirmed hit plays one impact');
   await eventually(() => evaluate(`document.querySelector('#hit-confirmation').hidden`));
+  const beforeHit = stats.get('1').health;
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const oldReach = bearTexture.combat.attack.reach;
+  bearTexture.combat.attack.reach = 3;
+  bearTexture.combat.detectionRange = 3;
+  await eventually(() => stats.get('1').health === beforeHit - 1);
+  bearTexture.combat.detectionRange = 0;
+  bearTexture.combat.attack.reach = oldReach;
+  await eventually(() => evaluate(`!document.querySelector('#incoming-damage').hidden &&
+    document.querySelector('#incoming-message').textContent === 'YOU TOOK 1 DAMAGE' &&
+    document.querySelector('#incoming-source').textContent === 'Goblin - FRONT'`));
+  assert.equal(await evaluate(`document.querySelector('#hit-confirmation').hidden`), true, 'incoming damage cannot claim an outgoing hit');
+  assert.equal(await evaluate(`document.querySelector('#target-health').value`), 5, 'incoming damage does not replace opponent HP with player HP');
+  await eventually(() => evaluate(`document.querySelector('#player-health').value === ${beforeHit - 1}`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#damage-flash')).animationName`), 'none');
+  assert.ok(await evaluate(`Number(getComputedStyle(document.querySelector('#damage-flash')).opacity) > 0`));
+  await eventually(() => evaluate(`window.__hurtPeak > 0.02`));
+  assert.equal(await evaluate('window.__hurtSounds'), 1, 'stats and combat events play one incoming sound, not two');
+  await eventually(() => evaluate(`document.querySelector('#incoming-damage').hidden &&
+    !document.querySelector('#damage-flash').classList.contains('active')`));
   roll = 0.99;
   await new Promise(resolve => setTimeout(resolve, 1100));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); true`);
   await eventually(() => combat.ensure(`goblin:${testBear.rx}:${testBear.rz}`, 8).health === 0);
   await eventually(() => evaluate(`!document.querySelector('#hit-confirmation').hidden &&
     document.querySelector('#hit-confirmation').classList.contains('critical') &&
-    document.querySelector('#hit-damage').textContent === 'Critical! 5 damage'`));
+    document.querySelector('#hit-damage').textContent === 'CRITICAL HIT! 5 damage'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#hit-confirmation')).animationName`), 'none');
+  assert.deepEqual(await evaluate('window.__impacts.at(-1)'), {
+    name: `goblin-${testBear.id}`, damage: 5, critical: true, flash: true, particles: 0, label: true
+  });
+  await call('Emulation.setEmulatedMedia', { features: [] });
   await eventually(() => evaluate(`document.querySelector('#combat-result').textContent.includes('Critical hit') &&
     document.querySelector('#target-health').value === 0`));
   await eventually(() => evaluate(`!document.querySelector('#mob-celebration').hidden &&
@@ -453,7 +516,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await eventually(() => evaluate(`document.querySelector('#stats').textContent.includes('Gold 8')`));
   await evaluate(`window.adv.move({ x: 0.5, y: 40, z: 0.5, heading: 0, walking: false, report: true });
     document.dispatchEvent(new MouseEvent('mousemove', { movementX: -1256 })); true`);
-  await eventually(() => evaluate(`document.querySelector('#combat-message').textContent === 'Target HP 4/4'`));
+  await eventually(() => evaluate(`document.querySelector('#combat-message').textContent === 'Snake - Target HP 4/4'`));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true })); true`);
   await eventually(() => combat.ensure(`snake:${testSnake.rx}:${testSnake.rz}`, 4).health === 0);
   await eventually(() => evaluate('window.__combatResult.kind === 4'));
@@ -464,7 +527,7 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   await new Promise(resolve => setTimeout(resolve, 1100));
   await evaluate(`document.dispatchEvent(new MouseEvent('mousemove', { movementX: -628 })); true`);
   await eventually(() => evaluate(`!document.querySelector('#combat-result').hidden &&
-    document.querySelector('#combat-message').textContent === 'Target HP 4/4'`));
+    document.querySelector('#combat-message').textContent === 'Scorpion - Target HP 4/4'`));
   await evaluate(`document.querySelector('#scene > canvas').dispatchEvent(new MouseEvent('mousedown', { button: 0, shiftKey: true, bubbles: true })); true`);
   await eventually(() => combat.ensure(`scorpion:${testScorpion.rx}:${testScorpion.rz}`, 4).health === 0);
   await eventually(() => evaluate('window.__combatResult.kind === 5'));
@@ -477,6 +540,9 @@ test('Electron inventory drops, NPC shopping, and combat dialogue closure', {
   assert.ok(carried.length);
   assert.equal(await service.damage('drop', 1000), 0);
   await eventually(() => evaluate(`!document.querySelector('#death').hidden`));
+  assert.equal(await evaluate(`document.querySelector('#incoming-damage').hidden &&
+    document.querySelector('#hit-confirmation').hidden &&
+    !document.querySelector('#damage-flash').classList.contains('active')`), true);
   assert.equal(stats.get('1').gold, 0);
   assert.equal(objects.inventory('1').length, 0);
   await evaluate(`document.querySelector('#respawn').click(); true`);

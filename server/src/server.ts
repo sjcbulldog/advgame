@@ -1,5 +1,5 @@
 import { createServer, type Socket, type Server } from 'node:net';
-import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, decodeEquip, encodeEquipment, encodeMobDefeated, type EquipmentSlot } from '@adv/protocol';
+import { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, isBed, bedType, bedPartner, isChest, chestType, encodeChestContents, decodeChestMove, positionKey, decodeEquip, encodeEquipment, encodeMobDefeated, type EquipmentSlot } from '@adv/protocol';
 import { Decoder, Opcode, frame, decodeLogin, decodePosition, decodePlayerState, encodePlayerState, encodeRegion, encodeTextures,
   encodeEntities, encodeActors, encodeNpcs, encodeSigns, decodePlaceSign, decodeHitSign, MAX_SIGNS_SENT, signCells, encodeWelcome, encodeWorldObjects, encodeInventory, encodeObjectDefs, decodeHit, decodePlace, encodeBlockChange, decodeHold, encodeHold, encodeTime, encodeStats, encodeObjectLabels, encodeNpcSay, encodeNpcInventory, decodeNpcPurchase, decodeNpcGive, encodeQuests, decodeSelectQuest, MAX_INVENTORY, BLOCK_DEF,
   HITS_TO_BREAK, EMPTY, isDoor, doorType, doorParts, abilityModifier, CombatTargetKind, decodeCombatTarget, encodeCombatResult, encodeCombatEvent, encodeCombatHealth, encodeGoldDrops, encodeProgression, type CombatHealth, type CombatTarget, type CombatResult, type Position, type PlayerState, type Actor, type BlockTexture,
@@ -76,6 +76,8 @@ export async function startServer(options: Options): Promise<{
   const statsSenders = new Map<Socket, () => void>();
   const goldSenders = new Map<Socket, () => void>();
   const shopSenders = new Map<Socket, (npc: number) => void>();
+  // Re-sends a chest's contents to a client that has that chest (by position key) open.
+  const chestSenders = new Map<Socket, (key: string) => void>();
   const questSenders = new Map<Socket, () => void>();
   const talkEnders = new Map<Socket, () => void>();
   const npcTalkEnders = new Map<Socket, (npcId: number) => void>();
@@ -86,7 +88,7 @@ export async function startServer(options: Options): Promise<{
   let failed = false;
   let closing = false;
   // A dead player (health zero) can no longer act: the game is over for them.
-  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.Equip, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack]);
+  const ACTIONS = new Set([Opcode.Move, Opcode.Hit, Opcode.Place, Opcode.PlaceSign, Opcode.HitSign, Opcode.Use, Opcode.Drop, Opcode.Hold, Opcode.Equip, Opcode.TalkNpc, Opcode.TakeNpcItem, Opcode.BuyNpcItem, Opcode.GiveNpcItem, Opcode.Attack, Opcode.ChestPut, Opcode.ChestTake]);
   const nonSolid = new Set(options.textures.blocks.filter(block => block.solid === false).map(block => block.id));
   const objectDefs = options.textures.objects ?? [];
   const slotFor = (def: number): EquipmentSlot => (def & BLOCK_DEF
@@ -105,7 +107,7 @@ export async function startServer(options: Options): Promise<{
   const smallHuman = forestEntity?.type === 'small-human';
   const groundMobs = [
     { kind: CombatTargetKind.Bear, opcode: Opcode.Bears, entity: forestEntity, spawns: options.bearSpawns,
-      compact: smallHuman, eyeHeight: smallHuman ? 0.5 : 0.9, wander: false, surface: GRASS,
+      compact: smallHuman, eyeHeight: smallHuman ? 0.5 : 0.9, wander: true, surface: GRASS,
       candidates: (center: Position) => forestBearCandidates(options.world, center, 2, smallHuman),
       fallback: (center: Position) => forestBears(options.world, center, 2, smallHuman) },
     { kind: CombatTargetKind.Snake, opcode: Opcode.Snakes,
@@ -199,10 +201,23 @@ export async function startServer(options: Options): Promise<{
       signsChanged = true;
     }
   };
+  const samePosition = (a: Position, b: Position) => a.x === b.x && a.y === b.y && a.z === b.z;
   const setBlock = (p: Position, type: number) => {
+    const previous = options.world.getLoadedBlock(p);
     options.world.setBlock(p, type);
     const change = frame(Opcode.BlockChange, 1, encodeBlockChange({ x: p.x, y: p.y, z: p.z, type }));
     for (const other of players.keys()) if (!other.destroyed && other.writableLength <= 1024 * 1024) other.write(change);
+    // Removing half of a bed removes the other half too.
+    if (previous !== undefined && isBed(previous) && !isBed(type)) {
+      const partner = bedPartner(previous, p);
+      const other = options.world.getLoadedBlock(partner);
+      if (other !== undefined && isBed(other) && samePosition(bedPartner(other, partner), p)) setBlock(partner, EMPTY);
+    }
+    // A chest that goes away spills what it held into its cell and closes for anyone looking in.
+    if (previous !== undefined && isChest(previous) && !isChest(type)) {
+      if (options.objects?.spillChest(p, { ...p, y: land(p.x, p.y, p.z) })) objectRevision = -1;
+      for (const update of chestSenders.values()) update(positionKey(p));
+    }
     if (!solid(type)) {
       for (let face = 0; face < TORCH_TYPES; face++) {
         const normal = torchNormal(TORCH_BASE + face);
@@ -210,6 +225,12 @@ export async function startServer(options: Options): Promise<{
         if (options.world.getLoadedBlock(at) !== TORCH_BASE + face) continue;
         setBlock(at, EMPTY);
         options.objects?.addItem('torch', { ...at, y: land(at.x, at.y, at.z) });
+      }
+      // A bed that loses the floor under either half falls off as a bed item.
+      const above = { x: p.x, y: p.y + 1, z: p.z };
+      if (isBed(options.world.getLoadedBlock(above) ?? EMPTY)) {
+        setBlock(above, EMPTY);
+        options.objects?.addItem('bed', { ...above, y: land(above.x, above.y, above.z) });
       }
     }
   };
@@ -341,6 +362,16 @@ export async function startServer(options: Options): Promise<{
         name: item.label ?? ((item.def & BLOCK_DEF) ? `Block ${item.def & ~BLOCK_DEF}` : objectDefs[item.def]?.name ?? 'Unknown object') }))] }));
     };
     shopSenders.set(socket, sendShop);
+    let openChest: Position | undefined;
+    const sendChest = (key: string) => {
+      if (!openChest || positionKey(openChest) !== key) return;
+      const at = openChest;
+      const open = isChest(options.world.getLoadedBlock(at) ?? EMPTY);
+      if (!open) openChest = undefined;
+      const items = open ? options.objects?.chestItems(at) ?? [] : [];
+      send(Opcode.ChestContents, 1, encodeChestContents({ ...at, open, items }));
+    };
+    chestSenders.set(socket, sendChest);
     socket.on('data', data => {
       if (closing || failed) return;
       try {
@@ -841,6 +872,20 @@ export async function startServer(options: Options): Promise<{
             hits.set(key, entry);
             if (entry.count < HITS_TO_BREAK) continue;
             hits.delete(key);
+            if (isChest(type)) {
+              setBlock(hit, EMPTY);
+              objects.settleAbove(hit, land);
+              objects.addItem('chest', { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+              dropFallenSigns();
+              objectRevision = -1;
+              continue;
+            }
+            if (isBed(type)) {
+              setBlock(hit, EMPTY);
+              objects.addItem('bed', { x: hit.x, y: land(hit.x, hit.y, hit.z), z: hit.z });
+              objectRevision = -1;
+              continue;
+            }
             if (isDoor(type)) {
               const bottom = { x: hit.x, y: doorParts(type).top ? hit.y - 1 : hit.y, z: hit.z };
               for (const y of [bottom.y, bottom.y + 1]) setBlock({ x: bottom.x, y, z: bottom.z }, EMPTY);
@@ -861,9 +906,22 @@ export async function startServer(options: Options): Promise<{
             const player = players.get(socket);
             const objects = options.objects;
             const kind = player?.state && objects ? objects.toolOf(player.userId, place.item) : undefined;
-            if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap' && kind !== 'torch')) continue;
+            if (!player?.state || !objects || (kind !== 'door' && kind !== 'snowcap' && kind !== 'torch' && kind !== 'bed' && kind !== 'chest')) continue;
             const dx = place.x + 0.5 - player.state.x, dy = place.y + 1 - (player.state.y + 1.6), dz = place.z + 0.5 - player.state.z;
             if (Math.hypot(dx, dy, dz) > REACH) continue;
+            if (kind === 'chest') {
+              // A chest fills the empty cell next to the block aimed at, its front turned toward the player.
+              if (Math.abs(place.x - place.target.x) + Math.abs(place.y - place.target.y) + Math.abs(place.z - place.target.z) !== 1 ||
+                  options.world.getLoadedBlock(place) !== EMPTY || !solid(options.world.getLoadedBlock(place.target) ?? EMPTY)) continue;
+              const feet = Math.floor(player.state.y + 1e-6);
+              if (Math.floor(player.state.x) === place.x && Math.floor(player.state.z) === place.z && place.y >= feet && place.y <= feet + 1) continue;
+              const backX = Math.sin(player.state.heading), backZ = Math.cos(player.state.heading);
+              const face = Math.abs(backX) > Math.abs(backZ) ? (backX > 0 ? 0 : 1) : (backZ > 0 ? 2 : 3);
+              if (!objects.consume(player.userId, place.item)) continue;
+              setBlock(place, chestType(face));
+              objectRevision = -1;
+              continue;
+            }
             if (kind === 'torch') {
               const nx = place.x - place.target.x, nz = place.z - place.target.z;
               if (place.y !== place.target.y || Math.abs(nx) + Math.abs(nz) !== 1 ||
@@ -882,6 +940,26 @@ export async function startServer(options: Options): Promise<{
                 if (options.saveWorld) save(options.saveWorld());
               });
               void operation.catch(() => {});
+              continue;
+            }
+            if (kind === 'bed') {
+              // A bed lies on the floor block that was aimed at, its head one cell further along the player's facing.
+              const under = { x: place.x, y: place.y - 1, z: place.z };
+              if (place.target.x !== under.x || place.target.y !== under.y || place.target.z !== under.z) continue;
+              const forwardX = -Math.sin(player.state.heading), forwardZ = -Math.cos(player.state.heading);
+              const axis = Math.abs(forwardX) > Math.abs(forwardZ) ? 0 : 1;
+              const headPositive = (axis === 0 ? forwardX : forwardZ) > 0;
+              const step = headPositive ? 1 : -1;
+              const head = { x: place.x + (axis === 0 ? step : 0), y: place.y, z: place.z + (axis === 1 ? step : 0) };
+              const floorOk = (p: Position) => {
+                const below = options.world.getLoadedBlock({ x: p.x, y: p.y - 1, z: p.z });
+                return options.world.getLoadedBlock(p) === EMPTY && below !== undefined && solid(below);
+              };
+              if (!floorOk(place) || !floorOk(head)) continue;
+              if (!objects.consume(player.userId, place.item)) continue;
+              setBlock(place, bedType(false, axis, headPositive));
+              setBlock(head, bedType(true, axis, headPositive));
+              objectRevision = -1;
               continue;
             }
             if (kind === 'snowcap') {
@@ -1016,6 +1094,18 @@ export async function startServer(options: Options): Promise<{
             send(Opcode.NpcSay, 1, encodeNpcSay({ npc: npcId, offer: false, text: `Here you go, the ${what} is yours!` }));
             statsSenders.get(socket)?.();
             for (const update of shopSenders.values()) update(npcId);
+          } else if (state === 'ready' && (message.opcode === Opcode.ChestPut || message.opcode === Opcode.ChestTake)) {
+            const move = decodeChestMove(message.body);
+            const player = players.get(socket);
+            const objects = options.objects;
+            const key = positionKey(move);
+            if (!player?.state || !objects || !openChest || positionKey(openChest) !== key) continue;
+            const dx = move.x + 0.5 - player.state.x, dy = move.y + 0.5 - (player.state.y + 1.6), dz = move.z + 0.5 - player.state.z;
+            const moved = Math.hypot(dx, dy, dz) <= REACH && isChest(options.world.getLoadedBlock(move) ?? EMPTY) &&
+              (message.opcode === Opcode.ChestPut ? objects.putInChest(player.userId, move.item, move) : objects.takeFromChest(player.userId, move.item, move));
+            if (moved) objectRevision = -1;
+            // Every viewer (including this one, even when nothing moved) gets the current contents.
+            for (const [other, update] of chestSenders) if (moved || other === socket) update(key);
           } else if (state === 'ready' && message.opcode === Opcode.Use) {
             const use = decodePosition(message.body);
             const player = players.get(socket);
@@ -1035,6 +1125,11 @@ export async function startServer(options: Options): Promise<{
                 if (options.saveWorld) save(options.saveWorld());
               });
               void operation.catch(() => {});
+              continue;
+            }
+            if (isChest(type) && options.objects && Math.hypot(dx, dy, dz) <= REACH) {
+              openChest = { x: use.x, y: use.y, z: use.z };
+              sendChest(positionKey(use));
               continue;
             }
             if (!isDoor(type) || Math.hypot(dx, dy, dz) > REACH) continue;
@@ -1063,7 +1158,7 @@ export async function startServer(options: Options): Promise<{
     });
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
-      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); shopSenders.delete(socket); questSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); goldSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket); talkEnders.delete(socket); npcTalkEnders.delete(socket); respawnSenders.delete(socket); awaitingRespawnReady.delete(socket);
+      state = 'closed'; endTalk(); clearTimeout(timer); sockets.delete(socket); ready.delete(socket); npcSenders.delete(socket); shopSenders.delete(socket); chestSenders.delete(socket); questSenders.delete(socket); signSenders.delete(socket); statsSenders.delete(socket); goldSenders.delete(socket); objectSenders.delete(socket); timeSenders.delete(socket); talkEnders.delete(socket); npcTalkEnders.delete(socket); respawnSenders.delete(socket); awaitingRespawnReady.delete(socket);
       const player = players.get(socket);
       if (player) {
         if (!failed) savePlayer(player);
@@ -1189,16 +1284,24 @@ export async function startServer(options: Options): Promise<{
         }
         if (!target?.state) {
           if (population.wander) {
-            if (!bear.path.length && now >= (bear.nextWander ?? 0) && plans < 4) {
-              const phase = bear.spawn.id * 2.4 + Math.floor(now / 4000);
-              const x = Math.floor(bear.spawn.x + Math.cos(phase) * 4);
-              const z = Math.floor(bear.spawn.z + Math.sin(phase) * 4);
-              const y = [0, 1, -1].map(offset => Math.floor(bear.actor.y) + offset)
-                .find(y => options.world.getLoadedBlock({ x, y: y - 1, z }) === population.surface);
-              bear.nextWander = now + 4000;
-              if (y !== undefined) {
+            if (!bear.path.length && !bear.segment && now >= (bear.nextWander ?? 0) && plans < 4) {
+              // Mill about near the spawn: try a few varied points (trees often block one) and pause between strolls.
+              const tick = Math.floor(now / 1000);
+              const getBlock = (p: Position) => options.world.getLoadedBlock(p);
+              bear.nextWander = now + 2500 + (bear.spawn.id * 7919 + tick * 104729) % 3500;
+              for (let attempt = 0; attempt < 6; attempt++) {
+                const phase = bear.spawn.id * 2.4 + tick * 1.7 + attempt * 2.1;
+                const radius = 2 + (bear.spawn.id + tick + attempt) % 5;
+                const x = Math.floor(bear.spawn.x + Math.cos(phase) * radius);
+                const z = Math.floor(bear.spawn.z + Math.sin(phase) * radius);
+                const y = [0, 1, -1].map(offset => Math.floor(bear.actor.y) + offset)
+                  .find(y => getBlock({ x, y: y - 1, z }) === population.surface &&
+                    bearCanStand({ x, y, z }, getBlock, solid, smallHuman));
+                if (y === undefined) continue;
                 plans++;
-                planBear(bear, { x: x + 0.5, y, z: z + 0.5 }, p => options.world.getLoadedBlock(p), solid);
+                planBear(bear, { x: x + 0.5, y, z: z + 0.5 }, getBlock, solid);
+                if (bear.path.length) break;
+                if (plans >= 4) break;
               }
             }
             moveBear(bear, bearDefinition.speed * Math.min((now - lastTick) / 1000, 0.5),

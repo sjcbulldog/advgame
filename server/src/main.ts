@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { Writable } from 'node:stream';
 import { openDatabase, validateUserDetails } from './database.js';
 import { startServer } from './server.js';
-import { WorldStore } from './world.js';
+import { WorldStore, buildingItemsIn } from './world.js';
 import { loadTextures } from './resources.js';
 import { PlayerPositions } from './positions.js';
 import { PlayerStatsStore } from './stats.js';
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) {
     throw new Error('Invalid --seed; expected a 32-bit integer');
   }
-  const { worldDir, quests, caves, questDefinitions, ...textures } = await loadTextures();
+  const { worldDir, quests, caves, questObjects, questDefinitions, ...textures } = await loadTextures();
   if (values.clear) {
     // Only the world's own data files are removed; user accounts live in the database and are kept.
     for (const file of ['world.adv.gz', 'objects.json', 'players.json', 'stats.json', 'quests.json', 'time.json', 'combat.json', 'bears.json', 'snakes.json', 'scorpions.json', 'gold.json', 'combat-transaction.json']) await rm(path.join(worldDir, file), { force: true });
@@ -60,20 +60,26 @@ async function main(): Promise<void> {
   const clock = await WorldClock.open(worldDir);
   const world = await WorldStore.load(filename, seed);
   world.useJournal(journal, filename);
+  // Buildings generated with the world bring the floating objects their definition contains, once, with their region.
+  world.onGenerate = region => {
+    for (const item of buildingItemsIn(region, world.seed)) {
+      if (!objects.createItem(item.object, { at: item.at })) log.warning(`Could not place object ${item.object} in building at (${item.at.x}, ${item.at.y}, ${item.at.z})`);
+    }
+  };
   if (values.seed !== undefined && world.seed !== seed) {
     log.warning(`Ignoring --seed ${seed}: the existing world in ${worldDir} uses seed ${world.seed}`);
   }
   await journal.transaction(() => {
     const recovered = restoreQuestWorld(world, quests.filter(town => world.hasQuestInit(town.key)), objects);
-    const { towns, caves: createdCaves } = initializeQuestFeatures(world, quests, caves, objects);
+    const { towns, caves: createdCaves, objects: createdObjects } = initializeQuestFeatures(world, quests, caves, objects, questObjects);
     const pricesRestored = restoreNpcPrices(world, quests);
     const restored = restoreQuestWorld(world, quests, objects);
     const torchesStocked = initializeTorchStock(world, quests, objects, textures.objects.findIndex(object => object.type === 'torch'));
     const stockRestored = restoreNpcInitialStock(world, quests);
-    if (towns.length || createdCaves.length || pricesRestored || recovered.worldChanged || restored.worldChanged || stockRestored || torchesStocked) {
+    if (towns.length || createdCaves.length || createdObjects || pricesRestored || recovered.worldChanged || restored.worldChanged || stockRestored || torchesStocked) {
       void world.save(filename).catch(() => {});
     }
-    if (towns.length || createdCaves.length || recovered.objectsChanged || restored.objectsChanged) void objects.save().catch(() => {});
+    if (towns.length || createdCaves.length || createdObjects || recovered.objectsChanged || restored.objectsChanged) void objects.save().catch(() => {});
     for (const town of towns) log.info(`Created town "${town.name}" at (${town.x}, ${town.level}, ${town.z})`);
   });
   const questProgress = await QuestProgress.open(worldDir, questDefinitions, journal);

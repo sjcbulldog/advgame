@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { EMPTY, encodeNpcs, decodeNpcs } from '@adv/protocol';
+import { EMPTY, encodeNpcs, decodeNpcs, bedType, isBed, isChest, chestType, TORCH_BASE } from '@adv/protocol';
 import { Npcs } from '../dist/npcs.js';
-import { counterPlan, interiorOf, siteBlock, parseBuildings } from '../dist/buildings.js';
+import { counterPlan, interiorOf, siteBlock, siteItems, parseBuildings, contentsLayout } from '../dist/buildings.js';
 import { WorldStore } from '../dist/world.js';
 
 const COUNTER = 30;
@@ -32,6 +32,51 @@ test('building definitions accept counter material and an npc naming an entity',
   assert.equal(def.counter, 29);
   assert.equal(def.npc, 'shopkeeper');
   assert.throws(() => parseBuildings(raw, blocks, new Set(['player'])), /npc must name an entity/);
+});
+
+test('building contents place beds and torches and float other objects', () => {
+  const blocks = new Map([['planks', 6]]);
+  const objects = [{ name: 'Sword', type: 'sword' }, { name: 'Torch', type: 'torch' }, { name: 'Bed', type: 'bed' }];
+  const house = contains => [{ id: 0, type: 'house', name: 'House', base: { width: 8, length: 8, height: 4 },
+    materials: { sides: 'planks', floor: 'planks', roof: 'planks' }, contains }];
+  const [def] = parseBuildings(house([{ object: 'Bed', placed: true }, { object: 1, placed: true }, { object: 'Sword' }]), blocks, new Set(), objects);
+  assert.deepEqual(def.contains.map(item => [item.object, item.placed]), [[2, true], [1, true], [0, false]]);
+  assert.throws(() => parseBuildings(house([{ object: 'Sword', placed: true }]), blocks, new Set(), objects), /cannot be placed/);
+  assert.throws(() => parseBuildings(house([{ object: 'Shield' }]), blocks, new Set(), objects), /Unknown object/);
+  assert.throws(() => parseBuildings(house([{ object: 3 }]), blocks, new Set(), objects), /Unknown object/);
+  assert.throws(() => parseBuildings(house([{ object: 0, placed: 'yes' }]), blocks, new Set(), objects), /placed must be true or false/);
+
+  const site = { def, x: 64, z: 128, level: 10, windowSide: 0 };
+  const found = [];
+  for (let lz = 1; lz < 7; lz++) for (let dy = 1; dy < 4; dy++) for (let lx = 1; lx < 7; lx++) {
+    const type = siteBlock(site, 64 + lx, 10 + dy, 128 + lz);
+    if (type !== undefined) found.push(type);
+  }
+  assert.deepEqual(found.filter(isBed).length % 2, 0);
+  assert.ok([2, 4].includes(found.filter(isBed).length), 'a single or a double bed');
+  assert.equal(found.filter(type => type >= TORCH_BASE && type < TORCH_BASE + 4).length, 1);
+  const single = contentsLayout(def, 0, 0), double = contentsLayout(def, 0, 1);
+  const beds = layout => [...layout.blocks].filter(([, type]) => isBed(type)).map(([cell, type]) => [cell, type]).sort();
+  assert.deepEqual(beds(single), [['4,1,5', bedType(false, 1, true)], ['4,1,6', bedType(true, 1, true)]], 'a single is centred against the back wall');
+  assert.deepEqual(beds(double), [['3,1,5', bedType(false, 1, true)], ['3,1,6', bedType(true, 1, true)],
+    ['4,1,5', bedType(false, 1, true)], ['4,1,6', bedType(true, 1, true)]], 'a double is two beds side by side');
+  const [twin] = parseBuildings(house([{ object: 'Bed', placed: true }, { object: 'Bed', placed: true }]), blocks, new Set(), objects);
+  assert.deepEqual(beds(contentsLayout(twin, 0, 0)).map(([cell]) => cell), ['3,1,5', '3,1,6', '5,1,5', '5,1,6'], 'separate beds keep a gap');
+  const items = siteItems(site);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].object, 0);
+  assert.equal(items[0].at.y, 11);
+  assert.equal(siteBlock(site, items[0].at.x, 11, items[0].at.z), undefined, 'floating objects rest on open floor');
+});
+
+test('placed chests stand against a side wall at the back of the room, facing in', () => {
+  const blocks = new Map([['planks', 6]]);
+  const objects = [{ name: 'Chest', type: 'chest' }, { name: 'Bed', type: 'bed' }];
+  const [def] = parseBuildings([{ id: 0, type: 'house', name: 'House', base: { width: 8, length: 8, height: 4 },
+    materials: { sides: 'planks', floor: 'planks', roof: 'planks' },
+    contains: [{ object: 'Bed', placed: true }, { object: 'Chest', placed: true }, { object: 0, placed: true }] }], blocks, new Set(), objects);
+  const chests = [...contentsLayout(def, 0, 0).blocks].filter(([, type]) => isChest(type)).sort();
+  assert.deepEqual(chests, [['1,1,6', chestType(0)], ['6,1,6', chestType(1)]]);
 });
 
 test('an NPC wanders its building, walks out through the counter gap and never leaves', () => {

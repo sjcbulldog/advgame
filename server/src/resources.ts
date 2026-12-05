@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { OBJECT_TYPES } from './objects.js';
 import { parseBuildings, type BuildingDef } from './buildings.js';
-import { loadQuests, type TownInit, type CaveInit, type QuestDefinition } from './quests.js';
+import { loadQuests, type TownInit, type CaveInit, type ObjectInit, type QuestDefinition } from './quests.js';
 import { parseCombatEntity, parseWeapon, type CombatEntity, type Weapon } from './combat.js';
-import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
+import { encodeTextures, encodeEntities, encodeObjectDefs, EQUIPMENT_SLOTS, MAX_TEXTURE_BYTES, MAX_TEXTURES, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, type EquipmentSlot, type BlockTexture, type EntityTexture, type ObjectTexture } from '@adv/protocol';
 
 const defaultManifest = fileURLToPath(new URL('../../resources/adv.json', import.meta.url));
 const SUPPORTED_VERSION = '1.0';
@@ -15,7 +15,7 @@ export type CombatEntityTexture = EntityTexture & { mob: boolean; combat?: Comba
 export type CombatObjectTexture = ObjectTexture & { weapon?: Weapon };
 
 export async function loadTextures(filename = defaultManifest): Promise<{
-  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questDefinitions: QuestDefinition[]; worldDir: string
+  blocks: BlockTexture[]; entities: CombatEntityTexture[]; objects: CombatObjectTexture[]; buildings: BuildingDef[]; quests: TownInit[]; caves: CaveInit[]; questObjects: ObjectInit[]; questDefinitions: QuestDefinition[]; worldDir: string
 }> {
   const manifestPath = await realpath(filename);
   if ((await stat(manifestPath)).size > 64 * 1024) throw new Error('Block manifest is too large');
@@ -23,11 +23,13 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (!manifest || manifest.version !== SUPPORTED_VERSION) {
     throw new Error(`Unsupported manifest version ${JSON.stringify(manifest?.version)}; expected "${SUPPORTED_VERSION}"`);
   }
-  if (typeof manifest.worlddir !== 'string' || !manifest.worlddir.trim() || manifest.worlddir.includes('\0')) {
-    throw new Error('Manifest "worlddir" must be a non-empty path');
+  const worldDirSetting = manifest.worldDir ?? manifest.worlddir;
+  if (manifest.worldDir !== undefined && manifest.worlddir !== undefined) throw new Error('Manifest has both "worldDir" and "worlddir"');
+  if (typeof worldDirSetting !== 'string' || !worldDirSetting.trim() || worldDirSetting.includes('\0')) {
+    throw new Error('Manifest "worldDir" must be a non-empty path');
   }
   const directory = path.dirname(manifestPath);
-  const worldDir = path.resolve(manifest.worlddir);
+  const worldDir = path.resolve(worldDirSetting);
   if (!Array.isArray(manifest.blocks) || manifest.blocks.length < 1 || manifest.blocks.length > MAX_TEXTURES) {
     throw new Error('Invalid block manifest');
   }
@@ -54,10 +56,14 @@ export async function loadTextures(filename = defaultManifest): Promise<{
     PNG.sync.read(png, { checkCRC: true });
     return png;
   }
+  const blockNames = new Set<string>();
   for (const block of manifest.blocks) {
     if (!block || typeof block.name !== 'string' || !block.name) {
       throw new Error('Invalid block definition');
     }
+    // Buildings, roads and quests reference blocks by name.
+    if (blockNames.has(block.name)) throw new Error(`Duplicate block name "${block.name}"`);
+    blockNames.add(block.name);
     if (generated.has(block.id) && generated.get(block.id) !== block.name) {
       throw new Error(`Unexpected name for generated block type ${block.id}`);
     }
@@ -95,10 +101,14 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (!Array.isArray(definitions) || definitions.length > MAX_TEXTURES) {
     throw new Error('Invalid object manifest');
   }
-  for (const object of definitions) {
+  for (const [index, object] of definitions.entries()) {
     if (!object || typeof object.name !== 'string' || typeof object.type !== 'string') {
       throw new Error('Invalid object definition');
     }
+    // Numeric object references are ids; ids are positions so the protocol and saves agree with them.
+    if (object.id !== index) throw new Error(`Object "${object.name}" must have id ${index}; object ids are 0, 1, 2, ... in order`);
+    // Saved objects and name references identify definitions by name.
+    if (objects.some(other => other.name === object.name)) throw new Error(`Duplicate object name "${object.name}"`);
     if (!OBJECT_TYPES.has(object.type)) throw new Error(`Unknown object type "${object.type}"`);
     const weapon = object.weapon === undefined ? undefined : parseWeapon(object.weapon);
     objects.push({ name: object.name, type: object.type, png: await loadImage(object.image, 32), ...equipOf(object), ...(weapon ? { weapon } : {}) });
@@ -106,13 +116,22 @@ export async function loadTextures(filename = defaultManifest): Promise<{
   if (objects.some(object => object.type === 'torch') && torchNames.some((_, index) => !textures.some(block => block.id === 33 + index))) {
     throw new Error('Missing torch block textures');
   }
+  if (objects.some(object => object.type === 'bed') &&
+      Array.from({ length: BED_TYPES }, (_, i) => BED_BASE + i).some(id => !textures.some(block => block.id === id && block.solid === false))) {
+    throw new Error('Missing non-solid bed block textures (ids 37-44)');
+  }
+  if (objects.some(object => object.type === 'chest') &&
+      Array.from({ length: CHEST_TYPES }, (_, i) => CHEST_BASE + i).some(id => !textures.some(block => block.id === id && block.solid !== false))) {
+    throw new Error('Missing solid chest block textures (ids 45-48)');
+  }
   if (objects.length) encodeObjectDefs(objects);
   const blockIds = new Map<string, number>(manifest.blocks.map((block: { name: string; id: number }) => [block.name, block.id]));
-  const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)));
+  const buildings = parseBuildings(manifest.buildings, blockIds, new Set(entities.map(entity => entity.name)), objects);
   const solidBlocks = new Map<string, number>(manifest.blocks.filter((block: { solid?: boolean }) => block.solid !== false)
     .map((block: { name: string; id: number }) => [block.name, block.id]));
   const questDefinitions: QuestDefinition[] = [];
   const caves: CaveInit[] = [];
-  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions, caves);
-  return { blocks: textures, entities, objects, buildings, quests, caves, questDefinitions, worldDir };
+  const questObjects: ObjectInit[] = [];
+  const quests = await loadQuests(directory, manifest.quests, buildings, solidBlocks, objects.map(object => object.name), questDefinitions, caves, questObjects);
+  return { blocks: textures, entities, objects, buildings, quests, caves, questObjects, questDefinitions, worldDir };
 }

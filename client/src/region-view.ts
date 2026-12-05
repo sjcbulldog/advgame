@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isTorch, torchNormal } from '@adv/world';
+import { isTorch, torchNormal, isBed } from '@adv/world';
 import type { RegionData, WorldPosition } from './bridge.js';
 import type { TextureAtlas } from './textures.js';
 import { isDoor } from './doors.js';
@@ -96,7 +96,7 @@ export function createRegionView(region: RegionData, size: number, material: THR
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const type = at(x, y, z);
-        if (type === EMPTY || isDoor(type)) continue;
+        if (type === EMPTY || isDoor(type) || isBed(type)) continue;
         const isWater = waterMaterial !== undefined && type === WATER;
         const isGlass = glassMaterial !== undefined && type === WINDOW;
         const isSnow = type === SNOW;
@@ -113,7 +113,7 @@ export function createRegionView(region: RegionData, size: number, material: THR
           if (isWater) {
             // Only the surface (and anything facing air) is drawn; borders with other regions are left open.
             if (neighbor !== EMPTY || (!inside(x + dx, y + dy, z + dz) && dy !== 1)) continue;
-          } else if (!torch && !isGlass && neighbor !== EMPTY && !isDoor(neighbor) && !isTorch(neighbor) && !(waterMaterial && neighbor === WATER) &&
+          } else if (!torch && !isGlass && neighbor !== EMPTY && !isDoor(neighbor) && !isTorch(neighbor) && !isBed(neighbor) && !(waterMaterial && neighbor === WATER) &&
               !(glassMaterial && neighbor === WINDOW) && (neighbor !== SNOW || isSnow) &&
               !(isBushBottom && dy === -1) && (isBushBottom || !bushBottom(x + dx, y + dy, z + dz))) continue;
           for (const index of [0, 1, 2, 0, 2, 3]) {

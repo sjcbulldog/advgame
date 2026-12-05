@@ -1,70 +1,19 @@
 {
-    "version" : "1.0",
-    "worlddir" : "../world",
-    "blocks" : [
-        {
-            "id": 0,
-            "name": "grass",
-            "image" : "textures/grass.png"
-        },
-        {
-            "id": 1,
-            "name": "dirt",
-            "image" : "textures/dirt.png"
-        },
-        {
-            "id": 2,
-            "name": "stone",
-            "image" : "textures/stone.png"
-        },
-        {
-            "id": 3,
-            "name": "log",
-            "image" : "textures/log.png"
-        },
-        {
-            "id": 4,
-            "name": "leaves",
-            "image" : "textures/leaves.png"
-        },
-        {
-            "id": 5,
-            "name": "water",
-            "image" : "textures/water.png",
-            "solid" : false
-        },
-        {
-            "id": 6,
-            "name": "planks",
-            "image" : "textures/planks.png"
-        },
-        {
-            "id": 7,
-            "name": "window",
-            "image" : "textures/window.png"
-        },
-        {
-            "id": 8,
-            "name": "bush_stem",
-            "image" : "textures/bush_stem.png"
-        },
-        {
-            "id": 9,
-            "name": "bush_leaves",
-            "image" : "textures/bush_leaves.png",
-            "solid" : false
-        },
-        {
-            "id": 10,
-            "name": "berries",
-            "image" : "textures/berries.png",
-            "solid" : false
-        },
-        {
-            "id": 11,
-            "name": "bricks",
-            "image" : "textures/bricks.png"
-        },
+    "version": "1.0",
+    "worldDir": "../world",
+    "blocks": [
+        { "id": 0, "name": "grass", "image": "textures/grass.png" },
+        { "id": 1, "name": "dirt", "image": "textures/dirt.png" },
+        { "id": 2, "name": "stone", "image": "textures/stone.png" },
+        { "id": 3, "name": "log", "image": "textures/log.png" },
+        { "id": 4, "name": "leaves", "image": "textures/leaves.png" },
+        { "id": 5, "name": "water", "image": "textures/water.png", "solid": false },
+        { "id": 6, "name": "planks", "image": "textures/planks.png" },
+        { "id": 7, "name": "window", "image": "textures/window.png" },
+        { "id": 8, "name": "bush_stem", "image": "textures/bush_stem.png" },
+        { "id": 9, "name": "bush_leaves", "image": "textures/bush_leaves.png", "solid": false },
+        { "id": 10, "name": "berries", "image": "textures/berries.png", "solid": false },
+        { "id": 11, "name": "bricks", "image": "textures/bricks.png" },
         { "id": 12, "name": "door_bottom_x_closed", "image": "textures/door_bottom.png" },
         { "id": 13, "name": "door_top_x_closed", "image": "textures/door_top.png" },
         { "id": 14, "name": "door_bottom_z_closed", "image": "textures/door_bottom.png" },
@@ -89,192 +38,179 @@
         { "id": 33, "name": "torch_positive_x", "image": "textures/torch_block.png", "solid": false },
         { "id": 34, "name": "torch_negative_x", "image": "textures/torch_block.png", "solid": false },
         { "id": 35, "name": "torch_positive_z", "image": "textures/torch_block.png", "solid": false },
-        { "id": 36, "name": "torch_negative_z", "image": "textures/torch_block.png", "solid": false }
+        { "id": 36, "name": "torch_negative_z", "image": "textures/torch_block.png", "solid": false },
+        { "id": 37, "name": "bed_foot_x_negative", "image": "textures/bed_block.png", "solid": false },
+        { "id": 38, "name": "bed_head_x_negative", "image": "textures/bed_block.png", "solid": false },
+        { "id": 39, "name": "bed_foot_z_negative", "image": "textures/bed_block.png", "solid": false },
+        { "id": 40, "name": "bed_head_z_negative", "image": "textures/bed_block.png", "solid": false },
+        { "id": 41, "name": "bed_foot_x_positive", "image": "textures/bed_block.png", "solid": false },
+        { "id": 42, "name": "bed_head_x_positive", "image": "textures/bed_block.png", "solid": false },
+        { "id": 43, "name": "bed_foot_z_positive", "image": "textures/bed_block.png", "solid": false },
+        { "id": 44, "name": "bed_head_z_positive", "image": "textures/bed_block.png", "solid": false },
+        { "id": 45, "name": "chest_positive_x", "image": "textures/chest_positive_x.png" },
+        { "id": 46, "name": "chest_negative_x", "image": "textures/chest_negative_x.png" },
+        { "id": 47, "name": "chest_positive_z", "image": "textures/chest_positive_z.png" },
+        { "id": 48, "name": "chest_negative_z", "image": "textures/chest_negative_z.png" }
     ],
-    "entities" : [
+    "entities": [
         {
-            "name" : "player",
-            "type" : "human",
-            "image" : "textures/player.png",
-            "mob" : false,
-            "combat" : {
+            "name": "player",
+            "type": "human",
+            "image": "textures/player.png",
+            "mob": false,
+            "combat": {
                 "abilities": { "strength": 10, "dexterity": 10, "constitution": 10, "intelligence": 10, "wisdom": 10, "charisma": 10 },
-                "maxHealth": 10, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
+                "maxHealth": 10,
+                "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
                 "speed": 0, "detectionRange": 0, "respawnMs": 300000, "xp": 0, "gold": 0
             }
         },
         {
-            "name" : "vampire",
-            "type" : "human",
-            "image" : "textures/vampire.png",
-            "mob" : true,
-            "combat" : {
+            "name": "vampire",
+            "type": "human",
+            "image": "textures/vampire.png",
+            "mob": true,
+            "combat": {
                 "abilities": { "strength": 14, "dexterity": 14, "constitution": 12, "intelligence": 12, "wisdom": 10, "charisma": 12 },
-                "maxHealth": 14, "attack": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2, "cooldownMs": 1500 },
+                "maxHealth": 14,
+                "attack": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2, "cooldownMs": 1500 },
                 "speed": 2, "detectionRange": 12, "respawnMs": 120000, "xp": 40, "gold": 5
             }
         },
         {
-            "name" : "shopkeeper",
-            "type" : "human",
-            "image" : "textures/shopkeeper.png",
-            "mob" : false,
-            "combat" : {
+            "name": "shopkeeper",
+            "type": "human",
+            "image": "textures/shopkeeper.png",
+            "mob": false,
+            "combat": {
                 "abilities": { "strength": 10, "dexterity": 10, "constitution": 10, "intelligence": 10, "wisdom": 10, "charisma": 10 },
-                "maxHealth": 10, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
+                "maxHealth": 10,
+                "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 },
                 "speed": 1.2, "detectionRange": 0, "respawnMs": 300000, "xp": 0, "gold": 0
             }
         },
         {
-            "name" : "snake",
-            "type" : "snake",
-            "image" : "textures/snake.png",
-            "mob" : true,
-            "combat" : {
+            "name": "snake",
+            "type": "snake",
+            "image": "textures/snake.png",
+            "mob": true,
+            "combat": {
                 "abilities": { "strength": 6, "dexterity": 10, "constitution": 8, "intelligence": 2, "wisdom": 8, "charisma": 2 },
-                "maxHealth": 4, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
+                "maxHealth": 4,
+                "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
                 "speed": 1, "detectionRange": 4, "respawnMs": 120000, "xp": 5, "gold": 1
             }
         },
         {
-            "name" : "goblin",
-            "type" : "small-human",
-            "image" : "textures/goblin.png",
-            "mob" : true,
-            "combat" : {
+            "name": "goblin",
+            "type": "small-human",
+            "image": "textures/goblin.png",
+            "mob": true,
+            "combat": {
                 "abilities": { "strength": 8, "dexterity": 10, "constitution": 8, "intelligence": 8, "wisdom": 8, "charisma": 6 },
-                "maxHealth": 6, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 1800 },
+                "maxHealth": 6,
+                "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 1800 },
                 "speed": 1.4, "detectionRange": 6, "respawnMs": 120000, "xp": 10, "gold": 1
             }
         },
         {
-            "name" : "scorpion",
-            "type" : "scorpion",
-            "image" : "textures/scorpion.png",
-            "mob" : true,
-            "combat" : {
+            "name": "scorpion",
+            "type": "scorpion",
+            "image": "textures/scorpion.png",
+            "mob": true,
+            "combat": {
                 "abilities": { "strength": 6, "dexterity": 10, "constitution": 8, "intelligence": 2, "wisdom": 8, "charisma": 2 },
-                "maxHealth": 4, "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
+                "maxHealth": 4,
+                "attack": { "dice": 1, "sides": 2, "ability": "strength", "reach": 1.5, "cooldownMs": 2000 },
                 "speed": 1, "detectionRange": 4, "respawnMs": 120000, "xp": 5, "gold": 1
             }
         }
     ],
-    "objects" : [
+    "objects": [
         {
-            "id" : 0,
-            "name" : "Simple Sword",
-            "type" : "sword",
-            "image" : "textures/sword.png",
+            "id": 0,
+            "name": "Simple Sword",
+            "type": "sword",
+            "image": "textures/sword.png",
             "weapon": { "dice": 1, "sides": 8, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
-            "id" : 1,
-            "name" : "Simple Axe",
-            "type" : "axe",
-            "image" : "textures/axe.png",
+            "id": 1,
+            "name": "Simple Axe",
+            "type": "axe",
+            "image": "textures/axe.png",
             "weapon": { "dice": 1, "sides": 6, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
-            "id" : 2,
-            "name" : "Simple Shovel",
-            "type" : "shovel",
-            "image" : "textures/shovel.png",
+            "id": 2,
+            "name": "Simple Shovel",
+            "type": "shovel",
+            "image": "textures/shovel.png",
             "weapon": { "dice": 1, "sides": 3, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
-            "id" : 3,
-            "name" : "Simple Pick Axe",
-            "type" : "pickaxe",
-            "image" : "textures/pickaxe.png",
+            "id": 3,
+            "name": "Simple Pick Axe",
+            "type": "pickaxe",
+            "image": "textures/pickaxe.png",
             "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
         {
-            "id" : 4,
-            "name" : "Simple Hammer",
-            "type" : "hammer",
-            "image" : "textures/hammer.png",
+            "id": 4,
+            "name": "Simple Hammer",
+            "type": "hammer",
+            "image": "textures/hammer.png",
             "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 1000 }
         },
+        { "id": 5, "name": "Door", "type": "door", "image": "textures/door.png" },
+        { "id": 6, "name": "Sign", "type": "sign", "image": "textures/sign.png" },
+        { "id": 7, "name": "Snowcap", "type": "snowcap", "image": "textures/snowcap.png" },
         {
-            "id" : 5,
-            "name" : "Door",
-            "type" : "door",
-            "image" : "textures/door.png"
+            "id": 8,
+            "name": "Torch",
+            "type": "torch",
+            "image": "textures/torch.png",
+            "equip": "hands",
+            "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 500 }
         },
-        {
-            "id" : 6,
-            "name" : "Sign",
-            "type" : "sign",
-            "image" : "textures/sign.png"
-        },
-        {
-            "id" : 7,
-            "name" : "Snowcap",
-            "type" : "snowcap",
-            "image" : "textures/snowcap.png"
-        },
-        {
-            "id" : 8,
-            "name" : "Torch",
-            "type" : "torch",
-            "equip" : "hands",
-            "image" : "textures/torch.png",
-            "weapon": { "dice": 1, "sides": 4, "ability": "strength", "reach": 2.5, "cooldownMs": 500 }            
-        }
+        { "id": 9, "name": "Bed", "type": "bed", "image": "textures/bed.png" },
+        { "id": 10, "name": "Chest", "type": "chest", "image": "textures/chest.png" }
     ],
-    "buildings" : [
+    "buildings": [
         {
-            "id" : 0,
-            "type" : "house",
-            "name" : "House",
-            "base" : {
-                "width" : 8,
-                "length" : 8,
-                "height" : 4
-            },
-            "materials" : {
-                "sides": "planks",
-                "floor" : "planks",
-                "roof" : "planks",
-                "window" : "window"
-            }
+            "id": 0,
+            "name": "House",
+            "type": "house",
+            "base": { "width": 8, "length": 8, "height": 4 },
+            "materials": { "sides": "planks", "floor": "planks", "roof": "planks", "window": "window" },
+            "contains": [
+                { "object": "Bed", "placed": true },
+                { "object": "Torch", "placed": false },
+                { "object": "Chest", "placed": true }
+            ]
         },
         {
-            "id" : 1,
-            "type" : "house",
-            "name" : "Brick House",
-            "base" : {
-                "width" : 12,
-                "length" : 12,
-                "height" : 4
-            },
-            "materials" : {
-                "sides": "bricks",
-                "floor" : "planks",
-                "roof" : "planks",
-                "window" : "window"
-            }
-        }        ,
+            "id": 1,
+            "name": "Brick House",
+            "type": "house",
+            "base": { "width": 12, "length": 12, "height": 4 },
+            "materials": { "sides": "bricks", "floor": "planks", "roof": "planks", "window": "window" },
+            "contains": [
+                { "object": "Bed", "placed": true },
+                { "object": "Torch", "placed": false },
+                { "object": "Chest", "placed": true }
+            ]
+        },
         {
-            "id" : 2,
-            "type" : "house",
-            "name" : "Shop",
+            "id": 2,
+            "name": "Shop",
+            "type": "house",
             "npc": "shopkeeper",
-            "base" : {
-                "width" : 6,
-                "length" : 6,
-                "height" : 4
-            },
-            "materials" : {
-                "sides": "planks",
-                "floor" : "planks",
-                "roof" : "planks",
-                "window" : "window",
-                "counter" :"smoothwood"
-            }
+            "base": { "width": 6, "length": 6, "height": 4 },
+            "materials": { "sides": "planks", "floor": "planks", "roof": "planks", "window": "window", "counter": "smoothwood" }
         }
     ],
-    "quests" : [
+    "quests": [
         "quests/q1.json",
         "quests/q2.json"
     ]

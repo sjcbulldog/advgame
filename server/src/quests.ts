@@ -2,22 +2,28 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, validObjectLabel } from '@adv/protocol';
 import type { ObjectStore } from './objects.js';
-import { CELL, interiorOf, siteBlock, type BuildingDef, type Site } from './buildings.js';
+import { CELL, interiorOf, siteBlock, siteItems, type BuildingDef, type Site } from './buildings.js';
 import { rollAbilities } from './stats.js';
 import { log } from './logger.js';
-import { buildingSite, DIRT, GRASS, MAX_REGIONS, naturalCaveSite, terrainHeight, WorldStore } from './world.js';
+import { buildingSite, BUSH_LEAVES, DIRT, GRASS, LEAVES, MAX_REGIONS, naturalCaveSite, terrainHeight, WATER, WATER_LEVEL, WorldStore } from './world.js';
 import { CAVE_CELL, CAVE_MAX_X_OFFSET, CAVE_MIN_Z_OFFSET, CAVE_MAX_Z_OFFSET, caveBounds, caveLootLocations, type CaveSize, type CaveSite } from './caves.js';
 
 export interface TownInit {
   key: string;
   name: string;
   roads: number[];
+  /** A quest `building` init entry: one building in its own clearing, without roads. */
+  standalone?: boolean;
   constraint?: PlacementConstraint;
   buildings: { name: string; def: BuildingDef; questRef?: string; contains?: QuestItem | QuestItem[] }[];
 }
 export interface CaveInit {
   key: string; name: string; size: CaveSize; questRef?: string; contains?: QuestItem | QuestItem[];
   constraint?: PlacementConstraint;
+}
+/** A quest `object` init entry: one floating object lying on the ground. */
+export interface ObjectInit {
+  key: string; object: number; label?: string; questRef?: string; constraint?: PlacementConstraint;
 }
 export interface PlacementConstraint { anchor: string; operator: 'lt' | 'gt'; distance: number }
 export interface QuestItem { object: number; label?: string; cost?: number; questRef?: string }
@@ -52,16 +58,26 @@ function parseConstraint(raw: unknown, questKey: string): { constraint?: Placeme
 
 export async function loadQuests(directory: string, raw: unknown, buildings: BuildingDef[],
   blocks: ReadonlyMap<string, number>, objectNames: readonly string[] = [], definitionsOut: QuestDefinition[] = [],
-  cavesOut: CaveInit[] = []): Promise<TownInit[]> {
+  cavesOut: CaveInit[] = [], objectsOut: ObjectInit[] = []): Promise<TownInit[]> {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 64) throw new Error('Invalid quests list');
   const result: TownInit[] = [];
   const seen = new Set<string>();
   const quests: QuestDefinition[] = [];
   const caves: CaveInit[] = [];
+  const floating: ObjectInit[] = [];
   let initCount = 0;
   const byId = new Map<string, QuestDefinition>();
   const definitions = new Map(buildings.map(def => [def.id, def]));
+  const definitionsByName = new Map(buildings.map(def => [def.name, def]));
+  // `building` names a building definition by id or name; `id` is its deprecated spelling.
+  const buildingDef = (entry: { building?: unknown; id?: unknown }, where: string): BuildingDef => {
+    if (entry.building !== undefined && entry.id !== undefined) throw new Error(`${where} has both building and id`);
+    const ref = entry.building ?? entry.id;
+    const def = typeof ref === 'string' ? definitionsByName.get(ref) : definitions.get(ref as number);
+    if (!def) throw new Error(`Unknown building ${JSON.stringify(ref)} for ${where}`);
+    return def;
+  };
   for (const filename of raw) {
     if (typeof filename !== 'string' || !filename.trim() || filename.length > 512 ||
         filename.includes('\0') || path.isAbsolute(filename)) throw new Error('Invalid quest path');
@@ -77,7 +93,8 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
     }
     initCount += quest.init.length;
     const questKey = relative.replaceAll('\\', '/');
-    const questName = quest.Name ?? quest.name ?? path.basename(filename, path.extname(filename));
+    if (quest.Name !== undefined && quest.name !== undefined) throw new Error(`Quest "${filename}" has both name and Name`);
+    const questName = quest.name ?? quest.Name ?? path.basename(filename, path.extname(filename));
     if (typeof questName !== 'string' || !questName.trim() || Array.from(questName).length > 128) throw new Error(`Invalid name in quest "${filename}"`);
     if (quest.id !== undefined && !validQuestId(quest.id)) throw new Error(`Invalid id in quest "${filename}"`);
     if (quest.id !== undefined && byId.has(quest.id)) throw new Error(`Duplicate quest id "${quest.id}"`);
@@ -86,16 +103,35 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         new Set(quest.predecessors).size !== quest.predecessors.length)) {
       throw new Error(`Invalid predecessors in quest "${filename}"`);
     }
-    const targets = new Map<string, { type: 'find' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }>();
-    const features: (TownInit | CaveInit)[] = [];
-    const addTarget = (index: unknown, target: { type: 'find' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean }) => {
+    // `give` lets a standalone NPC building's qindex serve both find and give-object steps.
+    type Target = { type: 'find' | 'get-object' | 'give-object'; target: string; name: string; npc?: boolean; give?: string };
+    const targets = new Map<string, Target>();
+    const features: (TownInit | CaveInit | ObjectInit)[] = [];
+    const addTarget = (index: unknown, target: Target) => {
       if (index === undefined) return;
       const ref = questRef(questKey, index);
       if (targets.has(ref)) throw new Error(`Duplicate qindex in quest "${filename}"`);
       targets.set(ref, target);
     };
     for (const [index, entry] of quest.init.entries()) {
-      if (!entry || (entry.type !== 'town' && entry.type !== 'cave')) throw new Error(`Unsupported quest init type in "${filename}" at ${index}`);
+      if (!entry || (entry.type !== 'town' && entry.type !== 'cave' && entry.type !== 'building' && entry.type !== 'object')) {
+        throw new Error(`Unsupported quest init type in "${filename}" at ${index}`);
+      }
+      if (entry.type === 'object') {
+        // `id` (or `object`) names the object definition by id or name; `name` is the object's own label.
+        if (entry.id !== undefined && entry.object !== undefined) throw new Error(`Object init in "${filename}" has both id and object`);
+        if (entry.placed !== undefined && entry.placed !== false) throw new Error(`Object init in "${filename}" must be floating`);
+        if (entry.name !== undefined && !validObjectLabel(entry.name)) throw new Error(`Invalid object name in "${filename}" at ${index}`);
+        const parsed = parseContains({ object: entry.id ?? entry.object, name: entry.name, qindex: entry.qindex },
+          '', '', objectNames, questKey, `object init ${index} in "${filename}"`).contains as QuestItem;
+        if (parsed.questRef) addTarget(entry.qindex, { type: 'get-object', target: parsed.questRef, name: parsed.label ?? objectNames[parsed.object] });
+        const init: ObjectInit = { key: JSON.stringify([questKey, index]), object: parsed.object,
+          ...(parsed.label === undefined ? {} : { label: parsed.label }),
+          ...(parsed.questRef ? { questRef: parsed.questRef } : {}), ...parseConstraint(entry.constraint, questKey) };
+        floating.push(init);
+        features.push(init);
+        continue;
+      }
       if (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 128) {
         throw new Error(`Invalid ${entry.type} name in "${filename}"`);
       }
@@ -118,6 +154,28 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         features.push(cave);
         continue;
       }
+      if (entry.type === 'building') {
+        const def = buildingDef(entry, `building "${entry.name}"`);
+        if (entry.buildings !== undefined || entry.road !== undefined || entry.roads !== undefined) {
+          throw new Error(`Building "${entry.name}" cannot have roads or buildings; use a town`);
+        }
+        const key = JSON.stringify([questKey, index]);
+        const buildingRef = entry.qindex === undefined ? undefined : questRef(questKey, entry.qindex);
+        addTarget(entry.qindex, { type: 'find', target: key, name: entry.name, npc: !!def.npc, give: buildingRef });
+        const parsed = parseContains(entry.contains, entry.name, entry.name, objectNames, questKey, `building "${entry.name}"`);
+        for (const item of parsed.contains ? Array.isArray(parsed.contains) ? parsed.contains : [parsed.contains] : []) {
+          if (item.questRef) {
+            if (targets.has(item.questRef)) throw new Error(`Duplicate qindex in quest "${filename}"`);
+            targets.set(item.questRef, { type: 'get-object', target: item.questRef, name: item.label ?? objectNames[item.object] });
+          }
+        }
+        const building: TownInit = { key, name: entry.name, roads: [], standalone: true,
+          buildings: [{ name: entry.name, def, ...(buildingRef ? { questRef: buildingRef } : {}), ...parsed }],
+          ...parseConstraint(entry.constraint, questKey) };
+        result.push(building);
+        features.push(building);
+        continue;
+      }
       if (entry.road !== undefined && entry.roads !== undefined) throw new Error(`Town "${entry.name}" has both road and roads`);
       const roads = entry.road ?? entry.roads;
       if (!Array.isArray(roads) || roads.length < 1 || roads.length > 8) throw new Error(`Invalid roads for town "${entry.name}"`);
@@ -130,9 +188,9 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
         throw new Error(`Invalid buildings for town "${entry.name}": expected a list of 1 to ${MAX_TOWN_BUILDINGS} buildings, ` +
           `found ${Array.isArray(entry.buildings) ? entry.buildings.length : typeof entry.buildings}`);
       }
-      const townBuildings = entry.buildings.map((building: { id?: number; name?: string; qindex?: unknown; contains?: unknown }) => {
-        const def = building && definitions.get(building.id as number);
-        if (!def) throw new Error(`Unknown building id ${JSON.stringify(building?.id)} in town "${entry.name}"`);
+      const townBuildings = entry.buildings.map((building: { id?: number; building?: unknown; name?: string; qindex?: unknown; contains?: unknown }) => {
+        if (!building || typeof building !== 'object') throw new Error(`Invalid building in town "${entry.name}"`);
+        const def = buildingDef(building, `a building in town "${entry.name}"`);
         if (building.name !== undefined && (typeof building.name !== 'string' || !building.name.trim() || building.name.length > 128)) {
           throw new Error(`Invalid building name in town "${entry.name}"`);
         }
@@ -160,12 +218,12 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
       const constraint = feature.constraint;
       if (!constraint || constraint.anchor === 'spawn') continue;
       const anchor = targets.get(constraint.anchor);
-      if (!anchor || anchor.type !== 'find') throw new Error(`Constraint anchor must name a town or cave qindex in "${filename}"`);
+      if (!anchor || anchor.type !== 'find') throw new Error(`Constraint anchor must name a town, cave or building qindex in "${filename}"`);
       constraint.anchor = anchor.target;
     }
     const featuresByKey = new Map(features.map(feature => [feature.key, feature]));
     const visitingFeatures = new Set<string>(), visitedFeatures = new Set<string>();
-    const validateConstraint = (feature: TownInit | CaveInit): void => {
+    const validateConstraint = (feature: TownInit | CaveInit | ObjectInit): void => {
       if (visitingFeatures.has(feature.key)) throw new Error(`Cyclic placement constraints in quest "${filename}"`);
       if (visitedFeatures.has(feature.key)) return;
       visitingFeatures.add(feature.key);
@@ -186,7 +244,8 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
       const type = step.type === 'find-town' ? 'find' : step.type;
       if ((step.type === 'find' && step.town !== undefined) ||
           (step.type === 'find-town' && step.target !== undefined)) throw new Error(`Invalid find target in quest "${filename}"`);
-      const target = targets.get(questRef(questKey, type === 'find' ? (step.type === 'find-town' ? step.town : step.target) : type === 'get-object' ? step.object : step.building));
+      const referenced = targets.get(questRef(questKey, type === 'find' ? (step.type === 'find-town' ? step.town : step.target) : type === 'get-object' ? step.object : step.building));
+      const target = type === 'give-object' && referenced?.give ? { ...referenced, type, target: referenced.give } : referenced;
       if (!target || target.type !== type) throw new Error(`Unknown ${type} target in quest "${filename}"`);
       if (step.type === 'give-object' && !target.npc) throw new Error(`give-object building has no NPC in quest "${filename}"`);
       const object = step.type === 'give-object' ? targets.get(questRef(questKey, step.object)) : undefined;
@@ -214,6 +273,7 @@ export async function loadQuests(directory: string, raw: unknown, buildings: Bui
   for (const quest of quests) validatePredecessors(quest);
   definitionsOut.push(...quests);
   cavesOut.push(...caves);
+  objectsOut.push(...floating);
   return result;
 }
 
@@ -306,6 +366,12 @@ function* placementCells(spacing: number, firstRing: number, anchor?: Horizontal
 // Up to 8 buildings stand in one row; larger towns use a square grid, each row with its own road.
 // A grid also gets a cross road down the middle, at right angles to the rows' roads, joining them.
 function layoutTown(town: TownInit): TownLayout {
+  if (town.standalone) {
+    const building = town.buildings[0];
+    // A clearing with room in front of the door and a margin around the other walls.
+    return { width: building.def.width + 4, length: building.def.length + 7, rowZ: [],
+      placements: [{ building, index: 0, dx: 2, dz: 4 }] };
+  }
   const count = town.buildings.length;
   const grid = count > MAX_LINE_BUILDINGS;
   const columns = grid ? Math.ceil(Math.sqrt(count)) : count;
@@ -367,7 +433,7 @@ function findTownSite(world: WorldStore, town: TownInit): TownSite {
       return { name: town.name, x, z, level };
     }
   }
-  throw new Error(`Could not find unexplored terrain for town "${town.name}"${town.constraint ? ' satisfying its placement constraint' : ''}`);
+  throw new Error(`Could not find unexplored terrain for ${town.standalone ? 'building' : 'town'} "${town.name}"${town.constraint ? ' satisfying its placement constraint' : ''}`);
 }
 
 function createTown(world: WorldStore, town: TownInit, location: TownSite, objects?: ObjectStore): void {
@@ -391,8 +457,10 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite, objec
     const bx = x + offsetX;
     const site: Site = { def: building.def, x: bx, z: z + offsetZ, level, windowSide: index % 3 };
     const doorX = bx + (building.def.width >> 1);
-    const road = town.roads.length === 1 ? town.roads[0] : town.roads[1 + index % (town.roads.length - 1)];
-    for (let dz = 5; dz <= 7; dz++) world.setBlock({ x: doorX, y: level, z: z + offsetZ - 8 + dz }, road);
+    if (town.roads.length) {
+      const road = town.roads.length === 1 ? town.roads[0] : town.roads[1 + index % (town.roads.length - 1)];
+      for (let dz = 5; dz <= 7; dz++) world.setBlock({ x: doorX, y: level, z: z + offsetZ - 8 + dz }, road);
+    }
     const height = building.def.height + 1 + Math.floor((building.def.length - 1) / 2);
     for (let dz = 0; dz < building.def.length; dz++) for (let dx = 0; dx < building.def.width; dx++) {
       for (let dy = 0; dy <= height; dy++) {
@@ -412,6 +480,9 @@ function createTown(world: WorldStore, town: TownInit, location: TownSite, objec
       log.warning(`No room for a sign on "${building.name}" in town "${town.name}"`);
     }
     const room = interiorOf(site);
+    for (const item of siteItems(site)) {
+      if (!objects?.createItem(item.object, { at: item.at })) log.warning(`Could not place object ${item.object} in "${building.name}" in town "${town.name}"`);
+    }
     const { contains } = building;
     if (building.def.npc) {
       const initialStock = (contains ? Array.isArray(contains) ? contains : [contains] : [])
@@ -437,7 +508,7 @@ export function initializeTowns(world: WorldStore, quests: TownInit[], objects?:
   const created: TownSite[] = [];
   for (const town of quests) {
     if (world.hasQuestInit(town.key)) continue;
-    log.info(`Generating town "${town.name}"`);
+    log.info(`Generating ${town.standalone ? 'building' : 'town'} "${town.name}"`);
     const site = findTownSite(world, town);
     createTown(world, town, site, objects);
     const layout = layoutTown(town);
@@ -449,13 +520,15 @@ export function initializeTowns(world: WorldStore, quests: TownInit[], objects?:
   return created;
 }
 
-export function initializeQuestFeatures(world: WorldStore, towns: TownInit[], caves: CaveInit[], objects: ObjectStore):
-  { towns: TownSite[]; caves: CaveSite[] } {
-  const features = new Map<string, { feature: TownInit | CaveInit; type: 'town' | 'cave' }>([
+export function initializeQuestFeatures(world: WorldStore, towns: TownInit[], caves: CaveInit[], objects: ObjectStore,
+  floating: ObjectInit[] = []): { towns: TownSite[]; caves: CaveSite[]; objects: number } {
+  type Feature = { feature: TownInit | CaveInit | ObjectInit; type: 'town' | 'cave' | 'object' };
+  const features = new Map<string, Feature>([
     ...towns.map(feature => [feature.key, { feature, type: 'town' as const }] as const),
-    ...caves.map(feature => [feature.key, { feature, type: 'cave' as const }] as const)
+    ...caves.map(feature => [feature.key, { feature, type: 'cave' as const }] as const),
+    ...floating.map(feature => [feature.key, { feature, type: 'object' as const }] as const)
   ]);
-  const ordered: { feature: TownInit | CaveInit; type: 'town' | 'cave' }[] = [];
+  const ordered: Feature[] = [];
   const visiting = new Set<string>(), visited = new Set<string>();
   const visit = (key: string): void => {
     if (visited.has(key)) return;
@@ -466,7 +539,7 @@ export function initializeQuestFeatures(world: WorldStore, towns: TownInit[], ca
       throw new Error(`Unknown placement constraint anchor ${key}`);
     }
     visiting.add(key);
-    const saved = entry.type === 'town' ? world.hasQuestInit(key) : world.getCave(key);
+    const saved = entry.type === 'cave' ? world.getCave(key) : world.hasQuestInit(key);
     const anchor = entry.feature.constraint?.anchor;
     if (!saved && anchor && anchor !== 'spawn') visit(anchor);
     visiting.delete(key);
@@ -474,12 +547,49 @@ export function initializeQuestFeatures(world: WorldStore, towns: TownInit[], ca
     ordered.push(entry);
   };
   for (const key of features.keys()) visit(key);
-  const created: { towns: TownSite[]; caves: CaveSite[] } = { towns: [], caves: [] };
+  const created: { towns: TownSite[]; caves: CaveSite[]; objects: number } = { towns: [], caves: [], objects: 0 };
   for (const { feature, type } of ordered) {
     if (type === 'town') created.towns.push(...initializeTowns(world, [feature as TownInit], objects));
-    else created.caves.push(...initializeCaves(world, [feature as CaveInit], objects));
+    else if (type === 'cave') created.caves.push(...initializeCaves(world, [feature as CaveInit], objects));
+    else if (initializeObject(world, feature as ObjectInit, objects)) created.objects++;
   }
   return created;
+}
+
+function surfaceAbove(world: WorldStore, x: number, z: number): number | undefined {
+  const top = Math.max(terrainHeight(x, z, world.seed), WATER_LEVEL) + 24;
+  for (let y = top; y > top - 48; y--) {
+    const type = world.getBlock({ x, y, z });
+    if (type === EMPTY) continue;
+    if (type === WATER || type === LEAVES || type === BUSH_LEAVES) return undefined;
+    return world.getBlock({ x, y: y + 1, z }) === EMPTY && world.getBlock({ x, y: y + 2, z }) === EMPTY ? y + 1 : undefined;
+  }
+  return undefined;
+}
+
+// Lays a quest object on open ground once; later starts leave it (or whoever took it) alone.
+export function initializeObject(world: WorldStore, init: ObjectInit, objects: ObjectStore): boolean {
+  if (world.hasQuestInit(init.key)) return false;
+  const name = init.label ?? `object ${init.object}`;
+  if (init.questRef && objects.hasQuestRef(init.questRef)) {
+    log.warning(`Quest item ${init.questRef} already exists; not placing a duplicate "${name}"`);
+    world.completeQuestInit(init.key);
+    return false;
+  }
+  const anchor = constraintAnchor(world, init.constraint);
+  for (const cell of placementCells(1, 0, anchor, init.constraint)) {
+    if (!meetsConstraint({ x: cell.x + 0.5, z: cell.z + 0.5 }, anchor, init.constraint)) continue;
+    if (!inWorld(cell.x, cell.z, cell.x, cell.z)) continue;
+    if (world.size + 4 > MAX_REGIONS) break;
+    const y = surfaceAbove(world, cell.x, cell.z);
+    if (y === undefined) continue;
+    const at = { x: cell.x, y, z: cell.z };
+    if (!objects.createItem(init.object, { at }, init.label, init.questRef)) throw new Error(`Could not place quest object "${name}"`);
+    world.completeQuestInit(init.key);
+    log.info(`Placed quest object "${name}" at (${at.x}, ${at.y}, ${at.z})`);
+    return true;
+  }
+  throw new Error(`Could not find open ground for quest object "${name}"${init.constraint ? ' satisfying its placement constraint' : ''}`);
 }
 
 export function initializeCaves(world: WorldStore, caves: CaveInit[], objects: ObjectStore): CaveSite[] {

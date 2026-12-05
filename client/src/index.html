@@ -17,15 +17,21 @@
       <p id="status" role="status">Disconnected. Connect to advserve to load the world.</p>
       <div id="scene" role="img" aria-label="A first-person view of a streamed cube world">
         <div id="underwater" aria-hidden="true" hidden></div>
-        <div id="stats" aria-live="off" hidden></div>
+        <div id="stats" aria-live="off" hidden><span id="stats-text"></span><progress id="player-health" max="1" value="1" aria-label="Your health"></progress></div>
         <div id="combat-result" role="status" hidden><span id="combat-message"></span><progress id="target-health" max="1" value="1" aria-label="Target health"></progress></div>
         <div id="damage-flash" aria-hidden="true"></div>
+        <div id="incoming-damage" role="status" hidden>
+          <span id="incoming-arrow" aria-hidden="true" hidden>&#9650;</span>
+          <strong id="incoming-message"></strong><span id="incoming-source"></span>
+        </div>
         <div id="quest-hud">
           <div id="quest-direction" aria-live="off" hidden><span id="quest-arrow" aria-hidden="true"><svg viewBox="0 0 24 28"><path d="M12 1 23 12 16 12 16 27 8 27 8 12 1 12Z"/></svg></span><span id="quest-distance"></span></div>
           <div id="quest-step" aria-live="polite" hidden></div>
         </div>
-        <div id="quest-celebration" role="status" hidden><div id="quest-celebration-title"></div><div id="quest-celebration-steps"></div></div>
-        <div id="mob-celebration" role="status" hidden><div id="mob-celebration-title"></div><div id="mob-celebration-gold"></div></div>
+        <div id="celebrations">
+          <div id="quest-celebration" role="status" hidden><div id="quest-celebration-title"></div><div id="quest-celebration-steps"></div></div>
+          <div id="mob-celebration" role="status" hidden><div id="mob-celebration-title"></div><div id="mob-celebration-gold"></div></div>
+        </div>
         <div id="death" role="alert" hidden><h2>You have died</h2><p id="respawn-error" role="status" hidden></p><button id="respawn" type="button">Respawn</button></div>
         <div id="crosshair" aria-hidden="true" hidden></div>
         <div id="hit-confirmation" role="status" hidden><span id="hit-damage"></span></div>
@@ -46,6 +52,15 @@
           <ul id="npc-items"></ul>
           <ul id="npc-give-items" hidden></ul>
           <button id="npc-close" type="button">Close</button>
+        </aside>
+        <aside id="chest-dialog" aria-label="Chest" hidden>
+          <h3>Chest</h3>
+          <p>Click an item to take it.</p>
+          <ul id="chest-items"></ul>
+          <h3>Inventory</h3>
+          <p>Click an item to put it in the chest.</p>
+          <ul id="chest-inventory"></ul>
+          <button id="chest-close" type="button">Close</button>
         </aside>
         <aside id="character" aria-label="Character" hidden>
           <h2>Character</h2>
@@ -89,9 +104,10 @@
           <dt>Click the view</dt><dd>Capture the mouse; move it to look around</dd>
           <dt>Left-click</dt><dd>Attack an entity, mine, place a block or item, or create a sign</dd>
           <dt>Shift + left-click</dt><dd>Attack only with the held item; never mine, place items, or create signs</dd>
-          <dt>Right-click</dt><dd>Talk to an NPC, use a door, or remove a wall torch</dd>
+          <dt>Right-click</dt><dd>Talk to an NPC, use a door, open a chest, or remove a wall torch</dd>
           <dt>In inventory</dt><dd>Left-click to equip an item; click it in Equipped to unequip; right-click to drop one</dd>
           <dt>Torches</dt><dd>Hold for light; left-click an exposed vertical wall to mount</dd>
+          <dt>Chests</dt><dd>Hold and left-click to place; right-click to store or take items; break with a hammer (contents spill out)</dd>
           <dt>In quests / NPC dialogs</dt><dd>Click a quest to select it, or use the NPC tabs to buy or give items</dd>
         </dl>
         <button id="help-close" type="button">Close</button>

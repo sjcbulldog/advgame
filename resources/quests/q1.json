@@ -1,22 +1,18 @@
 {
-    "Name" : "Get your first weapon",
-    "id" : "get-your-first-weapon",
-    "init" : [
+    "name": "Get your first weapon",
+    "id": "get-your-first-weapon",
+    "init": [
         {
-            "type" : "town",
-            "name" : "Collinsville",
-            "qindex" : 0,
-            "road" : ["stone", "dirt"],
-            "constraint" : {
-                "anchor" : "spawn",
-                "operator" : "lt",
-                "distance" : 80
-            },
-            "buildings" : [
+            "type": "town",
+            "name": "Collinsville",
+            "qindex": 0,
+            "roads": ["stone", "dirt"],
+            "constraint": { "anchor": "spawn", "operator": "lt", "distance": 80 },
+            "buildings": [
                 {
-                    "id" : 2,
-                    "name" : "Weapons Shop",
-                    "contains" : [
+                    "building": "Shop",
+                    "name": "Weapons Shop",
+                    "contains": [
                         { "object": "Torch", "cost": 0 },
                         { "object": "Torch", "cost": 0 },
                         { "object": "Torch", "cost": 0 },
@@ -28,55 +24,43 @@
                     ]
                 },
                 {
-                    "id" : 2,
-                    "name" : "Tools Shop",
-                    "contains" : [
+                    "building": "Shop",
+                    "name": "Tools Shop",
+                    "contains": [
                         { "object": "Simple Shovel", "cost": 5 },
                         { "object": "Simple Hammer", "cost": 5 },
                         { "object": "Simple Pick Axe", "cost": 5 },
                         { "object": "Simple Axe", "cost": 5 }
                     ]
-                },                
-                {
-                    "id" : 1,
-                    "name" : "Toby's House"
                 },
-                {
-                    "id" : 1,
-                    "name" : "Ellipses's House"
-                },
-                {
-                    "id" : 1,
-                    "name" : "Mike's House"
-                }                
+                { "building": "Brick House", "name": "Toby's House" },
+                { "building": "Brick House", "name": "Ellipses's House" },
+                { "building": "Brick House", "name": "Mike's House" }
             ]
         },
         {
-            "type" : "cave",
-            "name" : "Beginner's Cave",
-            "qindex" : 2,
-            "size" : "large",
-            "constraint" : {
-                "anchor" : 0,
-                "operator" : "gt",
-                "distance" : 500
-            },
-            "contains" : {
-                "object" : 0,
-                "qindex" : 1
-            }
-        }
-    ],
-    "steps" : [
-        {
-            "type" : "find",
-            "target" : 2,
-            "text" : "Find the cave"
+            "type": "cave",
+            "name": "Beginner's Cave",
+            "qindex": 2,
+            "size": "large",
+            "constraint": { "anchor": 0, "operator": "gt", "distance": 500 },
+            "contains": { "object": "Simple Sword", "qindex": 1 }
         },
         {
-            "type" : "get-object",
-            "object" : 1,
-            "text" : "Get the Simple Sword from Beginner's Cave"
+            "type": "building",
+            "building": "Brick House",
+            "name": "Hacienda",
+            "constraint": { "anchor": "spawn", "operator": "lt", "distance": 100 }
+        },
+        {
+            "type": "object",
+            "object": "Simple Sword",
+            "name": "Excalibur Sword",
+            "constraint": { "anchor": "spawn", "operator": "lt", "distance": 10 }
         }
+    ],
+    "steps": [
+        { "type": "find", "target": 2, "text": "Find the cave" },
+        { "type": "get-object", "object": 1, "text": "Get the Simple Sword from Beginner's Cave" }
     ]
 }

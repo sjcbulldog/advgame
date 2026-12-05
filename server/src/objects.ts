@@ -1,23 +1,27 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, REGION_SIZE, type InventoryItem, type PlayerState, type Position,
-  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
+  type WorldObject, MAX_INVENTORY, MAX_WORLD_OBJECTS, BLOCK_DEF, DOOR_BASE, DOOR_TYPES, BED_BASE, BED_TYPES, CHEST_BASE, CHEST_TYPES, MAX_CHEST_ITEMS, positionKey, type ChestItem, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, validObjectLabel, validateWorldObjectPosition, type ObjectLabel } from '@adv/protocol';
 import { GRASS, DIRT, STONE, LOG, WINDOW, SAND, SNOW, AMETHYST, CRYSTAL, type NpcStock } from './world.js';
 import type { CombatJournal } from './combat-journal.js';
 
 // Object types the program knows how to handle; adv.json objects must use one of them.
-export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch']);
+export const OBJECT_TYPES = new Set(['sword', 'axe', 'shovel', 'pickaxe', 'hammer', 'door', 'sign', 'snowcap', 'torch', 'bed', 'chest']);
 
 // The tool type needed to break each kind of block; other blocks cannot be mined.
 export const BLOCK_TOOLS = new Map<number, string>([[GRASS, 'shovel'], [DIRT, 'shovel'], [SAND, 'shovel'], [STONE, 'pickaxe'], [AMETHYST, 'pickaxe'], [CRYSTAL, 'pickaxe'], [LOG, 'axe'], [WINDOW, 'hammer'], [SNOW, 'shovel'],
-  ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer'])]);
+  ...Array.from({ length: DOOR_TYPES }, (_, i): [number, string] => [DOOR_BASE + i, 'hammer']),
+  ...Array.from({ length: BED_TYPES }, (_, i): [number, string] => [BED_BASE + i, 'hammer']),
+  ...Array.from({ length: CHEST_TYPES }, (_, i): [number, string] => [CHEST_BASE + i, 'hammer'])]);
 
 const FILE = 'objects.json';
 // Objects this close to a player (in blocks) fly to them at this speed (blocks per second); the client animates the same motion.
 export const ATTRACT_RANGE = 2;
 export const ATTRACT_SPEED = 6;
 
-interface Stored { id: number; name: string; label?: string; questRef?: string; block?: number; userId?: string; npcHome?: number; npcSlot?: number; x?: number; y?: number; z?: number }
+interface Stored { id: number; name: string; label?: string; questRef?: string; block?: number; userId?: string; npcHome?: number; npcSlot?: number; chest?: string; x?: number; y?: number; z?: number }
+
+const CHEST_KEY = /^-?\d+,-?\d+,-?\d+$/;
 
 // Objects live either in the world (a free block above a solid block) or in a player's inventory.
 export class ObjectStore {
@@ -51,6 +55,7 @@ export class ObjectStore {
           Number.isInteger(object.npcHome) && object.npcHome > 0 && Number.isInteger(object.npcSlot) && object.npcSlot > 0 && object.npcSlot <= 0xffff &&
             ![...store.objects.values()].some(item => item.npcHome === object.npcHome && item.npcSlot === object.npcSlot) ?
             { npcHome: object.npcHome, npcSlot: object.npcSlot } :
+          typeof object.chest === 'string' && CHEST_KEY.test(object.chest) ? { chest: object.chest } :
           [object.x, object.y, object.z].every(Number.isInteger) ? { x: object.x, y: object.y, z: object.z } : undefined;
         if (where) store.objects.set(object.id, { id: object.id, name: block === undefined ? object.name : '', ...(block === undefined ? {} : { block }),
           ...(block === undefined && validObjectLabel(object.label) ? { label: object.label } : {}),
@@ -264,6 +269,10 @@ export class ObjectStore {
     if (!item) return undefined;
     if (item.userId !== undefined) return { userId: item.userId };
     if (item.npcHome !== undefined) return { npcHome: item.npcHome };
+    if (item.chest !== undefined) {
+      const [x, , z] = item.chest.split(',').map(Number);
+      return { x: x + 0.5, z: z + 0.5 };
+    }
     if (item.x !== undefined && item.z !== undefined) return { x: item.x + 0.5, z: item.z + 0.5 };
     return undefined;
   }
@@ -304,6 +313,47 @@ export class ObjectStore {
     matches[0].questRef = questRef;
     this.change();
     return true;
+  }
+
+  // Items stored in the chest at the position, in the order they were put there.
+  chestItems(at: Position): ChestItem[] {
+    const key = positionKey(at);
+    return [...this.objects.values()].flatMap(item => item.chest === key ?
+      [{ id: item.id, def: this.def(item), ...(item.label ? { label: item.label } : {}) }] : []);
+  }
+
+  putInChest(userId: string, itemId: number, at: Position): boolean {
+    const item = this.objects.get(itemId);
+    if (item?.userId !== userId || this.chestItems(at).length >= MAX_CHEST_ITEMS) return false;
+    delete item.userId;
+    item.chest = positionKey(at);
+    this.clearEquippedItem(userId, itemId);
+    this.change();
+    return true;
+  }
+
+  takeFromChest(userId: string, itemId: number, at: Position): boolean {
+    const item = this.objects.get(itemId);
+    if (item?.chest !== positionKey(at) || this.inventory(userId).length >= MAX_INVENTORY) return false;
+    delete item.chest;
+    item.userId = userId;
+    this.change();
+    return true;
+  }
+
+  // A chest that is broken spills what it held into the world.
+  spillChest(at: Position, onto: Position): number {
+    validateWorldObjectPosition(onto);
+    const key = positionKey(at);
+    let count = 0;
+    for (const item of this.objects.values()) {
+      if (item.chest !== key) continue;
+      delete item.chest;
+      item.x = onto.x; item.y = onto.y; item.z = onto.z;
+      count++;
+    }
+    if (count) this.change();
+    return count;
   }
 
   // Custom names of the given objects (those that have one).

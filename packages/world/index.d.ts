@@ -9,6 +9,17 @@ export declare const TORCH_BASE = 33;
 export declare const TORCH_TYPES = 4;
 export declare function isTorch(type: number): boolean;
 export declare function torchNormal(type: number): Position;
+export declare const BED_BASE = 37;
+export declare const BED_TYPES = 8;
+export interface BedParts { head: boolean; axis: number; headPositive: boolean }
+export declare function isBed(type: number): boolean;
+export declare function bedType(head: boolean, axis: number, headPositive: boolean): number;
+export declare function bedParts(type: number): BedParts;
+export declare function bedPartner(type: number, p: Position): Position;
+export declare const CHEST_BASE = 45;
+export declare const CHEST_TYPES = 4;
+export declare function isChest(type: number): boolean;
+export declare function chestType(face: number): number;
 
 export interface Position {
   x: number;

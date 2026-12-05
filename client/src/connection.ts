@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { encodeEquip, decodeEquipment, decodeMobDefeated, type EquipmentSlot, type ObjectTexture } from '@adv/protocol';
 import { createConnection, type Socket } from 'node:net';
 import { Decoder, Opcode, REGION_SIZE, MAX_COORD, frame, encodeLogin, encodePosition, encodePlayerState, decodePlayerState, decodeWelcome,
-  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
+  decodeRegion, decodeTextures, decodeEntities, decodeActors, decodeNpcs, decodeSigns, decodeObjectLabels, decodeNpcSay, decodeNpcInventory, encodeNpcPurchase, encodeNpcGive, decodeChestContents, encodeChestMove, decodeQuests, encodeSelectQuest, encodePlaceSign, encodeHitSign, decodeObjectDefs, decodeWorldObjects, decodeInventory, decodeBlockChange, encodeHit, encodePlace, decodeHold, encodeHold, decodeTime, decodeStats, positionKey, type Position, type Region,
   decodeCombatResult, decodeCombatEvent, decodeCombatHealth, encodeCombatTarget, decodeGoldDrops, decodeProgression, type CombatTarget, type PlayerState, type BlockTexture, type EntityTexture, type WorldObject, type InventoryItem } from '@adv/protocol';
 
 export const VIEW_RADIUS = 2;
@@ -121,6 +121,10 @@ export class WorldConnection extends EventEmitter {
             }
             if (message.opcode === Opcode.NpcInventory) {
               if (authenticated) this.emit('npcinventory', decodeNpcInventory(message.body));
+              continue;
+            }
+            if (message.opcode === Opcode.ChestContents) {
+              if (authenticated) this.emit('chestcontents', decodeChestContents(message.body));
               continue;
             }
             if (message.opcode === Opcode.Quests) {
@@ -399,6 +403,16 @@ export class WorldConnection extends EventEmitter {
   giveNpcItem(npc: number, item: number): void {
     if (!this.ready || !this.socket) throw new Error('Not connected');
     this.socket.write(frame(Opcode.GiveNpcItem, 4, encodeNpcGive(npc, item)));
+  }
+
+  chestPut(chest: Position, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.ChestPut, 4, encodeChestMove({ ...chest, item })));
+  }
+
+  chestTake(chest: Position, item: number): void {
+    if (!this.ready || !this.socket) throw new Error('Not connected');
+    this.socket.write(frame(Opcode.ChestTake, 4, encodeChestMove({ ...chest, item })));
   }
 
   selectQuest(id: number): void {

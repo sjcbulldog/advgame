@@ -5,7 +5,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { EMPTY, REGION_SIZE, REGION_VOLUME, encodeRegion, decodeRegion,
   positionKey, validatePosition, type Position, type Region } from '@adv/protocol';
 import { validObjectLabel, validAbilities, type Abilities, signCells, signCorners, signBacking, validSignShape, validSignText, type Sign, type SignShape } from '@adv/protocol';
-import { buildingBlock, levelAt, nearBuilding, setBuildings as setBuildingDefinitions, siteInCell, type BuildingDef, type Site } from './buildings.js';
+import { buildingBlock, levelAt, nearBuilding, setBuildings as setBuildingDefinitions, siteInCell, siteItems, CELL as BUILDING_CELL, type BuildingDef, type Site } from './buildings.js';
 import { CAVE_CELL, CAVE_MAX_X_OFFSET, CAVE_MIN_Z_OFFSET, CAVE_MAX_Z_OFFSET,
   caveAir, caveCellBounds, caveEntrance, caveFeature, caveSite, type CaveSite } from './caves.js';
 import type { CombatJournal } from './combat-journal.js';
@@ -55,6 +55,21 @@ export function terrainHeight(x: number, z: number, seed: number): number {
 // The building planned for a grid cell, for tests and tools.
 export function buildingSite(cx: number, cz: number, seed: number): Site | null {
   return siteInCell(cx, cz, seed, baseHeight);
+}
+
+// Floating objects that world-generated buildings hold inside this region.
+export function buildingItemsIn(p: Position, seed: number): { object: number; at: Position }[] {
+  const minX = p.x * REGION_SIZE, minY = p.y * REGION_SIZE, minZ = p.z * REGION_SIZE;
+  const inside = (at: Position) => at.x >= minX && at.x < minX + REGION_SIZE && at.y >= minY && at.y < minY + REGION_SIZE &&
+    at.z >= minZ && at.z < minZ + REGION_SIZE;
+  const items: { object: number; at: Position }[] = [];
+  for (let cz = Math.floor(minZ / BUILDING_CELL); cz <= Math.floor((minZ + REGION_SIZE - 1) / BUILDING_CELL); cz++) {
+    for (let cx = Math.floor(minX / BUILDING_CELL); cx <= Math.floor((minX + REGION_SIZE - 1) / BUILDING_CELL); cx++) {
+      const site = buildingSite(cx, cz, seed);
+      if (site) items.push(...siteItems(site).filter(item => inside(item.at)));
+    }
+  }
+  return items;
 }
 
 const caveSites = new Map<string, CaveSite | undefined>();
@@ -303,6 +318,8 @@ export class WorldStore {
   private nextSignId = 1;
   private readonly regions = new Map<string, Region>();
   private readonly completedQuestInits = new Set<string>();
+  // Called once for every region the generator creates (never for regions loaded from a save).
+  onGenerate?: (region: Region) => void;
 
   constructor(readonly seed: number) {
     if (!Number.isInteger(seed) || seed < -2147483648 || seed > 2147483647) throw new Error('Invalid world seed');
@@ -409,6 +426,7 @@ export class WorldStore {
       if (this.regions.size >= MAX_REGIONS) throw new Error('World region limit reached');
       region = generateRegion(p, this.seed);
       this.regions.set(key, region);
+      this.onGenerate?.(region);
     }
     return region;
   }

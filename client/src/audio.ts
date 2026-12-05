@@ -62,7 +62,7 @@ export class GameAudio {
   private musicEnabled = true;
   private active = false;
   private resuming?: Promise<void>;
-  private readonly pendingCombat: boolean[] = [];
+  private readonly pendingCombat: (boolean | 'hurt')[] = [];
 
   start(): void {
     const context = this.context ?? new AudioContext();
@@ -84,7 +84,7 @@ export class GameAudio {
     if (context.state !== 'running' && !this.resuming) {
       this.resuming = context.resume();
       void this.resuming.then(() => {
-        if (this.active) for (const hit of this.pendingCombat.splice(0)) this.playCombat(hit);
+        if (this.active) for (const effect of this.pendingCombat.splice(0)) this.playEffect(effect);
       }).catch(() => { this.pendingCombat.length = 0; }).finally(() => { this.resuming = undefined; });
     }
     if (this.musicEnabled) this.startMusic();
@@ -104,9 +104,38 @@ export class GameAudio {
   }
 
   combat(hit: boolean): void {
+    this.effect(hit);
+  }
+
+  hurt(): void { this.effect('hurt'); }
+
+  private effect(effect: boolean | 'hurt'): void {
     if (!this.active || !this.context) return;
-    if (this.context.state === 'running') this.playCombat(hit);
-    else if (this.resuming && this.pendingCombat.length < 8) this.pendingCombat.push(hit);
+    if (this.context.state === 'running') this.playEffect(effect);
+    else if (this.resuming && this.pendingCombat.length < 8) this.pendingCombat.push(effect);
+  }
+
+  private playEffect(effect: boolean | 'hurt'): void {
+    if (effect === 'hurt') this.playHurt();
+    else this.playCombat(effect);
+  }
+
+  private playHurt(): void {
+    const context = this.context, output = this.effectGain;
+    if (!context || !output || context.state !== 'running') return;
+    const now = context.currentTime;
+    for (const delay of [0, 0.12]) {
+      const tone = context.createOscillator(), gain = context.createGain();
+      tone.type = 'sine';
+      tone.frequency.setValueAtTime(90, now + delay);
+      tone.frequency.exponentialRampToValueAtTime(35, now + delay + 0.16);
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(delay ? 0.2 : 0.4, now + delay + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.2);
+      tone.connect(gain).connect(output);
+      tone.start(now + delay);
+      tone.stop(now + delay + 0.22);
+    }
   }
 
   private playCombat(hit: boolean): void {

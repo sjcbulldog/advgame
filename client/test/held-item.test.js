@@ -29,6 +29,7 @@ test('held items follow the first-person camera, switch meshes, swing, and clean
   held.swing();
   held.update(camera, 0.175);
   assert.ok(Math.abs(grip.rotation.x) > 0.4);
+  assert.ok(grip.position.z < -0.8 && grip.position.x < 0.1, 'the strike sweeps forward and across the view');
   held.update(camera, 0.175);
   assert.ok(Math.abs(grip.rotation.x) < 1e-10);
   held.setItem(BLOCK_DEF);
@@ -41,6 +42,13 @@ test('held items follow the first-person camera, switch meshes, swing, and clean
   assert.ok(Math.abs(scene.getObjectByName('held-item').rotation.z) < Math.abs(toolAngle));
   held.setItem(undefined);
   assert.equal(held.visible, false);
+  held.swing();
+  assert.equal(held.visible, true, 'empty hands show a punch');
+  held.update(camera, 0.175);
+  assert.ok(grip.position.z < -0.8);
+  assert.equal(scene.getObjectByName('held-item'), undefined);
+  held.update(camera, 0.175);
+  assert.equal(held.visible, false, 'the fist returns out of view after a punch');
   let armDisposed = false;
   grip.children[0].geometry.addEventListener('dispose', () => { armDisposed = true; });
   let sharedDisposed = false;
@@ -50,4 +58,15 @@ test('held items follow the first-person camera, switch meshes, swing, and clean
   assert.equal(sharedDisposed, false);
   assert.equal(scene.children.length, 0);
   geometry.dispose(); blockGeometry.dispose(); material.dispose(); armMaterial.dispose();
+});
+
+test('reduced-motion attacks show the hand without swinging the view model', () => {
+  const scene = new THREE.Scene(), material = new THREE.MeshBasicMaterial();
+  const held = new HeldItemView(scene, { createMesh: () => undefined }, material, () => true);
+  held.swing();
+  held.update(new THREE.PerspectiveCamera(), 0.175);
+  const grip = scene.getObjectByName('held-item-root').children[0];
+  assert.ok(Math.abs(grip.rotation.x) < 1e-10);
+  assert.equal(grip.position.z, -0.62);
+  held.dispose(); material.dispose();
 });

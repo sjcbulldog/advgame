@@ -2,14 +2,14 @@ import { Buffer } from 'node:buffer';
 import { REGION_SIZE, REGION_VOLUME, EMPTY, EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment, type Position, type Region } from '@adv/world';
 
 export { REGION_SIZE, REGION_VOLUME, EMPTY, type Position, type Region };
-export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal } from '@adv/world';
+export { TORCH_BASE, TORCH_TYPES, isTorch, torchNormal, BED_BASE, BED_TYPES, isBed, bedType, bedParts, bedPartner, type BedParts, CHEST_BASE, CHEST_TYPES, isChest, chestType } from '@adv/world';
 export { EQUIPMENT_SLOTS, emptyEquipment, type EquipmentSlot, type Equipment };
 export const MAX_COORD = 65535;
 export const MAX_FRAME = 512 * 1024;
 export const MAX_TEXTURE_BYTES = 64 * 1024;
 export const MAX_TEXTURES = 64;
-export const VERSION = 17;
-export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth, Equip, Equipment, MobDefeated, Snakes, Scorpions }
+export const VERSION = 18;
+export enum Opcode { Login = 1, Welcome, GetRegion, Region, Error, GetTextures, Textures, GetEntities, Entities, GetActors, Actors, Move, Players, ObjectDefs, WorldObjects, Inventory, Hit, BlockChange, Hold, Time, Place, Use, Drop, Npcs, Signs, PlaceSign, HitSign, ObjectLabels, TalkNpc, NpcSay, TakeNpcItem, EndTalk, Stats, NpcInventory, BuyNpcItem, Quests, SelectQuest, GiveNpcItem, Bears, Respawn, Respawned, RespawnReady, RespawnFailed, Attack, CombatResult, GoldDrops, Progression, CombatEvent, CombatHealth, Equip, Equipment, MobDefeated, Snakes, Scorpions, ChestContents, ChestPut, ChestTake }
 // A game day lasts one real hour.
 export const DAY_SECONDS = 3600;
 
@@ -70,7 +70,7 @@ export class Decoder {
       requireValid(length >= 6 && length <= MAX_FRAME);
       if (this.buffer.length - offset < length + 4) break;
       const packet = this.buffer.subarray(offset + 4, offset + 4 + length);
-      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.Scorpions);
+      requireValid(packet[0] === VERSION && packet[1] >= Opcode.Login && packet[1] <= Opcode.ChestTake);
       const id = packet.readUInt32BE(2);
       requireValid(id !== 0 && result.length < 256);
       result.push({ opcode: packet[1], id, body: Buffer.from(packet.subarray(6)) });
@@ -1004,6 +1004,60 @@ export function encodeNpcGive(npc: number, item: number): Buffer {
 export function decodeNpcGive(body: Buffer): { npc: number; item: number } {
   requireValid(body.length === 8 && body.readUInt32BE() > 0 && body.readUInt32BE(4) > 0);
   return { npc: body.readUInt32BE(), item: body.readUInt32BE(4) };
+}
+
+// What an opened chest holds; `open` is false once the chest is gone, so the client closes it.
+export const MAX_CHEST_ITEMS = 64;
+export interface ChestItem { id: number; def: number; label?: string }
+export interface ChestContents extends Position { open: boolean; items: ChestItem[] }
+
+export function encodeChestContents(chest: ChestContents): Buffer {
+  requireValid(Array.isArray(chest.items) && chest.items.length <= MAX_CHEST_ITEMS &&
+    new Set(chest.items.map(item => item.id)).size === chest.items.length);
+  const chunks = chest.items.map(item => {
+    requireValid(Number.isInteger(item.id) && item.id > 0 && item.id <= 0xffffffff && isValidDef(item.def) &&
+      (item.label === undefined || validObjectLabel(item.label)));
+    const label = Buffer.from(item.label ?? '');
+    const body = Buffer.alloc(8 + label.length);
+    body.writeUInt32BE(item.id, 0); body.writeUInt16BE(item.def, 4); body.writeUInt16BE(label.length, 6); label.copy(body, 8);
+    return body;
+  });
+  const header = Buffer.alloc(14);
+  header.set(encodePosition(chest));
+  header[12] = chest.open ? 1 : 0; header[13] = chunks.length;
+  return Buffer.concat([header, ...chunks]);
+}
+
+export function decodeChestContents(body: Buffer): ChestContents {
+  requireValid(body.length >= 14 && body[12] <= 1 && body[13] <= MAX_CHEST_ITEMS);
+  const chest = decodePosition(body.subarray(0, 12));
+  const items: ChestItem[] = [];
+  let offset = 14;
+  for (let i = 0; i < body[13]; i++) {
+    requireValid(offset + 8 <= body.length);
+    const id = body.readUInt32BE(offset), def = body.readUInt16BE(offset + 4), length = body.readUInt16BE(offset + 6);
+    requireValid(id > 0 && isValidDef(def) && offset + 8 + length <= body.length);
+    const label = length ? utf8.decode(body.subarray(offset + 8, offset + 8 + length)) : undefined;
+    requireValid(label === undefined || validObjectLabel(label));
+    items.push({ id, def, ...(label === undefined ? {} : { label }) });
+    offset += 8 + length;
+  }
+  requireValid(offset === body.length && new Set(items.map(item => item.id)).size === items.length);
+  return { ...chest, open: body[12] === 1, items };
+}
+
+// Moves one item between the player's inventory and the chest at the position.
+export function encodeChestMove(move: Position & { item: number }): Buffer {
+  requireValid(Number.isInteger(move.item) && move.item > 0 && move.item <= 0xffffffff);
+  const body = Buffer.alloc(16);
+  body.set(encodePosition(move));
+  body.writeUInt32BE(move.item, 12);
+  return body;
+}
+
+export function decodeChestMove(body: Buffer): Position & { item: number } {
+  requireValid(body.length === 16 && body.readUInt32BE(12) > 0);
+  return { ...decodePosition(body.subarray(0, 12)), item: body.readUInt32BE(12) };
 }
 
 export const MAX_NPC_SPEECH = 512;

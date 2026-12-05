@@ -1,13 +1,29 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { EQUIPMENT_SLOTS, emptyEquipment, encodeEquip, decodeEquip, encodeEquipment, decodeEquipment,
-  encodeObjectDefs, decodeObjectDefs, encodeMobDefeated, decodeMobDefeated } from '../dist/index.js';
+  encodeObjectDefs, decodeObjectDefs, encodeMobDefeated, decodeMobDefeated,
+  encodeChestContents, decodeChestContents, encodeChestMove, decodeChestMove, MAX_CHEST_ITEMS, isChest, chestType } from '../dist/index.js';
 import { Decoder, Opcode, frame, encodeLogin, decodeLogin, encodePosition, decodePosition,
   encodeRegion, decodeRegion, encodeTextures, decodeTextures, encodeWorldObjects, decodeWorldObjects, encodeInventory, decodeInventory, encodeEntities, decodeEntities, encodeActors, decodeActors,
   EMPTY, REGION_VOLUME, MAX_FRAME, VERSION, encodeTime, decodeTime, DAY_SECONDS,
   encodeSigns, decodeSigns, encodeObjectLabels, decodeObjectLabels, encodeNpcSay, decodeNpcSay, encodeNpcInventory, decodeNpcInventory, encodeNpcPurchase, decodeNpcPurchase, encodeNpcGive, decodeNpcGive, encodeQuests, decodeQuests, encodeSelectQuest, decodeSelectQuest, encodePlaceSign, decodePlaceSign, signCells, signCorners, signBacking,
   CombatTargetKind, encodeCombatTarget, decodeCombatTarget, encodeCombatResult, decodeCombatResult, encodeCombatEvent, decodeCombatEvent, encodeCombatHealth, decodeCombatHealth,
   encodeGoldDrops, decodeGoldDrops, encodeProgression, decodeProgression } from '../dist/index.js';
+
+test('chest contents and item moves round-trip and reject malformed input', () => {
+  const chest = { x: -5, y: 40, z: 7, open: true, items: [{ id: 3, def: 2 }, { id: 70000, def: 10, label: 'Gift' }] };
+  assert.deepEqual(decodeChestContents(encodeChestContents(chest)), chest);
+  assert.deepEqual(decodeChestContents(encodeChestContents({ x: 1, y: 2, z: 3, open: false, items: [] })), { x: 1, y: 2, z: 3, open: false, items: [] });
+  assert.throws(() => encodeChestContents({ ...chest, items: Array.from({ length: MAX_CHEST_ITEMS + 1 }, (_, i) => ({ id: i + 1, def: 0 })) }));
+  assert.throws(() => encodeChestContents({ ...chest, items: [{ id: 3, def: 2 }, { id: 3, def: 2 }] }));
+  assert.throws(() => decodeChestContents(encodeChestContents(chest).subarray(0, 20)));
+  assert.deepEqual(decodeChestMove(encodeChestMove({ x: -1, y: 2, z: -3, item: 65536 })), { x: -1, y: 2, z: -3, item: 65536 });
+  assert.throws(() => encodeChestMove({ x: 0, y: 0, z: 0, item: 0 }));
+  assert.throws(() => decodeChestMove(Buffer.alloc(15)));
+  assert.deepEqual([0, 1, 2, 3].map(chestType).map(isChest), [true, true, true, true]);
+  assert.equal(isChest(chestType(0) - 1), false);
+  assert.equal(isChest(chestType(3) + 1), false);
+});
 
 test('mob defeat notifications frame and round-trip with validated gold, names and target kinds', () => {
   for (const kind of [CombatTargetKind.Npc, CombatTargetKind.Bear, CombatTargetKind.Snake, CombatTargetKind.Scorpion]) {

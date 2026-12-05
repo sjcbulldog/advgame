@@ -18,6 +18,17 @@ a mounted torch to release it as a collectible item; removing its supporting
 block also releases it. Torches burn indefinitely. Mounted torches persist across
 server restarts. Carried illumination is local to the holder's view.
 
+Hold a Bed and left-click the top of a floor block to lay a 2x1 bed pointing away
+from you. Beds placed exactly side by side or end to end so that together they fill
+a rectangle (2x2, 3x2, 4x1, ...) and all face the same way are drawn as one large bed with a
+pillow per width cell; other arrangements are drawn as separate beds. Beds can be walked
+through. Break one with a hammer to turn it back into a floating Bed item.
+
+Hold a Chest and left-click the side or top of a block to set it down with its latch facing
+you. Right-click a chest to open its panel: click an item under **Chest** to take it, or under
+**Inventory** to store it; **Close** returns to the game. Breaking a chest with a hammer drops
+it as a floating Chest item and spills whatever it held.
+
 Inventory has **Objects**, **Blocks**, and **Equipped** tabs. Left-click an item
 to move it into its equipment slot; an occupied slot automatically swaps its
 previous item back into inventory. Equipped shows Head, Hands, Torso, Trunk, and
@@ -68,9 +79,19 @@ release and press again after landing to jump again.
 Hold Shift while left-clicking to use only the combat action with your held item,
 without mining, placing items, or opening the sign editor. Non-weapons do not
 become weapons; empty hands still use fists.
-Confirmed hits display a crosshair hit marker and damage text with an impact
-sound; critical hits appear in gold. Misses do not show a hit marker. Impact
-sounds remain enabled when music is turned off.
+Confirmed hits flash the struck opponent, throw off impact sparks, and show
+floating damage numbers. A teal crosshair marker says **YOU HIT!**; critical hits
+and their damage numbers appear in gold. Weapon swings sweep across the view,
+and empty hands show a punch. Misses never show hit effects.
+
+Being struck instead shows a red edge vignette and **YOU TOOK ... DAMAGE** banner,
+with the attacker's name and direction relative to your view, plus a distinct low
+double-thud sound. Your health bar glows red; the named opponent's health bar stays
+separate. Nearby fights show world impacts without claiming that you hit or were
+hurt. Quest and kill notifications stack in the corner instead of covering combat.
+Effects clear on death, respawn, and disconnect. Reduced-motion mode keeps the
+labels and static highlights without sparks, rising numbers, or hand swings.
+Combat sounds remain enabled when music is turned off.
 
 Right-click an NPC to see its available items and gold prices; unaffordable items are disabled.
 Use its Give tab to hand over an inventory item. Gifts remain with the NPC and can be

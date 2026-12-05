@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, NpcInventoryData, QuestData, ObjectData, InventoryData, StatsData } from './bridge.js';
+import type { AdvBridge, RegionData, ActorData, NpcData, SignData, ObjectLabelData, NpcSayData, NpcInventoryData, ChestData, QuestData, ObjectData, InventoryData, StatsData } from './bridge.js';
 
 const bridge: AdvBridge = {
   login: (login, password) => ipcRenderer.invoke('adv:login', login, password),
@@ -13,6 +13,8 @@ const bridge: AdvBridge = {
   takeNpcItem: npc => ipcRenderer.invoke('adv:takenpcitem', npc),
   buyNpcItem: (npc, item) => ipcRenderer.invoke('adv:buynpcitem', npc, item),
   giveNpcItem: (npc, item) => ipcRenderer.invoke('adv:givenpcitem', npc, item),
+  chestPut: (chest, item) => ipcRenderer.invoke('adv:chestput', chest, item),
+  chestTake: (chest, item) => ipcRenderer.invoke('adv:chesttake', chest, item),
   selectQuest: id => ipcRenderer.invoke('adv:selectquest', id),
   endTalk: npc => ipcRenderer.invoke('adv:endtalk', npc),
   onObjectLabels(callback) {
@@ -34,6 +36,11 @@ const bridge: AdvBridge = {
     const handler = (_event: Electron.IpcRendererEvent, inventory: NpcInventoryData) => callback(inventory);
     ipcRenderer.on('adv:npcinventory', handler);
     return () => ipcRenderer.removeListener('adv:npcinventory', handler);
+  },
+  onChestContents(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, chest: ChestData) => callback(chest);
+    ipcRenderer.on('adv:chestcontents', handler);
+    return () => ipcRenderer.removeListener('adv:chestcontents', handler);
   },
   onQuests(callback) {
     const handler = (_event: Electron.IpcRendererEvent, quests: QuestData[]) => callback(quests);
